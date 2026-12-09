@@ -31,6 +31,8 @@ struct PresentationRunner {
         runStoreChecks(check)
         runSamplingCaptionChecks(check)
         runBackgroundReadChecks(check)
+        runStatusItemUpdateChecks(check)
+        runLoadSamplerDeliveryChecks(check)
         print("UI presentation/model: \(assertions) assertions, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
@@ -58,12 +60,13 @@ func runBatteryPresentationChecks(_ check: (Bool, String) -> Void) {
     let chosen = BatteryPresentation.noBatterySymbols[0]
     check(NSImage(systemSymbolName: chosen, accessibilityDescription: nil) != nil, "no-battery glyph resolves: \(chosen)")
     check(BatteryPresentation.statusItemSymbols(absent) == BatteryPresentation.noBatterySymbols, "absent uses neutral glyphs")
-    check(StatusItemGlyph.firstAvailable(BatteryPresentation.statusItemSymbols(absent))?.name == chosen,
+    let images = StatusItemImageCache()
+    check(images.firstAvailable(BatteryPresentation.statusItemSymbols(absent))?.name == chosen,
           "absent resolves to the first neutral glyph")
     check(!BatteryPresentation.statusItemSymbols(absent).contains { $0.hasPrefix("battery") }, "absent never shows a battery glyph")
     check(BatteryPresentation.statusItemSymbols(unreadable).first == "battery.0", "read failure keeps a battery glyph")
-    check(StatusItemGlyph.firstAvailable(BatteryPresentation.statusItemSymbols(unreadable)) != nil, "read failure glyph resolves")
-    check(StatusItemGlyph.firstAvailable(["no.such.symbol.local-monitor", "battery.0"])?.name == "battery.0",
+    check(images.firstAvailable(BatteryPresentation.statusItemSymbols(unreadable)) != nil, "read failure glyph resolves")
+    check(images.firstAvailable(["no.such.symbol.local-monitor", "battery.0"])?.name == "battery.0",
           "glyph fallback skips unknown names")
     check(BatteryPresentation.statusItemTitle(absent) == "", "absent has no title")
     check(BatteryPresentation.statusItemTitle(unreadable) == " —", "read failure title stays distinguishable")

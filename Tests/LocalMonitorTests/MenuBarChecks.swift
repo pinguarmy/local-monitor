@@ -52,7 +52,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     // Glyph candidates resolve on this system.
     for (name, symbols) in [("cpu", StatusItemPresentation.cpuSymbols), ("memory", StatusItemPresentation.memorySymbols)] {
         check(NSImage(systemSymbolName: symbols[0], accessibilityDescription: nil) != nil, "\(name) glyph resolves: \(symbols[0])")
-        check(StatusItemGlyph.firstAvailable(symbols)?.name == symbols[0], "\(name) resolves to its first glyph")
+        check(StatusItemImageCache().firstAvailable(symbols)?.name == symbols[0], "\(name) resolves to its first glyph")
         check(!symbols.contains { $0.hasPrefix("battery") }, "\(name) never shows a battery glyph")
     }
 
@@ -90,7 +90,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
         check(cpu.accessibilityValue == L10n.statusItemCPUAccessibilityValue(percentage: "23%"), "cpu a11y (\(tag))")
         for pending in [nil, firstLoad] as [SystemLoadSample?] {
             let waiting = StatusItemPresentation.content(metric: .cpu, battery: absent, load: pending)
-            check(waiting.title == StatusItemPresentation.placeholderTitle && waiting.title == " –%",
+            check(waiting.title == StatusItemPresentation.placeholderTitle && waiting.title == " \u{2007}\u{2012}%",
                   "cpu placeholder before the first delta (\(tag))")
             check(waiting.symbols == StatusItemPresentation.cpuSymbols, "cpu placeholder keeps the glyph (\(tag))")
             check(waiting.toolTip == L10n.statusItemCPUToolTip(percentage: nil)
@@ -106,7 +106,8 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
                 && memory.accessibilityValue == L10n.statusItemMemoryAccessibilityValue(percentage: "60%"),
               "memory tooltip and a11y (\(tag))")
         let memoryMissing = StatusItemPresentation.content(metric: .memory, battery: absent, load: noMemory)
-        check(memoryMissing.title == " –%" && memoryMissing.toolTip == L10n.statusItemMemoryToolTip(percentage: nil),
+        check(memoryMissing.title == StatusItemPresentation.placeholderTitle
+                && memoryMissing.toolTip == L10n.statusItemMemoryToolTip(percentage: nil),
               "memory placeholder when not read (\(tag))")
 
         // Icon only: neutral glyph, no number, even with a charging battery.

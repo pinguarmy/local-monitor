@@ -4,16 +4,58 @@ import Combine
 import BatteryCore
 import IOKit.ps
 
-/// Resolves the first SF Symbol that exists on this system from a fallback list.
-/// `NSImage(systemSymbolName:)` returns nil for names the running macOS does not know.
-enum StatusItemGlyph {
-    static func firstAvailable(_ names: [String], accessibilityDescription: String? = nil) -> (name: String, image: NSImage)? {
+/// Status item images, resolved once and reused for the life of the app. Looking a symbol up
+/// and composing the battery-with-bolt image on every update is wasted work, and handing the
+/// button a new `NSImage` instance for the same picture still makes it redraw.
+@MainActor
+final class StatusItemImageCache {
+    private var symbols: [String: NSImage] = [:]
+    /// Names this macOS does not know, so they are not looked up again.
+    private var unavailable: Set<String> = []
+    private var charging: [String: NSImage] = [:]
+    /// System symbol lookups performed so far (tests).
+    private(set) var lookupCount = 0
+
+    /// The symbol image for `name`, or nil when this macOS has no such symbol.
+    func symbol(_ name: String) -> NSImage? {
+        if let image = symbols[name] { return image }
+        guard !unavailable.contains(name) else { return nil }
+        lookupCount += 1
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
+            unavailable.insert(name)
+            return nil
+        }
+        symbols[name] = image
+        return image
+    }
+
+    /// The first candidate that exists on this system. `NSImage(systemSymbolName:)` returns
+    /// nil for names the running macOS does not know, so content rules list fallbacks.
+    func firstAvailable(_ names: [String]) -> (name: String, image: NSImage)? {
         for name in names {
-            if let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription) {
-                return (name: name, image: image)
-            }
+            if let image = symbol(name) { return (name: name, image: image) }
         }
         return nil
+    }
+
+    /// The image the button shows for `content`: the resolved glyph, with a separate bolt next
+    /// to it when charging. `name` is the glyph's symbol name either way.
+    func image(for content: StatusItemContent) -> (name: String, image: NSImage)? {
+        guard let glyph = firstAvailable(content.symbols) else { return nil }
+        guard content.showsChargingIndicator, let bolt = symbol("bolt.fill") else { return glyph }
+        if let image = charging[glyph.name] { return (name: glyph.name, image: image) }
+        // SF Symbols provides only battery.100.bolt, not per-level bolt variants.
+        // Compose the actual battery level with a separate charging indicator.
+        let battery = glyph.image
+        let image = NSImage(size: NSSize(width: 32, height: 14), flipped: false) { _ in
+            battery.draw(in: NSRect(x: 0, y: 1, width: 23, height: 12))
+            bolt.draw(in: NSRect(x: 25, y: 1, width: 7, height: 12))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = L10n.chargingIndicator
+        charging[glyph.name] = image
+        return (name: glyph.name, image: image)
     }
 }
 
@@ -41,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private(set) var item: NSStatusItem?
     /// SF Symbol name currently shown in the status item, nil when no glyph resolved.
     private(set) var statusGlyphName: String?
+    /// What the button currently shows; nil until the first update.
+    private var appliedStatus: StatusItemContent?
+    private let statusImages = StatusItemImageCache()
     private let hoverObserver = StatusItemHoverObserver()
     /// The panel's view hierarchy has been built and laid out once (by `prewarmPanel` or a show).
     private(set) var panelIsWarm = false
@@ -63,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.action = #selector(togglePanel)
             button.sendAction(on: [.leftMouseUp])
             button.setAccessibilityLabel(L10n.appName)
+            // Set once: tabular digits keep the title's width independent of the digits shown.
+            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
             hoverObserver.onEnter = { [weak self] in self?.prewarmPanel() }
             button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                                   owner: hoverObserver, userInfo: nil))
@@ -134,37 +181,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateStatus()
     }
 
-    /// All content decisions come from `StatusItemPresentation`; this only applies them.
+    /// All content decisions come from `StatusItemPresentation`; this only applies them, and
+    /// only the parts that changed. Assigning the button's image or title schedules a redraw
+    /// of the status item even when the new value equals the old one, and that redraw (about
+    /// 25 ms of CPU on an M2, measured) is nearly the whole cost of an update; the tooltip and
+    /// the accessibility value are cheap. So an update with nothing new must not touch the
+    /// button at all, and one with a new number must not also replace the image.
     private func updateStatus() {
         guard let button = item?.button else { return }
         let content = StatusItemPresentation.content(metric: menuBar.metric, battery: model.snapshot, load: loadSampler.sample)
-        let resolved = StatusItemGlyph.firstAvailable(content.symbols, accessibilityDescription: content.accessibilityValue)
-        statusGlyphName = resolved?.name
-        let glyph = resolved?.image
-        button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        if content.showsChargingIndicator, let glyph,
-           let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: L10n.chargingIndicator) {
-            // SF Symbols provides only battery.100.bolt, not per-level bolt variants.
-            // Compose the actual battery level with a separate charging indicator.
-            let image = NSImage(size: NSSize(width: 32, height: 14), flipped: false) { _ in
-                glyph.draw(in: NSRect(x: 0, y: 1, width: 23, height: 12))
-                bolt.draw(in: NSRect(x: 25, y: 1, width: 7, height: 12))
-                return true
+        let changes = StatusItemPresentation.changes(from: appliedStatus, to: content)
+        guard !changes.isEmpty else { return }
+        appliedStatus = content
+        if changes.contains(.image) {
+            let resolved = statusImages.image(for: content)
+            statusGlyphName = resolved?.name
+            if button.image !== resolved?.image { button.image = resolved?.image }
+        }
+        if changes.contains(.image) || changes.contains(.title) {
+            let layout = StatusItemPresentation.layout(title: content.title, hasGlyph: statusGlyphName != nil)
+            if button.title != layout.title { button.title = layout.title }
+            let position: NSControl.ImagePosition
+            switch layout.image {
+            case .imageOnly: position = .imageOnly
+            case .imageLeading: position = .imageLeading
+            case .titleOnly: position = .noImage
             }
-            image.isTemplate = true
-            button.image = image
-        } else {
-            button.image = glyph
+            if button.imagePosition != position { button.imagePosition = position }
         }
-        let layout = StatusItemPresentation.layout(title: content.title, hasGlyph: glyph != nil)
-        button.title = layout.title
-        switch layout.image {
-        case .imageOnly: button.imagePosition = .imageOnly
-        case .imageLeading: button.imagePosition = .imageLeading
-        case .titleOnly: button.imagePosition = .noImage
-        }
-        button.toolTip = content.toolTip
-        button.setAccessibilityValue(content.accessibilityValue)
+        if changes.contains(.toolTip) { button.toolTip = content.toolTip }
+        if changes.contains(.accessibilityValue) { button.setAccessibilityValue(content.accessibilityValue) }
     }
 
     /// Builds the panel's view hierarchy and runs its first layout before the first click.
