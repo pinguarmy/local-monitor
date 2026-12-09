@@ -11,7 +11,8 @@ import DeviceCore
 /// --render-preview <path>, --preview-page system|battery|devices, --language en|zh-Hans
 /// (`--language` is read by `AppLanguage.launchDefault()`),
 /// --preview-fixture (render built-in representative data instead of live data),
-/// --menu-bar-metric battery|cpu|memory|iconOnly (this run only, never persisted).
+/// --menu-bar-metric battery|cpu|memory|iconOnly (this run only, never persisted),
+/// --bench <seconds> [--bench-panel] (self-measurement, see AppDelegate+Bench.swift).
 struct HarnessOptions {
     let arguments: [String]
 
@@ -39,6 +40,10 @@ struct HarnessOptions {
 extension AppDelegate {
     func startHarnessIfRequested() {
         let options = HarnessOptions()
+        if let seconds = options.benchSeconds {
+            runBench(seconds: seconds, options: options)
+            return
+        }
         if options.deviceLayoutTest {
             Task { @MainActor [self] in
                 let devices = await DeviceReader().read(timeout: 5)
