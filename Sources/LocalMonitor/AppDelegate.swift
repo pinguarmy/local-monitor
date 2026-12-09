@@ -240,10 +240,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         panelIsWarm = true
-        guard popover.isShown else {
-            monitor.stop()
-            return
-        }
+        // `popover.isShown` is deliberately not consulted here. `--sampling-test` opens the
+        // panel while the app is still launching, when AppKit does not show the popover at all
+        // (isShown stays false), and it measures the sampling that this call starts.
+        // `popoverDidClose` stops sampling after a real show.
+        //
         // Refreshed after the panel is on screen; neither call blocks (both read on their own
         // queues and publish when done), so a click never waits for IOKit or ServiceManagement.
         model.refresh()
