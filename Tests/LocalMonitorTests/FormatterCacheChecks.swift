@@ -18,7 +18,8 @@ func runFormatterCacheChecks(_ check: (Bool, String) -> Void) {
     let center = NotificationCenter()
     let cache = FormatterCache(notificationCenter: center)
     check(cache.buildCount == 0, "nothing is built before the first use")
-    for value in [0, 1, 1023, 1024, 1536 * 1024, 8 * gib, 460 * gib, Int64.max] {
+    let byteCounts: [Int64] = [0, 1, 1023, 1024, 1536 * 1024, 8 * gib, 460 * gib, Int64.max]
+    for value in byteCounts {
         check(cache.byteCount(value) == freshBytes(value), "cached byte formatting matches a fresh formatter at \(value)")
     }
     check(cache.buildCount == 1, "one byte formatter serves every call")
