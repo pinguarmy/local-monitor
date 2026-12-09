@@ -12,7 +12,8 @@ import Darwin
 /// opening the panel; `first_sample_ms` / `first_cpu_ms` until the first system snapshot and the
 /// first one carrying a CPU percentage (panel runs only, `-1` when not observed within 4 s);
 /// then, over the steady window that starts after a 4 s settle: `cpu_ms` (user + system),
-/// `interrupt_wakeups`, `idle_wakeups`, and `footprint_kb` at the end of the window.
+/// `interrupt_wakeups`, `idle_wakeups`, and `footprint_kb` at the end of the window; finally
+/// `reopen_ms`, the synchronous part of opening the panel a second time (panel runs only).
 extension HarnessOptions {
     var benchSeconds: TimeInterval? {
         value(after: "--bench").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 600) : nil }
@@ -105,11 +106,23 @@ extension AppDelegate {
                     let idle = wakeStart.flatMap { start in wakeEnd.map { Int64($0.idle) - Int64(start.idle) } } ?? -1
                     let shown = popover.isShown
                     func f(_ value: Double) -> String { String(format: "%.1f", value) }
-                    print("BENCH panel=\(options.benchPanel) page=\(monitor.page.rawValue) metric=\(menuBar.metric.rawValue) seconds=\(Int(seconds)) launch_ms=\(f(launchMs)) toggle_ms=\(f(toggleMs)) first_sample_ms=\(f(firstSampleMs)) first_cpu_ms=\(f(firstCPUMs)) cpu_ms=\(f(cpu)) interrupt_wakeups=\(interrupt) idle_wakeups=\(idle) footprint_kb=\(BenchProbe.footprintKilobytes()) panel_shown_at_end=\(shown)")
-                    if shown { popover.performClose(nil) }
-                    applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
-                    fflush(stdout)
-                    exit(options.benchPanel && !shown ? 1 : 0)
+                    let line = "BENCH panel=\(options.benchPanel) page=\(monitor.page.rawValue) metric=\(menuBar.metric.rawValue) seconds=\(Int(seconds)) launch_ms=\(f(launchMs)) toggle_ms=\(f(toggleMs)) first_sample_ms=\(f(firstSampleMs)) first_cpu_ms=\(f(firstCPUMs)) cpu_ms=\(f(cpu)) interrupt_wakeups=\(interrupt) idle_wakeups=\(idle) footprint_kb=\(BenchProbe.footprintKilobytes()) panel_shown_at_end=\(shown)"
+                    let finish: (Double) -> Void = { [self] reopenMs in
+                        print(line + " reopen_ms=\(f(reopenMs))")
+                        if popover.isShown { popover.performClose(nil) }
+                        applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+                        fflush(stdout)
+                        exit(options.benchPanel && !shown ? 1 : 0)
+                    }
+                    guard options.benchPanel, shown else { return finish(-1) }
+                    // Second open: close, let the close animation finish, then time reopening.
+                    popover.performClose(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                        let reopened = ProcessInfo.processInfo.systemUptime
+                        togglePanel()
+                        let reopenMs = (ProcessInfo.processInfo.systemUptime - reopened) * 1000
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { finish(reopenMs) }
+                    }
                 }
             }
         }
