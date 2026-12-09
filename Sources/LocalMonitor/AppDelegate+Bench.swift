@@ -6,7 +6,9 @@ import Darwin
 /// Without `--bench-panel` only the menu bar item runs (combine with `--menu-bar-metric`).
 /// With `--bench-panel` the panel is opened on `--preview-page` (default: the first tab) and
 /// stays open; the popover is transient, so `panel_shown_at_end=false` means something else
-/// took focus and the run should be repeated.
+/// took focus and the run should be repeated. `--bench-prewarm` runs the panel pre-warm 0.3 s
+/// before the panel opens (or would open), as if the pointer had reached the status item
+/// first; without it `toggle_ms` is the cost of a click that nothing announced.
 ///
 /// Fields: `launch_ms` process start to harness start; `toggle_ms` the synchronous part of
 /// opening the panel; `first_sample_ms` / `first_cpu_ms` until the first system snapshot and the
@@ -19,6 +21,7 @@ extension HarnessOptions {
         value(after: "--bench").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 600) : nil }
     }
     var benchPanel: Bool { arguments.contains("--bench-panel") }
+    var benchPrewarm: Bool { arguments.contains("--bench-prewarm") }
 }
 
 private enum BenchProbe {
@@ -72,6 +75,9 @@ extension AppDelegate {
         var firstSampleMs = -1.0
         var firstCPUMs = -1.0
         var latencyTimer: Timer?
+        if options.benchPrewarm {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in prewarmPanel() }
+        }
         // One second for the menu bar item to settle before the panel opens.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
             if options.benchPanel {

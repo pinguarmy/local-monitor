@@ -17,11 +17,21 @@ enum StatusItemGlyph {
     }
 }
 
+/// Owner of the status item button's tracking area: reports the pointer arriving over the item.
+private final class StatusItemHoverObserver: NSResponder {
+    var onEnter: (() -> Void)?
+
+    override func mouseEntered(with event: NSEvent) { onEnter?() }
+    override func mouseExited(with event: NSEvent) {}
+}
+
 /// Menu bar item, popover and system event wiring. Launch-argument test modes live in
 /// AppDelegate+Harness.swift.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    let model = BatteryModel()
+    /// The first read happens here, synchronously (a few milliseconds): the status item and
+    /// the menu bar default need it at launch. Every later read runs off the main thread.
+    let model = BatteryModel(readsInBackground: true)
     let monitor = MonitorModel()
     let launchAtLogin = LaunchAtLogin()
     /// Menu bar choice; `--menu-bar-metric` overrides it for one run without persisting.
@@ -31,6 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private(set) var item: NSStatusItem?
     /// SF Symbol name currently shown in the status item, nil when no glyph resolved.
     private(set) var statusGlyphName: String?
+    private let hoverObserver = StatusItemHoverObserver()
+    /// The panel's view hierarchy has been built and laid out once (by `prewarmPanel` or a show).
+    private(set) var panelIsWarm = false
     let popover = NSPopover()
     private var wakeObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
@@ -50,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.action = #selector(togglePanel)
             button.sendAction(on: [.leftMouseUp])
             button.setAccessibilityLabel(L10n.appName)
+            hoverObserver.onEnter = { [weak self] in self?.prewarmPanel() }
+            button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                                  owner: hoverObserver, userInfo: nil))
         }
         popover.behavior = .transient
         popover.delegate = self
@@ -151,19 +167,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.setAccessibilityValue(content.accessibilityValue)
     }
 
+    /// Builds the panel's view hierarchy and runs its first layout before the first click.
+    /// The first `popover.show` otherwise does this inside the click (the largest part of the
+    /// time to open the panel for the first time). Called when the pointer reaches the status
+    /// item, so a Mac where the panel is never opened pays neither the time nor the memory.
+    /// Does nothing once the panel has been laid out, by this or by an actual show.
+    func prewarmPanel() {
+        guard !panelIsWarm, !popover.isShown, let view = popover.contentViewController?.view else { return }
+        panelIsWarm = true
+        view.frame = NSRect(origin: .zero, size: popover.contentSize)
+        view.layoutSubtreeIfNeeded()
+    }
+
     @objc func togglePanel() {
         guard let button = item?.button else { return }
-        if popover.isShown { popover.performClose(nil) }
-        else {
-            model.refresh()
-            launchAtLogin.reload()
-            // Accessory apps launched in the background must activate on an explicit click,
-            // otherwise a transient popover can dismiss immediately before accepting input.
-            NSApp.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-            monitor.updateVisibility(true)
+        if popover.isShown {
+            popover.performClose(nil)
+            return
         }
+        // Sampling starts before the popover is shown, so the first system read runs on its
+        // queue while the main thread lays the panel out, instead of after it.
+        monitor.updateVisibility(true)
+        // Accessory apps launched in the background must activate on an explicit click,
+        // otherwise a transient popover can dismiss immediately before accepting input.
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        panelIsWarm = true
+        guard popover.isShown else {
+            monitor.stop()
+            return
+        }
+        // Refreshed after the panel is on screen; neither call blocks (both read on their own
+        // queues and publish when done), so a click never waits for IOKit or ServiceManagement.
+        model.refresh()
+        launchAtLogin.reload()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

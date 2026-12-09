@@ -12,7 +12,7 @@ import DeviceCore
 /// (`--language` is read by `AppLanguage.launchDefault()`),
 /// --preview-fixture (render built-in representative data instead of live data),
 /// --menu-bar-metric battery|cpu|memory|iconOnly (this run only, never persisted),
-/// --bench <seconds> [--bench-panel] (self-measurement, see AppDelegate+Bench.swift).
+/// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift).
 struct HarnessOptions {
     let arguments: [String]
 

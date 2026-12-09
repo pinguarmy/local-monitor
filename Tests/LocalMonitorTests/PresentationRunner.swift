@@ -30,6 +30,7 @@ struct PresentationRunner {
         runSnapshotContinuityChecks(check)
         runStoreChecks(check)
         runSamplingCaptionChecks(check)
+        runBackgroundReadChecks(check)
         print("UI presentation/model: \(assertions) assertions, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
