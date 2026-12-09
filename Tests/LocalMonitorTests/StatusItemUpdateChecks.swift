@@ -133,3 +133,30 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
                                               accessibilityValue: "", showsChargingIndicator: true)) == nil,
           "no image when no candidate resolves")
 }
+
+/// The hover observer reports a pointer that stays, not one that passes.
+@MainActor
+func runHoverObserverChecks(_ check: (Bool, String) -> Void) {
+    var reports = 0
+    let observer = StatusItemHoverObserver(dwell: 0.03)
+    observer.onDwell = { reports += 1 }
+
+    observer.pointerEntered()
+    check(reports == 0, "nothing is reported before the dwell elapses")
+    check(pumpMainRunLoop(timeout: 2) { reports == 1 }, "a pointer that stays is reported once")
+    pumpMainRunLoop(timeout: 0.1) { false }
+    check(reports == 1, "one arrival gives one report")
+
+    observer.pointerEntered()
+    observer.pointerExited()
+    pumpMainRunLoop(timeout: 0.15) { false }
+    check(reports == 1, "a pointer that leaves within the dwell is not reported")
+
+    observer.pointerEntered()
+    observer.pointerEntered()
+    pumpMainRunLoop(timeout: 0.15) { false }
+    check(reports == 2, "entering twice without leaving still gives a single report")
+
+    check(StatusItemHoverObserver.defaultDwell >= 0.05 && StatusItemHoverObserver.defaultDwell <= 0.2,
+          "the default dwell filters a pass and still precedes a click")
+}

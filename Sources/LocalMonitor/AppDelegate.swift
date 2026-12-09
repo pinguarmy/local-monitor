@@ -59,12 +59,44 @@ final class StatusItemImageCache {
     }
 }
 
-/// Owner of the status item button's tracking area: reports the pointer arriving over the item.
-private final class StatusItemHoverObserver: NSResponder {
-    var onEnter: (() -> Void)?
+/// Owner of the status item button's tracking area: reports the pointer resting on the item.
+/// The pointer must stay for `dwell` before `onDwell` runs, so one that only crosses the item
+/// on its way along the menu bar triggers nothing. A click follows the pointer's arrival by
+/// a few hundred milliseconds, which leaves room for the dwell and the work it starts.
+final class StatusItemHoverObserver: NSResponder {
+    static let defaultDwell: TimeInterval = 0.1
+    var onDwell: (() -> Void)?
+    private let dwell: TimeInterval
+    private var pending: DispatchWorkItem?
 
-    override func mouseEntered(with event: NSEvent) { onEnter?() }
-    override func mouseExited(with event: NSEvent) {}
+    init(dwell: TimeInterval = StatusItemHoverObserver.defaultDwell) {
+        self.dwell = dwell
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func mouseEntered(with event: NSEvent) { pointerEntered() }
+    override func mouseExited(with event: NSEvent) { pointerExited() }
+
+    /// Starts the dwell; entering again restarts it.
+    func pointerEntered() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pending = nil
+            self.onDwell?()
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + dwell, execute: work)
+    }
+
+    /// The pointer left before the dwell elapsed: nothing is reported.
+    func pointerExited() {
+        pending?.cancel()
+        pending = nil
+    }
 }
 
 /// Menu bar item, popover and system event wiring. Launch-argument test modes live in
@@ -110,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.setAccessibilityLabel(L10n.appName)
             // Set once: tabular digits keep the title's width independent of the digits shown.
             button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-            hoverObserver.onEnter = { [weak self] in self?.prewarmPanel() }
+            hoverObserver.onDwell = { [weak self] in self?.prewarmPanel() }
             button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                                   owner: hoverObserver, userInfo: nil))
         }
@@ -215,8 +247,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Builds the panel's view hierarchy and runs its first layout before the first click.
     /// The first `popover.show` otherwise does this inside the click (the largest part of the
-    /// time to open the panel for the first time). Called when the pointer reaches the status
-    /// item, so a Mac where the panel is never opened pays neither the time nor the memory.
+    /// time to open the panel for the first time). Called when the pointer rests on the status
+    /// item, so a Mac where the panel is never opened pays neither the time nor the memory
+    /// (measured on an M2: about 70 ms of main-thread work and 4.5 MB, against 30 to 40 ms
+    /// saved on the first click; warming at launch instead would charge every user that
+    /// memory for a saving that happens once per launch).
     /// Does nothing once the panel has been laid out, by this or by an actual show.
     func prewarmPanel() {
         guard !panelIsWarm, !popover.isShown, let view = popover.contentViewController?.view else { return }
