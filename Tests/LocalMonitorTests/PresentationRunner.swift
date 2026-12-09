@@ -24,6 +24,7 @@ struct PresentationRunner {
         runDeviceStatusChecks(check)
         runMenuBarChecks(check)
         runDeviceNameChecks(check)
+        runFormatterCacheChecks(check)
         print("UI presentation/model: \(assertions) assertions, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }

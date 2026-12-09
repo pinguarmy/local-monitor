@@ -89,7 +89,7 @@ enum L10n {
     static var devicesPolicyCaption: String { tr(en: "Read on open and Refresh only", zh: "设备仅打开时与手动读取") }
 
     static func updated(at date: Date) -> String {
-        let time = DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
+        let time = FormatterCache.shared.shortTime(date)
         return tr(en: "Updated \(time)", zh: "更新于 \(time)")
     }
 

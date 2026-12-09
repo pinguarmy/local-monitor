@@ -3,19 +3,14 @@ import Foundation
 /// Number and unit formatting. Units (GB, °C, mAh, W ...) read the same in both UI languages;
 /// anything with words goes through `L10n`.
 enum MonitorFormat {
+    /// Byte counts go through the shared `FormatterCache` instead of a formatter per call.
     static func bytes(_ value: UInt64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        formatter.allowsNonnumericFormatting = false
-        return formatter.string(fromByteCount: Int64(clamping: value))
+        FormatterCache.shared.byteCount(Int64(clamping: value))
     }
 
     static func bytesPerSecond(_ value: Double) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        formatter.allowsNonnumericFormatting = false
         let safe = value.isFinite ? min(Double(Int64.max / 2), max(0, value)) : 0
-        return L10n.perSecond(formatter.string(fromByteCount: Int64(safe)))
+        return L10n.perSecond(FormatterCache.shared.byteCount(Int64(safe)))
     }
 
     static func percent(_ value: Double) -> String {
