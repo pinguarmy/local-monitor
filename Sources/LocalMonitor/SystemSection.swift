@@ -1,11 +1,14 @@
 import SwiftUI
 import SystemCore
 
-/// System tab. Rows come from `VisibleMetrics`; sampling lifecycle lives in `MonitorModel`.
+/// System tab. Observes only `SystemStore`, so the 2 s samples re-evaluate this view and
+/// nothing above it. Rows come from `VisibleMetrics`; sampling lifecycle lives in `MonitorModel`.
 @MainActor
 struct SystemSection: View {
-    let snapshot: SystemSnapshot?
-    let isSampling: Bool
+    @ObservedObject var store: SystemStore
+
+    private var snapshot: SystemSnapshot? { store.snapshot }
+    private var isSampling: Bool { store.isSampling }
 
     private var headerCaption: String? {
         if isSampling { return L10n.sampling }

@@ -1,12 +1,15 @@
 import SwiftUI
 import DeviceCore
 
-/// Devices tab. All status text is derived from `status` + `issue` via `VisibleMetrics`;
+/// Devices tab. Observes only `DeviceStore`, so it is re-evaluated by device reads and by
+/// nothing else. All status text is derived from `status` + `issue` via `VisibleMetrics`;
 /// `DeviceSnapshot.message` is CLI diagnostics and is never displayed.
 @MainActor
 struct DevicesSection: View {
-    let snapshot: DeviceSnapshot?
-    let isReading: Bool
+    @ObservedObject var store: DeviceStore
+
+    private var snapshot: DeviceSnapshot? { store.snapshot }
+    private var isReading: Bool { store.showsProgress }
 
     /// "Reading…" in the header only while a shown refresh of an existing snapshot runs (manual
     /// Refresh); a first read shows the spinner in the body instead. Timer reads are silent.
@@ -66,7 +69,8 @@ struct StepList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+            // Steps within one list are distinct sentences; the text is the stable identity.
+            ForEach(Array(steps.enumerated()), id: \.element) { index, step in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(String(index + 1) + ".").monospacedDigit()
                     Text(step).fixedSize(horizontal: false, vertical: true)

@@ -14,10 +14,15 @@ enum MetricTone {
 }
 
 /// One visible metric: a title and an already formatted value.
-struct MetricItem: Equatable {
+struct MetricItem: Equatable, Identifiable {
     let title: String
     let value: String
     var tone: MetricTone = .normal
+
+    /// The title identifies a row within its group (titles are distinct there, see the row
+    /// checks). SwiftUI then keeps a row's identity when another row appears above it, e.g.
+    /// CPU usage arriving with the second sample, instead of re-labelling rows by position.
+    var id: String { title }
 }
 
 /// A usage bar drawn under the first row of a group (CPU usage, memory, disk).
@@ -70,9 +75,9 @@ struct MetricGroup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title { MetricGroupHeader(title: title) }
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+            ForEach(rows) { row in
                 MetricRow(item: row)
-                if index == 0, let gauge {
+                if let gauge, row.id == rows.first?.id {
                     GaugeBar(gauge: gauge)
                 }
             }

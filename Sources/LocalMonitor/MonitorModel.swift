@@ -6,22 +6,31 @@ import DeviceCore
 
 /// The contained non-Sendable reader is touched only by its owning serial queue.
 private final class SerialSystemReader: @unchecked Sendable {
-    let value = SystemReader()
+    /// Created by the first read, on the sampling queue. `SystemReader.init` asks Metal for the
+    /// default device, which is too slow for the main thread at launch and is never needed by
+    /// a user who does not open the System tab.
+    private(set) lazy var value = SystemReader()
 }
 
-/// Panel timers, each running only while the panel is visible on its tab and the Mac is awake
-/// (intervals in `SamplingPolicy`): system sampling on the System tab, a battery refresh on the
-/// Battery tab and a silent device re-read on the Devices tab. A single serial queue owns
-/// system baselines.
+/// Panel lifecycle: which tab is shown and the timers that feed it. Each timer runs only while
+/// the panel is visible on its tab and the Mac is awake (intervals in `SamplingPolicy`): system
+/// sampling on the System tab, a battery refresh on the Battery tab and a silent device re-read
+/// on the Devices tab. A single serial queue owns the system reader and its baselines.
+///
+/// The model itself publishes only page-level state (`page`, `lowPower`). The data each tab
+/// displays lives in its own observable store (`systemStore`, `deviceStore`, and the separate
+/// `BatteryModel`), so a new sample re-evaluates the views of that tab only; see
+/// `MonitorStores.swift`.
 @MainActor
 final class MonitorModel: ObservableObject {
     @Published var page: MonitorPage = .system
-    @Published private(set) var system: SystemSnapshot?
-    @Published private(set) var devices: DeviceSnapshot?
-    @Published private(set) var isSampling = false
-    /// Progress for the current device read ("Reading…", Refresh disabled). Only manual refresh
-    /// and the very first read show it; tab-open and timer reads are silent.
-    @Published private(set) var showsDeviceProgress = false
+    /// Low Power Mode as of the last (re)configuration. Page-level state: it changes every
+    /// tab's interval and footer caption, and it changes rarely.
+    @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// System tab data and history. Written only by this model.
+    let systemStore: SystemStore
+    /// Devices tab data. Written only by this model.
+    let deviceStore: DeviceStore
     /// At most one device read runs at a time, shown or silent.
     private(set) var isReadingDevices = false
     /// Refreshed by the battery timer; set by AppDelegate. Nil in previews, so they never read.
@@ -45,9 +54,16 @@ final class MonitorModel: ObservableObject {
 
     /// `initialSystem` and `initialDevices` seed preview renders without starting any reads.
     init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil) {
-        self.devices = initialDevices
-        self.system = initialSystem
+        systemStore = SystemStore(initialSnapshot: initialSystem)
+        deviceStore = DeviceStore(initialSnapshot: initialDevices)
     }
+
+    // Read-only views of the stores for code that is not a SwiftUI view (harness, bench,
+    // tests). They are not published here: views observe the stores directly.
+    var system: SystemSnapshot? { systemStore.snapshot }
+    var devices: DeviceSnapshot? { deviceStore.snapshot }
+    var isSampling: Bool { systemStore.isSampling }
+    var showsDeviceProgress: Bool { deviceStore.showsProgress }
 
     func updateVisibility(_ visible: Bool, sleeping: Bool = false) {
         panelVisible = visible
@@ -65,6 +81,9 @@ final class MonitorModel: ObservableObject {
     var isDeviceTimerRunning: Bool { deviceTimer != nil }
 
     private func configureSampling() {
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        // Assigning an unchanged value would still re-evaluate the panel chrome.
+        if lowPower != self.lowPower { self.lowPower = lowPower }
         configureSystemSampling()
         configureBatteryTimer()
         configureDeviceTimer()
@@ -77,14 +96,16 @@ final class MonitorModel: ObservableObject {
         warmUpTimer = nil
         generation += 1
         let interval = SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page,
-            isSleeping: sleeping, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
-        isSampling = interval != nil
+            isSleeping: sleeping, lowPower: lowPower)
+        systemStore.setSampling(interval != nil)
         guard let interval else {
             refreshPending = false
             return
         }
         // Enqueued before the next read. A read already in flight finishes first on the same
-        // serial queue; its result carries the old generation and is discarded.
+        // serial queue; its result carries the old generation and is discarded. The first
+        // snapshot after the reset has no CPU usage or network rates of its own; the store
+        // shows the previous ones until the warm-up sample arrives.
         queue.async { [reader] in reader.value.resetBaselines() }
         refreshSystem()
         let requestGeneration = generation
@@ -106,13 +127,13 @@ final class MonitorModel: ObservableObject {
         self.timer = timer
     }
 
-    /// Battery reads stay synchronous on the main actor (about a millisecond each).
+    /// The timer only asks for a refresh; `BatteryModel` reads on its own queue.
     private func configureBatteryTimer() {
         batteryTimer?.invalidate()
         batteryTimer = nil
         let hasBattery = battery.map { $0.snapshot.availability != .absent } ?? false
         guard let interval = SamplingPolicy.batteryInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping,
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, hasBattery: hasBattery) else { return }
+            lowPower: lowPower, hasBattery: hasBattery) else { return }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.battery?.refresh() }
         }
@@ -127,7 +148,7 @@ final class MonitorModel: ObservableObject {
         deviceTimer?.invalidate()
         deviceTimer = nil
         guard let interval = SamplingPolicy.deviceInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping,
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, lastIssue: devices?.issue) else { return }
+            lowPower: lowPower, lastIssue: devices?.issue) else { return }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.readDevices(showProgress: false) }
         }
@@ -161,7 +182,7 @@ final class MonitorModel: ObservableObject {
                 self.inFlight = false
                 self.systemReadCount += 1
                 if self.generation == requestGeneration, self.isSampling {
-                    self.system = sample
+                    self.systemStore.publish(sample)
                 }
                 if self.refreshPending {
                     self.refreshPending = false
@@ -180,18 +201,17 @@ final class MonitorModel: ObservableObject {
         guard panelVisible, page == .devices, !sleeping else { return }
         let showProgress = requested || devices == nil
         guard !isReadingDevices else {
-            if showProgress { showsDeviceProgress = true }
+            if showProgress { deviceStore.setShowsProgress(true) }
             return
         }
         isReadingDevices = true
-        showsDeviceProgress = showProgress
+        deviceStore.setShowsProgress(showProgress)
         deviceReadCount += 1
         Task { [weak self, deviceReader] in
             let result = await deviceReader.read(timeout: 5)
             guard let self else { return }
-            self.devices = result
             self.isReadingDevices = false
-            self.showsDeviceProgress = false
+            self.deviceStore.publish(result)
             self.configureDeviceTimer()
         }
     }

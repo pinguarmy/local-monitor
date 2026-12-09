@@ -67,7 +67,8 @@ struct BatterySection: View {
         if !snapshot.readErrors.isEmpty {
             NoteText(text: L10n.batteryPartialReadWarning, tone: .warning)
         }
-        ForEach(Array(footnotes.enumerated()), id: \.offset) { _, note in
+        // Each footnote is a distinct sentence, so the text itself is a stable identity.
+        ForEach(footnotes, id: \.self) { note in
             NoteText(text: note, size: 10)
         }
         Divider()

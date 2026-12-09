@@ -14,11 +14,15 @@ enum SamplingPolicy {
     }
 
     /// CPU usage and network rates need two samples. When sampling (re)starts, one extra
-    /// sample is taken this long after the first so those rows appear quickly; the regular
-    /// interval continues unchanged. Nil when there is no timer or the interval is already short.
+    /// sample is taken this long after the first so real values appear quickly; the regular
+    /// interval continues unchanged. A quarter of a second is long enough to mean something:
+    /// the kernel counts CPU time in 10 ms ticks per core, so even a two-core Mac accumulates
+    /// about 50 ticks in that window. Until it arrives the System tab keeps showing the
+    /// previous session's values (`SnapshotContinuity`) and the menu bar its placeholder.
+    /// Nil when there is no timer or the interval is already that short.
     static func warmUpDelay(interval: TimeInterval?) -> TimeInterval? {
         guard let interval else { return nil }
-        let delay: TimeInterval = 1
+        let delay: TimeInterval = 0.25
         return delay < interval ? delay : nil
     }
 
@@ -54,5 +58,33 @@ enum SamplingPolicy {
     /// Timer tolerance: lets macOS coalesce wake-ups; the rules above are not exact deadlines.
     static func tolerance(interval: TimeInterval) -> TimeInterval {
         interval * 0.2
+    }
+}
+
+/// The footer caption that explains the current tab's sampling policy, as pure rules over the
+/// same inputs as `SamplingPolicy`. Each tab's caption depends on that tab's data only, so the
+/// footer can observe one store at a time.
+enum SamplingCaption {
+    static func system(isSampling: Bool, lowPower: Bool) -> String {
+        guard isSampling else { return L10n.systemSamplingPaused }
+        let interval = SamplingPolicy.systemInterval(panelVisible: true, page: .system, isSleeping: false,
+                                                     lowPower: lowPower) ?? 2
+        return L10n.systemSamplingEvery(seconds: Int(interval))
+    }
+
+    static func battery(hasBattery: Bool, lowPower: Bool) -> String {
+        guard let interval = SamplingPolicy.batteryInterval(panelVisible: true, page: .battery, isSleeping: false,
+                                                            lowPower: lowPower, hasBattery: hasBattery) else {
+            return L10n.batteryEventsOnlyCaption
+        }
+        return L10n.batteryRefreshEvery(seconds: Int(interval))
+    }
+
+    static func devices(lastIssue: DeviceReadIssue?, lowPower: Bool) -> String {
+        guard let interval = SamplingPolicy.deviceInterval(panelVisible: true, page: .devices, isSleeping: false,
+                                                           lowPower: lowPower, lastIssue: lastIssue) else {
+            return L10n.devicesPolicyCaption
+        }
+        return L10n.devicesCheckEvery(seconds: Int(interval))
     }
 }

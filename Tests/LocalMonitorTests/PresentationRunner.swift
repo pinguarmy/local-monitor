@@ -27,6 +27,9 @@ struct PresentationRunner {
         runFormatterCacheChecks(check)
         runRingBufferChecks(check)
         runSystemHistoryChecks(check)
+        runSnapshotContinuityChecks(check)
+        runStoreChecks(check)
+        runSamplingCaptionChecks(check)
         print("UI presentation/model: \(assertions) assertions, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
@@ -114,9 +117,10 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
             }
         }
     }
-    check(SamplingPolicy.warmUpDelay(interval: 2) == 1, "warm-up 1 s at the 2 s interval")
-    check(SamplingPolicy.warmUpDelay(interval: 5) == 1, "warm-up 1 s in Low Power Mode")
-    check(SamplingPolicy.warmUpDelay(interval: 1) == nil, "no warm-up when the interval is already short")
+    check(SamplingPolicy.warmUpDelay(interval: 2) == 0.25, "warm-up a quarter second after the first sample")
+    check(SamplingPolicy.warmUpDelay(interval: 5) == 0.25, "same warm-up in Low Power Mode")
+    check(SamplingPolicy.warmUpDelay(interval: 0.25) == nil && SamplingPolicy.warmUpDelay(interval: 0.1) == nil,
+          "no warm-up when the interval is already that short")
     check(SamplingPolicy.warmUpDelay(interval: nil) == nil, "no warm-up without sampling")
 
     // Battery tab refresh and Devices tab re-read: only while visible on their own tab and awake.
@@ -166,7 +170,7 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
                 let interval = SamplingPolicy.menuBarInterval(metric: metric, isSleeping: sleeping, lowPower: lowPower)
                 let expected: TimeInterval? = (metric.needsLoadSampling && !sleeping) ? (lowPower ? 6 : 3) : nil
                 check(interval == expected, "menuBarInterval metric=\(metric.rawValue) sleeping=\(sleeping) lowPower=\(lowPower)")
-                if let interval { check(SamplingPolicy.warmUpDelay(interval: interval) == 1, "menu bar warm-up \(metric.rawValue)") }
+                if let interval { check(SamplingPolicy.warmUpDelay(interval: interval) == 0.25, "menu bar warm-up \(metric.rawValue)") }
             }
         }
     }
@@ -201,6 +205,7 @@ func runModelChecks(_ check: (Bool, String) -> Void) {
     let monitor = MonitorModel()
     check(monitor.page == .system, "app opens on the System tab")
     check(!monitor.isSampling && monitor.system == nil, "monitor idle until the panel opens")
+    check(monitor.devices == nil && monitor.systemStore.history.cpuUsagePercent.isEmpty, "no data or history before the first read")
     check(!monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning, "no panel timers until the panel opens")
     check(!monitor.showsDeviceProgress && !monitor.isReadingDevices, "no device read until the Devices tab opens")
 

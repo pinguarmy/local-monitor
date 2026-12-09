@@ -148,6 +148,30 @@ func runVisibleMetricChecks(_ check: (Bool, String) -> Void) {
         check(!partialRows.contains { $0.value.contains("debug") || $0.value.contains("AppleSmartBattery") || $0.value.contains("failed") },
               "no source path or failure explanation in rows (\(tag))")
 
+        // Row identity: a row is identified by its title, so titles are distinct within a group
+        // and a row keeps its identity when another one appears above it.
+        let groups: [(String, [MetricItem])] = [
+            ("cpu first frame", firstCPURows), ("cpu sampled", sampledCPURows),
+            ("cpu full", VisibleMetrics.cpuRows(PreviewFixtures.system.cpu)), ("gpu", VisibleMetrics.gpuRows(PreviewFixtures.system.gpu)),
+            ("memory", memorySwapRows), ("disk", diskRows), ("network", netLaterRows),
+            ("machine", VisibleMetrics.machineRows(PreviewFixtures.system)), ("device", fullRows),
+            ("battery charge", VisibleMetrics.batteryChargeRows(PreviewFixtures.battery)),
+            ("battery health", VisibleMetrics.batteryHealthRows(PreviewFixtures.battery)),
+            ("battery electrical", VisibleMetrics.batteryElectricalRows(PreviewFixtures.battery)),
+        ]
+        for (name, rows) in groups {
+            check(Set(rows.map { $0.id }).count == rows.count, "row identities are distinct in the \(name) group (\(tag))")
+            check(rows.allSatisfy { $0.id == $0.title }, "a row is identified by its title (\(name), \(tag))")
+        }
+        let usageAppears = VisibleMetrics.cpuRows(CPUStats(logicalCoreCount: 8, physicalCoreCount: 4, usagePercent: 12,
+                                                           loadAverage1: 1.5, loadAverage5: nil, loadAverage15: 0.8))
+        check(usageAppears.dropFirst().map { $0.id } == firstCPURows.map { $0.id },
+              "rows keep their identity when the usage row appears above them (\(tag))")
+        let footnotes = VisibleMetrics.batteryFootnotes(PreviewFixtures.battery)
+        check(Set(footnotes).count == footnotes.count && footnotes.count == 2, "footnotes are distinct (\(tag))")
+        check(Set(VisibleMetrics.connectSteps).count == VisibleMetrics.connectSteps.count
+                && Set(VisibleMetrics.unlockSteps).count == VisibleMetrics.unlockSteps.count, "steps are distinct (\(tag))")
+
         // Placeholder scan over every row set, in this language.
         let bannedZh = ["未采到", "未取得", "接口不提供", "等待", "不支持", "开发者模式", "未知"]
         let bannedEn = ["not sampled", "unavailable", "n/a", "waiting", "not supported", "developer mode", "unknown", "—"]
