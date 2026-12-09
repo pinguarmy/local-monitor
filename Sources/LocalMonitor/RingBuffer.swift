@@ -12,7 +12,8 @@ struct RingBuffer<Element> {
     private var head = 0
 
     init(capacity: Int) {
-        self.capacity = max(1, capacity)
+        // `Swift.max`: inside a collection type a bare `max` is the instance method.
+        self.capacity = Swift.max(1, capacity)
         storage.reserveCapacity(self.capacity)
     }
 
