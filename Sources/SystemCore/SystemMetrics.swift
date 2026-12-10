@@ -44,13 +44,17 @@ struct InterfaceCounters: Equatable {
     let sent: UInt64
     let name: String
     let kind: NetworkInterfaceKind
+    /// True when the counters may hold only their low 32 bits and so wrap every 4 GiB (the
+    /// routing-table fallback of `NetworkReader`); false for full 64-bit counters.
+    let wrapsAt32Bits: Bool
 
-    init(index: UInt32, received: UInt64, sent: UInt64, name: String = "", kind: NetworkInterfaceKind = .other) {
+    init(index: UInt32, received: UInt64, sent: UInt64, name: String = "", kind: NetworkInterfaceKind = .other, wrapsAt32Bits: Bool = false) {
         self.index = index
         self.received = received
         self.sent = sent
         self.name = name
         self.kind = kind
+        self.wrapsAt32Bits = wrapsAt32Bits
     }
 }
 
@@ -205,10 +209,11 @@ enum SystemMetrics {
         return Double(current - previous) / elapsed
     }
 
-    // MARK: Paired counters (network interfaces, drives)
+    // MARK: Paired counters (drives)
 
     /// Per-key deltas over the keys present in both samples. A key whose counters went
-    /// backwards (the interface or drive was re-created) is left out, alone.
+    /// backwards (the drive was re-created) is left out, alone. Drives are keyed by registry
+    /// entry id, which the kernel never reuses while the Mac is up, so this is rare.
     static func counterDeltas<Key: Hashable>(current: [Key: CounterPair], previous: [Key: CounterPair]) -> [Key: CounterPair] {
         var deltas = [Key: CounterPair]()
         for (key, now) in current {
@@ -216,14 +221,6 @@ enum SystemMetrics {
             deltas[key] = CounterPair(first: now.first - before.first, second: now.second - before.second)
         }
         return deltas
-    }
-
-    private static func counterPairs(_ interfaces: [InterfaceCounters]) -> [UInt32: CounterPair] {
-        var pairs = [UInt32: CounterPair](minimumCapacity: interfaces.count)
-        for interface in interfaces where pairs[interface.index] == nil {
-            pairs[interface.index] = CounterPair(first: interface.received, second: interface.sent)
-        }
-        return pairs
     }
 
     private static func counterPairs(_ drives: [DriveCounters]) -> [UInt64: CounterPair] {
@@ -236,35 +233,78 @@ enum SystemMetrics {
 
     // MARK: Network
 
+    /// Bytes counted between two readings of one cumulative counter. A counter that holds only
+    /// its low 32 bits wraps every 4 GiB (every 34 s at 1 Gbit/s), so for one of those a step
+    /// backwards between two values below 2^32 is one wrap. Any other step backwards means the
+    /// counter was reset (the interface was re-created): nil, because nothing says how much
+    /// was counted in between.
+    static func counterDelta(now: UInt64, before: UInt64, wrapsAt32Bits: Bool) -> UInt64? {
+        if now >= before { return now - before }
+        let limit = UInt64(UInt32.max)
+        guard wrapsAt32Bits, before <= limit, now <= limit else { return nil }
+        return now + (limit + 1) - before
+    }
+
+    /// Per-interface byte deltas over the interfaces present in both samples (by index), each
+    /// direction on its own; a direction is nil when its counter cannot be measured (see
+    /// `counterDelta`), and both are nil when the interface's counters came from different
+    /// sources in the two samples (64-bit and possibly 32-bit values cannot be compared).
+    static func interfaceDeltas(current: [InterfaceCounters], previous: [InterfaceCounters]) -> [UInt32: (received: UInt64?, sent: UInt64?)] {
+        var before = [UInt32: InterfaceCounters](minimumCapacity: previous.count)
+        for interface in previous where before[interface.index] == nil { before[interface.index] = interface }
+        var deltas = [UInt32: (received: UInt64?, sent: UInt64?)](minimumCapacity: current.count)
+        for interface in current where deltas[interface.index] == nil {
+            guard let old = before[interface.index] else { continue }
+            guard old.wrapsAt32Bits == interface.wrapsAt32Bits else {
+                deltas[interface.index] = (nil, nil)
+                continue
+            }
+            deltas[interface.index] = (counterDelta(now: interface.received, before: old.received, wrapsAt32Bits: interface.wrapsAt32Bits),
+                                       counterDelta(now: interface.sent, before: old.sent, wrapsAt32Bits: interface.wrapsAt32Bits))
+        }
+        return deltas
+    }
+
     /// Totals are the sum over the current interfaces. Rates are the sum of the per-interface
     /// deltas over the interfaces present in both samples, so Wi-Fi switching off or a VPN or
-    /// phone appearing does not interrupt them; an interface whose counter went backwards is
-    /// left out of that sample, alone.
+    /// phone appearing does not interrupt them. A direction (download or upload) has no total
+    /// rate in a sample in which any interface present in both samples cannot be measured in
+    /// that direction: leaving that interface out would understate the rate, and when it is
+    /// the one carrying the traffic while the others idle, would report a made-up zero.
     static func network(interfaces: [InterfaceCounters], uptime: Double, previous: NetworkBaseline?) -> NetworkStats {
         // The native reader already deduplicates indices. Keep the calculation safe for fixtures too.
         var seen = Set<UInt32>()
         let unique = interfaces.filter { seen.insert($0.index).inserted }.sorted { listedBefore($0, $1) }
         let received = unique.reduce(UInt64(0)) { saturatingAdd($0, $1.received) }
         let sent = unique.reduce(UInt64(0)) { saturatingAdd($0, $1.sent) }
-        var deltas = [UInt32: CounterPair]()
+        var deltas = [UInt32: (received: UInt64?, sent: UInt64?)]()
         var elapsed: Double?
         if let previous, let seconds = deltaWindow(now: uptime, baseline: previous.uptime).elapsed {
-            deltas = counterDeltas(current: counterPairs(unique), previous: counterPairs(previous.interfaces))
+            deltas = interfaceDeltas(current: unique, previous: previous.interfaces)
             // Without a single interface in both samples there is nothing to divide.
             if !deltas.isEmpty { elapsed = seconds }
+        }
+        /// The sum of one direction over every interface in both samples, or nil if one is missing.
+        func total(_ direction: ((received: UInt64?, sent: UInt64?)) -> UInt64?) -> UInt64? {
+            var sum: UInt64 = 0
+            for delta in deltas.values {
+                guard let bytes = direction(delta) else { return nil }
+                sum = saturatingAdd(sum, bytes)
+            }
+            return sum
         }
         var download: Double?
         var upload: Double?
         if let elapsed {
-            download = Double(deltas.values.reduce(UInt64(0)) { saturatingAdd($0, $1.first) }) / elapsed
-            upload = Double(deltas.values.reduce(UInt64(0)) { saturatingAdd($0, $1.second) }) / elapsed
+            download = total { $0.received }.map { Double($0) / elapsed }
+            upload = total { $0.sent }.map { Double($0) / elapsed }
         }
         let entries = unique.map { interface -> NetworkInterfaceStats in
             var interfaceDownload: Double?
             var interfaceUpload: Double?
             if let elapsed, let delta = deltas[interface.index] {
-                interfaceDownload = Double(delta.first) / elapsed
-                interfaceUpload = Double(delta.second) / elapsed
+                interfaceDownload = delta.received.map { Double($0) / elapsed }
+                interfaceUpload = delta.sent.map { Double($0) / elapsed }
             }
             return NetworkInterfaceStats(name: interface.name, kind: interface.kind, receivedBytes: interface.received, sentBytes: interface.sent,
                                          downloadBytesPerSecond: interfaceDownload, uploadBytesPerSecond: interfaceUpload)

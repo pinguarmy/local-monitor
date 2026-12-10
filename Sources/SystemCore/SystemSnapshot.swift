@@ -312,11 +312,12 @@ public struct NetworkInterfaceStats: Codable, Sendable, Equatable, Identifiable 
     /// BSD name, e.g. "en0".
     public let name: String
     public let kind: NetworkInterfaceKind
-    /// Cumulative since the interface was created.
+    /// Cumulative since the interface was created, 64-bit (from the interface MIB, like
+    /// `netstat -ib`).
     public let receivedBytes: UInt64
     public let sentBytes: UInt64
-    /// Nil when the interface was not in the previous sample, its counters went backwards, or
-    /// the totals have no rate either.
+    /// Nil when the interface was not in the previous sample, when there is no window (see
+    /// `NetworkStats.intervalSeconds`), or, per direction, when that counter went backwards.
     public let downloadBytesPerSecond: Double?
     public let uploadBytesPerSecond: Double?
 
@@ -338,8 +339,9 @@ public struct NetworkStats: Codable, Sendable {
     public let sentBytes: UInt64
     /// Sum of the per-interface deltas over the interfaces present in this and the previous
     /// sample, so an interface appearing or disappearing does not interrupt the rate. Nil
-    /// without a baseline at least `SystemReader.minimumDeltaInterval` old, or when no
-    /// interface is in both samples with nondecreasing counters.
+    /// without a baseline at least `SystemReader.minimumDeltaInterval` old, when no interface
+    /// is in both samples, and, for that direction only, when the counter of an interface in
+    /// both samples went backwards (it was reset): a partial sum would understate the rate.
     public let downloadBytesPerSecond: Double?
     public let uploadBytesPerSecond: Double?
     public let intervalSeconds: Double?

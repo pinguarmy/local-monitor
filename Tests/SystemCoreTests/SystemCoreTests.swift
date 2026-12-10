@@ -227,13 +227,14 @@ final class SystemCoreTests: XCTestCase {
         XCTAssertEqual(sample.intervalSeconds!, 2, accuracy: 0)
     }
 
-    func testNetworkCounterResetDropsOnlyThatInterface() {
+    func testNetworkCounterResetBlanksOnlyThatDirection() {
         let first = [InterfaceCounters(index: 1, received: 100, sent: 100), InterfaceCounters(index: 2, received: 100, sent: 100)]
         let second = [InterfaceCounters(index: 1, received: 10, sent: 10, name: "en0", kind: .wifi), InterfaceCounters(index: 2, received: 1000, sent: 500, name: "en5", kind: .ethernet)]
         let sample = SystemMetrics.network(interfaces: second, uptime: 12, previous: NetworkBaseline(uptime: 10, interfaces: first))
-        // Interface 1 went backwards (it was re-created): only interface 2 is measured.
-        XCTAssertEqual(sample.downloadBytesPerSecond!, 450, accuracy: 0)
-        XCTAssertEqual(sample.uploadBytesPerSecond!, 200, accuracy: 0)
+        // Interface 1 was reset (64-bit counters went backwards). Summing interface 2 alone would
+        // understate the total, so the totals have no rate in this sample; interface 2 has its own.
+        XCTAssertNil(sample.downloadBytesPerSecond)
+        XCTAssertNil(sample.uploadBytesPerSecond)
         XCTAssertEqual(sample.intervalSeconds!, 2, accuracy: 0)
         XCTAssertEqual(sample.receivedBytes, 1010)
         XCTAssertEqual(sample.sentBytes, 510)
@@ -249,10 +250,68 @@ final class SystemCoreTests: XCTestCase {
         let listed = SystemMetrics.network(interfaces: [InterfaceCounters(index: 4, received: 1, sent: 1, name: "en10"), InterfaceCounters(index: 9, received: 1, sent: 1, name: "en0"),
                                                         InterfaceCounters(index: 6, received: 1, sent: 1, name: "en2")], uptime: 1, previous: nil)
         XCTAssertEqual((listed.interfaces ?? []).map { $0.name }, ["en0", "en2", "en10"])
-        // One counter of a pair going backwards is enough to leave the interface out.
+        // The directions are independent: only the one that went backwards loses its rate.
         let half = SystemMetrics.network(interfaces: [InterfaceCounters(index: 1, received: 200, sent: 50)], uptime: 12, previous: NetworkBaseline(uptime: 10, interfaces: first))
-        XCTAssertNil(half.downloadBytesPerSecond)
-        XCTAssertNil(half.intervalSeconds)
+        XCTAssertEqual(half.downloadBytesPerSecond!, 50, accuracy: 0)
+        XCTAssertNil(half.uploadBytesPerSecond)
+        XCTAssertEqual(half.intervalSeconds!, 2, accuracy: 0)
+        XCTAssertEqual((half.interfaces ?? [])[0].downloadBytesPerSecond!, 50, accuracy: 0)
+        XCTAssertNil((half.interfaces ?? [])[0].uploadBytesPerSecond)
+        // The reviewed failure: the busy interface steps back while idle ports stay at zero.
+        // That must never read as 0 B/s.
+        let idle = (2...4).map { InterfaceCounters(index: UInt32($0), received: 0, sent: 0) }
+        let busyBefore = InterfaceCounters(index: 1, received: 5_000_000_000, sent: 2_000)
+        let busyReset = InterfaceCounters(index: 1, received: 1_000, sent: 3_000)
+        let reset = SystemMetrics.network(interfaces: [busyReset] + idle, uptime: 12, previous: NetworkBaseline(uptime: 10, interfaces: [busyBefore] + idle))
+        XCTAssertNil(reset.downloadBytesPerSecond)
+        XCTAssertEqual(reset.uploadBytesPerSecond!, 500, accuracy: 0)
+    }
+
+    func testNetworkThirtyTwoBitCountersWrapBetweenSamples() {
+        let limit = UInt64(UInt32.max)
+        // A counter that holds only its low 32 bits and passed 2^32 between two samples.
+        XCTAssertEqual(SystemMetrics.counterDelta(now: 1_000, before: limit - 999, wrapsAt32Bits: true), 2_000)
+        XCTAssertEqual(SystemMetrics.counterDelta(now: 0, before: limit, wrapsAt32Bits: true), 1)
+        XCTAssertEqual(SystemMetrics.counterDelta(now: 7, before: 7, wrapsAt32Bits: true), 0)
+        // Full 64-bit counters do not wrap: a step back is a reset. Nor do values above 2^32.
+        XCTAssertNil(SystemMetrics.counterDelta(now: 1_000, before: limit - 999, wrapsAt32Bits: false))
+        XCTAssertNil(SystemMetrics.counterDelta(now: 1_000, before: limit + 5, wrapsAt32Bits: true))
+        XCTAssertEqual(SystemMetrics.counterDelta(now: limit + 10, before: limit - 10, wrapsAt32Bits: false), 20)
+        // Through `network`: received wraps, sent does not; both are measured.
+        let before = [InterfaceCounters(index: 1, received: limit - 999, sent: 500, name: "en0", wrapsAt32Bits: true),
+                      InterfaceCounters(index: 2, received: 0, sent: 0, name: "en1", wrapsAt32Bits: true)]
+        let after = [InterfaceCounters(index: 1, received: 3_000, sent: 900, name: "en0", wrapsAt32Bits: true),
+                     InterfaceCounters(index: 2, received: 0, sent: 0, name: "en1", wrapsAt32Bits: true)]
+        let sample = SystemMetrics.network(interfaces: after, uptime: 12, previous: NetworkBaseline(uptime: 10, interfaces: before))
+        XCTAssertEqual(sample.downloadBytesPerSecond!, 2_000, accuracy: 0)
+        XCTAssertEqual(sample.uploadBytesPerSecond!, 200, accuracy: 0)
+        XCTAssertEqual((sample.interfaces ?? [])[0].downloadBytesPerSecond!, 2_000, accuracy: 0)
+        // Counters from different sources in the two samples cannot be compared.
+        let switched = [InterfaceCounters(index: 1, received: limit + 9_000, sent: 900, name: "en0"),
+                        InterfaceCounters(index: 2, received: 0, sent: 0, name: "en1", wrapsAt32Bits: true)]
+        let mixed = SystemMetrics.network(interfaces: switched, uptime: 12, previous: NetworkBaseline(uptime: 10, interfaces: before))
+        XCTAssertNil(mixed.downloadBytesPerSecond)
+        XCTAssertNil(mixed.uploadBytesPerSecond)
+        XCTAssertNil((mixed.interfaces ?? [])[0].downloadBytesPerSecond)
+        XCTAssertEqual((mixed.interfaces ?? [])[1].downloadBytesPerSecond!, 0, accuracy: 0)
+    }
+
+    func testNetworkPrefersTheInterfaceMIBsFullCounters() {
+        let record = NetworkReader.Record(index: 11, name: "en0", flags: UInt32(IFF_UP), received: 1_030_175_570, sent: 1_899_025_923)
+        XCTAssertTrue(record.wrapsAt32Bits)
+        // As on the test Mac (macOS 27): the routing table's counters are the MIB's modulo 2^32.
+        let full = NetworkReader.withFullCounters(record, (name: "en0", received: 22_505_012_050, sent: 6_193_993_219))
+        XCTAssertEqual(full.received, 22_505_012_050)
+        XCTAssertEqual(full.sent, 6_193_993_219)
+        XCTAssertFalse(full.wrapsAt32Bits)
+        XCTAssertEqual(full.received % (UInt64(UInt32.max) + 1), record.received)
+        XCTAssertEqual(full.sent % (UInt64(UInt32.max) + 1), record.sent)
+        // No answer, or an answer for another interface (the index was reused): keep the
+        // routing-table counters, marked as possibly 32-bit.
+        XCTAssertEqual(NetworkReader.withFullCounters(record, nil), record)
+        XCTAssertEqual(NetworkReader.withFullCounters(record, (name: "en7", received: 1, sent: 1)), record)
+        let unnamed = NetworkReader.Record(index: 3, name: "", flags: 0, received: 5, sent: 5)
+        XCTAssertEqual(NetworkReader.withFullCounters(unnamed, (name: "", received: 9, sent: 9)), unnamed)
     }
 
     func testNetworkRatesSurviveInterfacesAppearingAndDisappearing() {
