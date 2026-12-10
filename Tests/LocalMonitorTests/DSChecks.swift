@@ -10,4 +10,5 @@ func runDesignSystemChecks(_ check: (Bool, String) -> Void) {
     defer { L10n.language = launchLanguage }
     runDSFoundationChecks(check)
     runDSChromeChecks(check)
+    runDSBarChecks(check)
 }

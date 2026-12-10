@@ -405,9 +405,11 @@ struct DSStatTile: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // No scale factor here: a text that may shrink has a flexible height, and a stack
+            // then squeezes it even when there is room.
             DSType.text(tile.label, .tileLabel, .ink3, in: palette)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .center, spacing: 7) {
                 if case .ladder(let level, _) = tile.value {
                     DSLadderMark(level: level)
@@ -654,9 +656,9 @@ struct DSTopLine: View, Equatable {
                             .layoutPriority(1)
                     }
                 }
-                Spacer(minLength: 0)
             }
             .padding(.trailing, showsChevron ? 14 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 14)
             .overlay(alignment: .trailing) {
                 if showsChevron { DSChevronMark(direction: .right) }

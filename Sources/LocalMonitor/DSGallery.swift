@@ -62,7 +62,7 @@ struct DSGallerySheet {
 @MainActor
 enum DSGallery {
     static func sheets() -> [DSGallerySheet] {
-        [tokensSheet(), chromeSheet()]
+        [tokensSheet(), chromeSheet(), barsSheet()]
     }
 
     /// Renders a sheet offscreen at 2x. No window is created.
@@ -390,12 +390,17 @@ extension DSGallery {
                 DSSectionHeader(tr("By app", "按应用"), meta: [.note(tr("footprint", "占用量")), .reading(nil, "10.4 GB")]) {
                     DSViewToggle(labels: [DSStrings.viewList, DSStrings.viewMap], selection: 0, onSelect: { _ in })
                 }
+                DSSectionHeader(tr("Per core", "各核心"), meta: [.note(tr("2 min", "2 分钟"))]) {
+                    DSViewToggle(labels: [tr("now", "当前"), tr("2 min", "2 分钟")], selection: 1, onSelect: { _ in })
+                }
+                DSGalleryNote("DSSectionHeader + DSViewToggle (first selected · second selected)")
                 DSSectionHeader(tr("Network", "网络"), meta: [
                     .note("Wi-Fi · en0"), .reading(nil, "−52 dBm"), .reading(nil, "866 Mbps"), .reading(nil, "ch 149"),
-                ]) {
-                    DSViewToggle(labels: [DSStrings.viewList, DSStrings.viewMap], selection: 1, onSelect: { _ in })
-                }
-                DSGalleryNote("DSSectionHeader + DSViewToggle (list selected · map selected)")
+                ])
+                DSSectionHeader(tr("USB devices", "USB 设备"), meta: [
+                    .reading(nil, tr("2 connected", "已连接 2 台")), .note(tr("updated 14:32:08", "更新于 14:32:08")),
+                ])
+                DSGalleryNote("header meta: items carry their own separator; a missing item closes up")
                 HStack(spacing: 18) {
                     DSLevelLadder(level: .pressure(level: 1), word: tr("normal", "正常"), style: .meta)
                     DSLevelLadder(level: .pressure(level: 2), word: tr("warning", "警告"), style: .meta)
