@@ -68,6 +68,8 @@ enum DSTextRole: Equatable, CaseIterable {
     case nameSmall
     /// Name of a connected device.
     case deviceName
+    /// Name inside a treemap cell.
+    case cellName
     /// Notes and footnotes.
     case caption
     /// Section label ("CPU", "MEMORY").
@@ -106,6 +108,7 @@ enum DSTextRole: Equatable, CaseIterable {
         case .name: return DSTextStyle(size: 12)
         case .nameSmall: return DSTextStyle(size: 11)
         case .deviceName: return DSTextStyle(size: 13, weight: .semibold)
+        case .cellName: return DSTextStyle(size: 11, weight: .medium)
         case .caption: return DSTextStyle(size: zh ? 10.5 : 10)
         case .sectionLabel:
             return zh ? DSTextStyle(size: 11, weight: .medium, tracking: 0.22)

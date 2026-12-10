@@ -62,7 +62,7 @@ struct DSGallerySheet {
 @MainActor
 enum DSGallery {
     static func sheets() -> [DSGallerySheet] {
-        [tokensSheet(), chromeSheet(), barsSheet()]
+        [tokensSheet(), chromeSheet(), barsSheet(), tableSheet(), treemapSheet()]
     }
 
     /// Renders a sheet offscreen at 2x. No window is created.
