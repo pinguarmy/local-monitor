@@ -87,36 +87,44 @@ enum PreviewFixtures {
 
     /// A fully sampled system snapshot: per-core loads, composition, volumes, rates.
     static var system: SystemSnapshot {
-        SystemSnapshot(
-            timestamp: Date(),
-            cpu: CPUStats(logicalCoreCount: 8, physicalCoreCount: 8, usagePercent: 23.4,
-                          loadAverage1: 2.14, loadAverage5: 1.87, loadAverage15: 1.62,
-                          cores: cores, performanceCoreCount: 4, efficiencyCoreCount: 4),
-            gpu: GPUStats(name: "Apple M2", utilizationPercent: 12, coreCount: 10),
-            memory: MemoryStats(totalBytes: 8 * gib, usedBytes: 5847 * mib, availableBytes: 2345 * mib,
-                                compressedBytes: 737 * mib, swapUsedBytes: 1239 * mib, pressure: .normal,
-                                composition: MemoryComposition(usableBytes: 8 * gib, appBytes: 3676 * mib, wiredBytes: 1434 * mib,
-                                                               compressedBytes: 737 * mib, cachedFilesBytes: 1526 * mib,
-                                                               freeBytes: 819 * mib),
-                                swapTotalBytes: 2 * gib, compressorLogicalBytes: 1695 * mib,
-                                activity: MemoryActivity(pageInsPerSecond: 12, pageOutsPerSecond: 0, swapInsPerSecond: 0.4,
-                                                         swapOutsPerSecond: 0, compressionsPerSecond: 40,
-                                                         decompressionsPerSecond: 25, intervalSeconds: 2)),
-            // Volume sizes in decimal gigabytes, as Finder states them: "182 / 245 GB".
-            disk: DiskStats(totalBytes: 245_000_000_000, freeBytes: 63_000_000_000, availableBytes: 63_000_000_000),
-            network: NetworkStats(receivedBytes: 1884 * mib, sentBytes: 236 * mib, downloadBytesPerSecond: 2_527_000,
-                                  uploadBytesPerSecond: 188_000, intervalSeconds: 2,
-                                  interfaces: [NetworkInterfaceStats(name: "en0", kind: .wifi, receivedBytes: 1884 * mib,
-                                                                     sentBytes: 236 * mib, downloadBytesPerSecond: 2_527_000,
-                                                                     uploadBytesPerSecond: 188_000)]),
-            thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: 3 * 86_400 + 4 * 3600 + 12 * 60,
-            limitations: [],
-            // Awake 3 d 04 h, booted 5 d 02 h ago: the tile shows the time since boot.
-            secondsSinceBoot: 5 * 86_400 + 2 * 3600 + 47 * 60,
-            volumes: [VolumeStats(name: "Macintosh HD", fileSystem: "apfs", totalBytes: 245_000_000_000,
-                                  freeBytes: 63_000_000_000, availableBytes: 63_000_000_000, isRoot: true, isRemovable: false)],
-            diskIO: DiskIOStats(readBytes: 40 * gib, writtenBytes: 12 * gib, readBytesPerSecond: 13_000_000,
-                                writeBytesPerSecond: 3_250_000, intervalSeconds: 2))
+        // Built in parts: one nested expression is too much for some compilers' type checker.
+        let cpu: CPUStats = CPUStats(logicalCoreCount: 8, physicalCoreCount: 8, usagePercent: 23.4,
+                                     loadAverage1: 2.14, loadAverage5: 1.87, loadAverage15: 1.62,
+                                     cores: cores, performanceCoreCount: 4, efficiencyCoreCount: 4)
+        let gpu: GPUStats = GPUStats(name: "Apple M2", utilizationPercent: 12, coreCount: 10)
+        let composition: MemoryComposition = MemoryComposition(
+            usableBytes: 8 * gib, appBytes: 3676 * mib, wiredBytes: 1434 * mib,
+            compressedBytes: 737 * mib, cachedFilesBytes: 1526 * mib, freeBytes: 819 * mib)
+        let activity: MemoryActivity = MemoryActivity(
+            pageInsPerSecond: 12, pageOutsPerSecond: 0, swapInsPerSecond: 0.4, swapOutsPerSecond: 0,
+            compressionsPerSecond: 40, decompressionsPerSecond: 25, intervalSeconds: 2)
+        let memory: MemoryStats = MemoryStats(
+            totalBytes: 8 * gib, usedBytes: 5847 * mib, availableBytes: 2345 * mib,
+            compressedBytes: 737 * mib, swapUsedBytes: 1239 * mib, pressure: .normal,
+            composition: composition, swapTotalBytes: 2 * gib, compressorLogicalBytes: 1695 * mib,
+            activity: activity)
+        // Volume sizes in decimal gigabytes, as Finder states them: "182 / 245 GB".
+        let disk: DiskStats = DiskStats(totalBytes: 245_000_000_000, freeBytes: 63_000_000_000,
+                                        availableBytes: 63_000_000_000)
+        let wifi: NetworkInterfaceStats = NetworkInterfaceStats(
+            name: "en0", kind: .wifi, receivedBytes: 1884 * mib, sentBytes: 236 * mib,
+            downloadBytesPerSecond: 2_527_000, uploadBytesPerSecond: 188_000)
+        let network: NetworkStats = NetworkStats(
+            receivedBytes: 1884 * mib, sentBytes: 236 * mib, downloadBytesPerSecond: 2_527_000,
+            uploadBytesPerSecond: 188_000, intervalSeconds: 2, interfaces: [wifi])
+        let volume: VolumeStats = VolumeStats(name: "Macintosh HD", fileSystem: "apfs", totalBytes: 245_000_000_000,
+                                              freeBytes: 63_000_000_000, availableBytes: 63_000_000_000,
+                                              isRoot: true, isRemovable: false)
+        let diskIO: DiskIOStats = DiskIOStats(readBytes: 40 * gib, writtenBytes: 12 * gib,
+                                              readBytesPerSecond: 13_000_000, writeBytesPerSecond: 3_250_000,
+                                              intervalSeconds: 2)
+        let uptime: TimeInterval = 3 * 86_400 + 4 * 3600 + 12 * 60
+        // Awake 3 d 04 h, booted 5 d 02 h ago: the tile shows the time since boot.
+        let sinceBoot: TimeInterval = 5 * 86_400 + 2 * 3600 + 47 * 60
+        return SystemSnapshot(
+            timestamp: Date(), cpu: cpu, gpu: gpu, memory: memory, disk: disk, network: network,
+            thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: uptime, limitations: [],
+            secondsSinceBoot: sinceBoot, volumes: [volume], diskIO: diskIO)
     }
 
     /// Two minutes of history ending in `system`: a CPU burst a minute ago, steady memory.
