@@ -12,8 +12,12 @@ source "$ROOT/scripts/direct-core.sh"
 # both executables. The tests use their own copy of the libraries (see test-direct.sh).
 build_core_libraries "$OUT"
 # CoreWLAN is the public Wi-Fi framework behind SystemCore's WiFiReader. It is named here
-# rather than left to the module's autolink entry, like IOKit.
-LINK=(-I "$OUT" -L "$OUT" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit -framework CoreWLAN -Xlinker -dead_strip)
+# rather than left to the module's autolink entry, like IOKit. DeviceCore's peripheral readers
+# use AppKit and CoreGraphics (displays), CoreAudio, GameController, and IOBluetooth with
+# CoreBluetooth (the app's opt-in Bluetooth list; the CLI never calls them).
+FRAMEWORKS=(-framework IOKit -framework CoreWLAN -framework AppKit -framework CoreGraphics -framework CoreAudio
+  -framework GameController -framework IOBluetooth -framework CoreBluetooth)
+LINK=(-I "$OUT" -L "$OUT" -lBatteryCore -lSystemCore -lDeviceCore "${FRAMEWORKS[@]}" -Xlinker -dead_strip)
 # CLI: main.swift uses `@main ... static func main() async`, so -parse-as-library is required.
 "$SWIFTC" "${RELEASE_FLAGS[@]}" -parse-as-library "${LINK[@]}" \
   "$ROOT/Sources/MonitorCLI/main.swift" -o "$OUT/local-monitor-cli"

@@ -11,7 +11,11 @@ let package = Package(
     targets: [
         .target(name: "BatteryCore", linkerSettings: [.linkedFramework("IOKit")]),
         .target(name: "SystemCore", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreWLAN")]),
-        .target(name: "DeviceCore"),
+        .target(name: "DeviceCore", linkerSettings: [
+            .linkedFramework("IOKit"), .linkedFramework("AppKit"), .linkedFramework("CoreGraphics"),
+            .linkedFramework("CoreAudio"), .linkedFramework("GameController"), .linkedFramework("IOBluetooth"),
+            .linkedFramework("CoreBluetooth")
+        ]),
         .executableTarget(name: "MonitorCLI", dependencies: ["BatteryCore", "SystemCore", "DeviceCore"]),
         .executableTarget(name: "LocalMonitor", dependencies: ["BatteryCore", "SystemCore", "DeviceCore"], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI")]),
         .testTarget(name: "BatteryCoreTests", dependencies: ["BatteryCore"], exclude: ["StandaloneRunner.swift"]),

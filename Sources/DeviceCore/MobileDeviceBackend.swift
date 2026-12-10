@@ -8,12 +8,13 @@ import Darwin
 ///   - device attach/detach notifications (opaque handle + event code only, never am_device fields),
 ///     through a subscription that lasts for one read (`MobileDeviceBackend.read`, the one-shot
 ///     path) or for as long as the app shows its devices view (`DeviceMonitor`);
-///   - the transport of each handle via AMDeviceGetInterfaceType (optional), so that devices visible
-///     only over the network (Wi-Fi sync) are skipped and never queried — only USB devices are read;
+///   - the transport of each handle via AMDeviceGetInterfaceType (optional): USB handles are read
+///     first, and a handle visible over the network (Wi-Fi sync) gets a longer diagnostics window;
 ///   - after an existing pairing is confirmed (never created), individual allowlisted lockdown keys:
-///     ProductType, ProductVersion, DeviceClass and four com.apple.mobile.battery keys;
+///     ProductType, ProductVersion, DeviceClass, DeviceName (the name the owner gave the device,
+///     which the app shows unless names are hidden) and four com.apple.mobile.battery keys;
 ///   - one fixed diagnostics_relay battery query (see DiagnosticsBatteryReader).
-/// No UDID, serial number, device name or pairing record is ever requested.
+/// No UDID, serial number, ECID, phone number or pairing record is ever requested.
 final class MobileDeviceLibrary {
     typealias DeviceCall = @convention(c) (UnsafeMutableRawPointer?) -> Int32
     typealias DeviceLifetime = @convention(c) (UnsafeMutableRawPointer?) -> Void
@@ -110,13 +111,36 @@ enum DeviceScanPolicy {
     }
 }
 
-/// "USB only": a handle is skipped only when the optional transport query reports exactly 2 (Wi-Fi).
-/// Any other value, or a missing symbol (nil), reads the device as before.
+/// USB and Wi-Fi handles are both read, over the device's existing pairing only. The rules that
+/// differ: USB handles (and those whose transport is unknown) are read first, so a slow network
+/// device never delays a cabled one; a Wi-Fi handle gets a longer diagnostics window and is not
+/// started when too little of the read's time is left. A phone that is on USB and Wi-Fi at
+/// once is shown once, from USB (`DeviceSnapshotAssembly.removingDuplicates`).
 enum DeviceTransportPolicy {
     static let wifiInterfaceType: Int32 = 2
 
-    static func shouldSkip(interfaceType: Int32?) -> Bool {
-        interfaceType == wifiInterfaceType
+    /// The time the optional diagnostics query may take after the basic values: 1 s over USB,
+    /// 2.5 s over Wi-Fi (measured round trips over Wi-Fi are several times those over USB).
+    static func diagnosticsWindow(transport: DeviceTransport?) -> TimeInterval {
+        transport == .wifi ? 2.5 : 1.0
+    }
+
+    /// A Wi-Fi handle is not connected to with less than this left before the read's deadline.
+    static let minimumWiFiTime: TimeInterval = 2
+
+    /// The order in which handles are read: positions into `transports`, USB and unknown first,
+    /// each group in its original order.
+    static func readOrder(_ transports: [DeviceTransport?]) -> [Int] {
+        transports.indices.sorted { first, second in
+            let a = transports[first] == .wifi ? 1 : 0
+            let b = transports[second] == .wifi ? 1 : 0
+            return a != b ? a < b : first < second
+        }
+    }
+
+    /// Whether a Wi-Fi handle may still be started `remaining` seconds before the deadline.
+    static func startsWiFiRead(remaining: TimeInterval) -> Bool {
+        remaining >= minimumWiFiTime
     }
 }
 
@@ -179,25 +203,35 @@ private let notificationCallback: MobileDeviceLibrary.Callback = { info, context
     Unmanaged<DeviceEnumeration>.fromOpaque(context).takeUnretainedValue().receive(info)
 }
 
-/// Lockdown values that cannot change while a device stays attached: the model code, the OS
-/// version (an update restarts the device, which detaches it) and the device class.
-/// `DeviceMonitor` keeps them per attached handle so a refresh does not ask for them again.
+/// Lockdown values that do not change while a device stays attached: the model code, the OS
+/// version (an update restarts the device, which detaches it), the device class and the
+/// device's name (renaming a phone while it is attached is rare; the card shows the new name
+/// after it reconnects). `DeviceMonitor` keeps them per attached handle so a refresh does not
+/// ask for them again.
 struct DeviceProductFacts: Equatable {
-    static let keys = ["ProductType", "ProductVersion", "DeviceClass"]
+    /// The keys a complete answer has.
+    static let requiredKeys = ["ProductType", "ProductVersion", "DeviceClass"]
+    /// Every key asked for. A device that keeps its name to itself still gives a complete answer.
+    static let keys = requiredKeys + ["DeviceName"]
     /// Only string values no longer than the decoder accepts; anything else is dropped here.
     let strings: [String: String]
     /// True when the device returned a value for none of the keys.
     let isEmpty: Bool
-    /// Worth keeping only when every key was answered; a partial answer is asked again.
-    var isComplete: Bool { strings.count == DeviceProductFacts.keys.count }
+    /// Worth keeping only when every required key was answered; a partial answer is asked again.
+    var isComplete: Bool { DeviceProductFacts.requiredKeys.allSatisfy { strings[$0] != nil } }
     var dictionary: [String: Any] { strings }
+
+    /// The longest value kept per key, in UTF-8 bytes: a name is longer than a model code.
+    static func maximumLength(_ key: String) -> Int { key == "DeviceName" ? 256 : 40 }
 
     init(values: [String: Any]) {
         isEmpty = values.isEmpty
-        strings = values.compactMapValues { (value: Any) -> String? in
-            guard let text = value as? String, text.utf8.count <= 40 else { return nil }
-            return text
+        var kept: [String: String] = [:]
+        for (key, value) in values {
+            guard let text = value as? String, text.utf8.count <= DeviceProductFacts.maximumLength(key) else { continue }
+            kept[key] = text
         }
+        strings = kept
     }
 }
 
@@ -215,8 +249,8 @@ enum DeviceReadOutcome {
     case failure(DeviceReadStatus)
     /// Not an iPhone or iPad.
     case unsupported
-    /// Visible over Wi-Fi only: skipped, never queried.
-    case skippedNonUSB
+    /// A Wi-Fi handle of a device that this read already has over USB: not connected to again.
+    case duplicate
 }
 
 /// Turns the per-handle outcomes of one read into the snapshot's status and message.
@@ -232,17 +266,17 @@ enum DeviceSnapshotAssembly {
         guard !outcomes.isEmpty else { return result(.noDevice, DeviceMessage.noDevice) }
         var devices: [ConnectedDeviceSnapshot] = []
         var failures: [DeviceReadStatus] = []
-        var skippedNonUSB = 0
         var anyStale = false
         for outcome in outcomes {
             switch outcome {
             case .fresh(let device): devices.append(device)
             case .stale(let device): devices.append(device); anyStale = true
             case .failure(let status): failures.append(status)
-            case .unsupported: break
-            case .skippedNonUSB: skippedNonUSB += 1
+            case .unsupported, .duplicate: break
             }
         }
+        devices = removingDuplicates(devices)
+        anyStale = devices.contains { $0.isStale }
         if !devices.isEmpty {
             let message = anyStale ? DeviceMessage.staleShown
                 : (failures.isEmpty ? DeviceMessage.available : DeviceMessage.partiallyAvailable)
@@ -255,8 +289,17 @@ enum DeviceSnapshotAssembly {
         if !failures.isEmpty {
             return result(.unavailable, DeviceMessage.deviceUnreadable, issue: .deviceUnreadable)
         }
-        if skippedNonUSB == outcomes.count { return result(.noDevice, DeviceMessage.noUSBDevice) }
         return result(.noDevice, DeviceMessage.noReadableDevice)
+    }
+
+    /// A phone that is on USB and Wi-Fi at once arrives as two cards: the Wi-Fi card is dropped
+    /// when a card reached another way is the same device (`isSameDevice`). Two Wi-Fi cards, or
+    /// two USB cards, are never merged: they are two devices.
+    static func removingDuplicates(_ cards: [ConnectedDeviceSnapshot]) -> [ConnectedDeviceSnapshot] {
+        let wired = cards.filter { $0.transport != .wifi }
+        return cards.filter { card in
+            card.transport != .wifi || !wired.contains { $0.isSameDevice(as: card) }
+        }
     }
 }
 
@@ -325,20 +368,21 @@ enum MobileDeviceBackend {
             }
             var outcomes: [DeviceReadOutcome] = []
             var devices: [ConnectedDeviceSnapshot] = []
-            for handle in enumeration.handles {
-                guard !progress.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else {
+            let handles = enumeration.handles
+            let transports = handles.map { handle in DeviceTransport(interfaceType: library.interfaceType.map { $0(handle) }) }
+            // USB first; a Wi-Fi handle is read over its existing pairing too, with more time.
+            for index in DeviceTransportPolicy.readOrder(transports) {
+                let now = ProcessInfo.processInfo.systemUptime
+                guard !progress.isCancelled, now < deadline else {
                     return result(.timedOut, library, DeviceMessage.timedOutDuringRead, devices)
                 }
-                // USB only: a Wi-Fi-visible handle is skipped (not a failure) and never queried.
-                // It may also be a second handle for a phone already enumerated over USB.
-                let transport = library.interfaceType.map { $0(handle) }
-                if DeviceTransportPolicy.shouldSkip(interfaceType: transport) {
-                    outcomes.append(.skippedNonUSB)
+                if transports[index] == .wifi, !DeviceTransportPolicy.startsWiFiRead(remaining: deadline - now) {
+                    outcomes.append(.failure(.timedOut))
                     continue
                 }
-                let outcome = decode(readDevice(handle, library: library, knownProduct: nil,
-                                                deadline: deadline, progress: progress),
-                                     ordinal: devices.count + 1, readAt: nil)
+                let outcome = decode(readDevice(handles[index], library: library, knownProduct: nil,
+                                                transport: transports[index], deadline: deadline, progress: progress),
+                                     ordinal: devices.count + 1, readAt: nil, transport: transports[index])
                 if case .fresh(let device) = outcome { devices.append(device) }
                 outcomes.append(outcome)
             }
@@ -356,7 +400,7 @@ enum MobileDeviceBackend {
     /// was handled, answers no battery key and no diagnostics. That is a failed read, to be
     /// shown as the previous card marked stale, not a fresh card with every value missing.
     static func decode(_ raw: DeviceRawRead, ordinal: Int, readAt: Date?,
-                       productWasCached: Bool = false) -> DeviceReadOutcome {
+                       productWasCached: Bool = false, transport: DeviceTransport? = nil) -> DeviceReadOutcome {
         switch raw {
         case .failure(let status):
             return .failure(status)
@@ -364,19 +408,20 @@ enum MobileDeviceBackend {
             if productWasCached, battery.isEmpty, !diagnostics.hasValues { return .failure(.unavailable) }
             guard let decoded = DeviceDecoder.decode(product: product.dictionary, battery: battery,
                                                      diagnostics: diagnostics, ordinal: ordinal,
-                                                     readAt: readAt) else {
+                                                     readAt: readAt, transport: transport) else {
                 return product.isEmpty ? .failure(.unavailable) : .unsupported
             }
             return .fresh(decoded)
         }
     }
 
-    /// One read-only exchange with one device over its existing trusted pairing.
-    /// `knownProduct` are the product facts already read from this attached handle; when given,
-    /// the three product keys are not requested again and only the battery values are read.
+    /// One read-only exchange with one device over its existing trusted pairing, by cable or
+    /// over the network. `knownProduct` are the product facts already read from this attached
+    /// handle; when given, the product keys are not requested again and only the battery values
+    /// are read. `transport` sets the diagnostics window (`DeviceTransportPolicy`).
     static func readDevice(_ device: UnsafeMutableRawPointer, library: MobileDeviceLibrary,
-                           knownProduct: DeviceProductFacts?, deadline: TimeInterval,
-                           progress: DeviceReadProgress) -> DeviceRawRead {
+                           knownProduct: DeviceProductFacts?, transport: DeviceTransport? = nil,
+                           deadline: TimeInterval, progress: DeviceReadProgress) -> DeviceRawRead {
         let connectCode = library.connect?(device) ?? -1
         guard connectCode == 0 else { return .failure(DeviceNativeFailure.status(for: connectCode)) }
         defer { _ = library.disconnect?(device) }
@@ -408,10 +453,12 @@ enum MobileDeviceBackend {
         }
         guard !progress.isCancelled else { return .failure(.timedOut) }
         // Optional read-only diagnostics enrichment with its own tighter deadline to reserve
-        // margin for the basic reading (min(global-0.5s, now+1s)). A hang inside the private
-        // framework itself still cannot be bounded by this margin; see README risk notes.
+        // margin for the basic reading (min(global-0.5s, now+1s), 2.5 s over Wi-Fi). A hang
+        // inside the private framework itself still cannot be bounded by this margin; see
+        // README risk notes.
         var diagnostics: BatteryDiagnostics = .notAttempted
-        let diagDeadline = min(deadline - 0.5, ProcessInfo.processInfo.systemUptime + 1.0)
+        let diagDeadline = min(deadline - 0.5, ProcessInfo.processInfo.systemUptime
+                                   + DeviceTransportPolicy.diagnosticsWindow(transport: transport))
         if ProcessInfo.processInfo.systemUptime < diagDeadline {
             diagnostics = DiagnosticsBatteryReader.read(device: device, library: library,
                                                         deadline: diagDeadline, progress: progress)

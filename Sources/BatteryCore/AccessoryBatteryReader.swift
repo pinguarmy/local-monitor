@@ -16,10 +16,11 @@ import Darwin
 // PRIVACY. An accessory's description contains its name, which usually includes the owner's
 // first name, and identifiers that are stable across Macs. Only the fields in
 // `AccessoryBatteryDecoder.allowedFields` are ever copied out of a description: what kind
-// of thing it is, its charge and whether it is charging. "Name", "Accessory Identifier",
-// "Group Identifier", serial numbers, addresses, vendor and product numbers are never
-// copied, stored, logged or returned, and a string is only ever compared with fixed words,
-// never passed on.
+// of thing it is, its name, its charge and whether it is charging. The name is shown (the
+// app replaces it with the kind when names are hidden; `hidingNames()` drops it).
+// "Accessory Identifier", "Group Identifier", serial numbers, addresses, vendor and product
+// numbers are never copied, stored, logged or returned, and every other string is only ever
+// compared with fixed words, never passed on.
 
 /// What an accessory is, as far as the system's own category says. Never a product name.
 public enum AccessoryKind: String, Codable, Sendable, CaseIterable {
@@ -52,7 +53,7 @@ public struct AccessoryBatteryPart: Codable, Sendable, Equatable {
 ///
 /// Earbuds and their case arrive as two entries (`headphones` with `parts`, and
 /// `chargingCase`); the field that ties them together is an identifier and is not read, so
-/// they are not joined here. With one pair connected, showing them side by side is safe.
+/// they are not joined here. They usually carry the same name, which the app joins them by.
 public struct AccessoryBattery: Codable, Sendable, Equatable, Identifiable {
     /// Kind plus position among entries of that kind ("headphones-1"). Stable while the set
     /// of accessories does not change; it is not a device identifier.
@@ -65,13 +66,23 @@ public struct AccessoryBattery: Codable, Sendable, Equatable, Identifiable {
     public let isCharging: Bool?
     /// Left and right for earbuds that report them; empty otherwise.
     public let parts: [AccessoryBatteryPart]
+    /// The name the accessory carries ("Jordan's AirPods Pro"), cleaned: control characters
+    /// removed, at most 64 characters. Nil when it has none, and after `hidingName()`.
+    public let name: String?
 
-    public init(id: String, kind: AccessoryKind, percent: Int? = nil, isCharging: Bool? = nil, parts: [AccessoryBatteryPart] = []) {
+    public init(id: String, kind: AccessoryKind, percent: Int? = nil, isCharging: Bool? = nil, parts: [AccessoryBatteryPart] = [],
+                name: String? = nil) {
         self.id = id
         self.kind = kind
         self.percent = percent
         self.isCharging = isCharging
         self.parts = parts
+        self.name = name
+    }
+
+    /// The same accessory without its name.
+    public func hidingName() -> AccessoryBattery {
+        AccessoryBattery(id: id, kind: kind, percent: percent, isCharging: isCharging, parts: parts)
     }
 }
 
@@ -91,6 +102,12 @@ public struct AccessoryBatterySnapshot: Codable, Sendable, Equatable {
         self.accessories = accessories
         self.limitations = limitations
     }
+
+    /// The same reading with every accessory's name removed.
+    public func hidingNames() -> AccessoryBatterySnapshot {
+        AccessoryBatterySnapshot(timestamp: timestamp, isAvailable: isAvailable,
+                                 accessories: accessories.map { $0.hidingName() }, limitations: limitations)
+    }
 }
 
 /// Reads the accessory list. See the warning at the top of this file.
@@ -102,7 +119,7 @@ public struct AccessoryBatterySnapshot: Codable, Sendable, Equatable {
 public struct AccessoryBatteryReader: Sendable {
     public static let limitations: [String] = [
         "Experimental: accessory batteries come from IOPSCopyPowerSourcesByType, an undocumented IOKit function resolved at run time. It can stop working in any macOS release, in which case isAvailable is false.",
-        "Only the kind of accessory, its charge and its charging state are read. Names and identifiers are never read, so an accessory is listed by kind, and earbuds and their case are separate entries."
+        "Only the kind of accessory, its name, its charge and its charging state are read. Identifiers are never read, so earbuds and their case are separate entries. --hide-names removes the names."
     ]
 
     public init() {}
@@ -154,8 +171,10 @@ enum AccessoryBatteryDecoder {
     /// Every field that may be copied out of a description. Nothing else is looked at.
     static let allowedFields = [
         "Type", "Transport Type", "Is Present", "Accessory Category", "Part Identifier",
-        "Current Capacity", "Max Capacity", "Is Charging", "Combined Parts"
+        "Current Capacity", "Max Capacity", "Is Charging", "Combined Parts", "Name"
     ]
+    /// The most characters of a name that are kept.
+    static let maximumNameLength = 64
     /// The fields kept from each entry of "Combined Parts".
     static let allowedPartFields = ["Part Identifier", "Current Capacity", "Max Capacity", "Is Charging"]
 
@@ -176,6 +195,11 @@ enum AccessoryBatteryDecoder {
     private static func allowedValues(_ dictionary: NSDictionary, fields: [String]) -> [String: Any] {
         var result: [String: Any] = [:]
         for field in fields where field != "Combined Parts" {
+            if field == "Name" {
+                // Free text the user chose: cleaned and kept as a name, never compared or parsed.
+                if let name = cleanName(dictionary[field]) { result[field] = name }
+                continue
+            }
             if let text = dictionary[field] as? String {
                 if text.count <= 32 { result[field] = text }
             } else if let number = dictionary[field] as? NSNumber {
@@ -185,9 +209,35 @@ enum AccessoryBatteryDecoder {
         return result
     }
 
+    /// A name as it may be shown: a string, control characters and line breaks turned into
+    /// spaces, runs of white space collapsed, at most `maximumNameLength` characters.
+    static func cleanName(_ value: Any?) -> String? {
+        guard let text = value as? String else { return nil }
+        var result = ""
+        var pendingSpace = false
+        var kept = 0
+        for character in text.prefix(512) {
+            let isControl = character.unicodeScalars.contains { $0.properties.generalCategory == .control }
+            if character.isWhitespace || isControl {
+                pendingSpace = !result.isEmpty
+                continue
+            }
+            if pendingSpace {
+                result.append(" ")
+                kept += 1
+                pendingSpace = false
+            }
+            guard kept < maximumNameLength else { break }
+            result.append(character)
+            kept += 1
+        }
+        let trimmed = result.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// One entry per present accessory source, ordered by kind and then as given.
     static func decode(_ sources: [[String: Any]]) -> [AccessoryBattery] {
-        var entries: [(kind: AccessoryKind, percent: Int?, isCharging: Bool?, parts: [AccessoryBatteryPart])] = []
+        var entries: [(kind: AccessoryKind, percent: Int?, isCharging: Bool?, parts: [AccessoryBatteryPart], name: String?)] = []
         for source in sources {
             // The Mac's own battery and a UPS are not accessories, whatever list they arrive in.
             if let type = source["Type"] as? String, type == "InternalBattery" || type == "UPS" { continue }
@@ -204,7 +254,7 @@ enum AccessoryBatteryDecoder {
             // An entry with no charge at all tells the user nothing.
             guard percent != nil || !parts.isEmpty else { continue }
             let kind = Self.kind(category: source["Accessory Category"] as? String, part: source["Part Identifier"] as? String, hasSides: !parts.isEmpty)
-            entries.append((kind, percent, boolean(source["Is Charging"]), parts))
+            entries.append((kind, percent, boolean(source["Is Charging"]), parts, cleanName(source["Name"])))
         }
         let order = AccessoryKind.allCases
         let sorted = entries.enumerated().sorted { first, second in
@@ -217,7 +267,8 @@ enum AccessoryBatteryDecoder {
             let number = counts[entry.element.kind, default: 0] + 1
             counts[entry.element.kind] = number
             return AccessoryBattery(id: "\(entry.element.kind.rawValue)-\(number)", kind: entry.element.kind,
-                                    percent: entry.element.percent, isCharging: entry.element.isCharging, parts: entry.element.parts)
+                                    percent: entry.element.percent, isCharging: entry.element.isCharging, parts: entry.element.parts,
+                                    name: entry.element.name)
         }
     }
 

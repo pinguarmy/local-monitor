@@ -62,14 +62,36 @@ final class DeviceDecoderTests: XCTestCase {
         XCTAssertNil(malformed?.productVersion)
     }
 
+    /// The rule changed: the device's own name (lockdown DeviceName) is now read and shown,
+    /// and `hidingNames()` removes it. Every identifier stays out, whatever the reply holds.
     func testPrivacyAndCodable() throws {
         var product = phone
-        for key in ["SerialNumber", "UniqueDeviceID", "DeviceName", "PairRecord", "PhoneNumber"] { product[key] = "PRIVATE_SENTINEL" }
-        let value = DeviceDecoder.decode(product: product, battery: ["BatteryCurrentCapacity": 50, "SerialNumber": "PRIVATE_SENTINEL"], ordinal: 1)!
+        for key in ["SerialNumber", "UniqueDeviceID", "UniqueChipID", "PairRecord", "PhoneNumber", "WiFiAddress",
+                    "BluetoothAddress", "EthernetAddress", "IntegratedCircuitCardIdentity"] { product[key] = "PRIVATE_SENTINEL" }
+        product["DeviceName"] = "Work\u{2019}s iPhone\n"
+        let value = DeviceDecoder.decode(product: product, battery: ["BatteryCurrentCapacity": 50, "SerialNumber": "PRIVATE_SENTINEL"],
+                                         ordinal: 1, transport: .wifi)!
+        XCTAssertEqual(value.name, "Work\u{2019}s iPhone")
+        XCTAssertEqual(value.transport, .wifi)
         let snapshot = DeviceSnapshot(status: .available, devices: [value], frameworkLoaded: true, message: "fixture")
         let data = try JSONEncoder().encode(snapshot)
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE_SENTINEL"))
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(text.contains("PRIVATE_SENTINEL"))
+        XCTAssertTrue(text.contains("iPhone") && text.contains(#""transport":"wifi""#))
         XCTAssertEqual(try JSONDecoder().decode(DeviceSnapshot.self, from: data), snapshot)
+        let hidden = snapshot.hidingNames()
+        XCTAssertNil(hidden.devices.first?.name)
+        XCTAssertEqual(hidden.devices.first?.transport, .wifi)
+        XCTAssertEqual(hidden.devices.first?.batteryPercentage, 50)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(hidden), as: UTF8.self).contains("Work"))
+        // A stale card keeps its name and transport.
+        XCTAssertEqual(value.markedStale(reason: .timedOut).name, value.name)
+        XCTAssertEqual(value.markedStale(reason: .timedOut).transport, .wifi)
+        // Old JSON without the new keys still decodes.
+        let legacy = Data(#"{"id":"device-1","kind":"iPhone"}"#.utf8)
+        let decoded = try JSONDecoder().decode(ConnectedDeviceSnapshot.self, from: legacy)
+        XCTAssertNil(decoded.name)
+        XCTAssertNil(decoded.transport)
         XCTAssertEqual(DeviceReadStatus.timedOut.rawValue, "timedOut")
     }
 
@@ -541,7 +563,7 @@ final class DeviceDecoderTests: XCTestCase {
                         DeviceMessage.notificationCleanupFailed, DeviceMessage.readInProgress,
                         DeviceMessage.timedOut, DeviceMessage.timedOutDuringRead,
                         DeviceMessage.communicationTimedOut, DeviceMessage.noDevice,
-                        DeviceMessage.noUSBDevice, DeviceMessage.noReadableDevice,
+                        DeviceMessage.noReadableDevice,
                         DeviceMessage.available, DeviceMessage.partiallyAvailable,
                         DeviceMessage.requiresUnlockAndTrust, DeviceMessage.deviceUnreadable,
                         DeviceMessage.monitorNotRunning, DeviceMessage.staleShown] {

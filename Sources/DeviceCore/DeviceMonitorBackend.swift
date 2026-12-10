@@ -56,7 +56,8 @@ protocol DeviceMonitorBackend: AnyObject {
 
     /// Read queue (under the process-wide gate). `knownProduct` are the facts cached for this
     /// attached handle; when given they are returned as they are and not requested again.
-    func read(_ handle: DeviceHandle, knownProduct: DeviceProductFacts?,
+    /// `transport` is the handle's, as `interfaceType` reported it.
+    func read(_ handle: DeviceHandle, knownProduct: DeviceProductFacts?, transport: DeviceTransport?,
               deadline: TimeInterval, progress: DeviceReadProgress) -> DeviceRawRead
 }
 
@@ -113,9 +114,9 @@ final class MobileDeviceMonitorBackend: DeviceMonitorBackend, @unchecked Sendabl
         library.interfaceType.map { $0(handle.raw) }
     }
 
-    func read(_ handle: DeviceHandle, knownProduct: DeviceProductFacts?,
+    func read(_ handle: DeviceHandle, knownProduct: DeviceProductFacts?, transport: DeviceTransport?,
               deadline: TimeInterval, progress: DeviceReadProgress) -> DeviceRawRead {
         MobileDeviceBackend.readDevice(handle.raw, library: library, knownProduct: knownProduct,
-                                       deadline: deadline, progress: progress)
+                                       transport: transport, deadline: deadline, progress: progress)
     }
 }

@@ -19,7 +19,8 @@ enum BatteryDiagnostics {
     }
 }
 
-/// Parses only the allowlisted lockdown product and battery keys, plus the whitelisted
+/// Parses only the allowlisted lockdown product and battery keys (the product keys include
+/// `DeviceName`, the name the owner gave the device, which is shown), plus the whitelisted
 /// AppleSmartBatteryPack BatteryData scalars. Fixtures may contain extra keys; they are
 /// never copied into snapshots.
 ///
@@ -63,9 +64,10 @@ enum DeviceDecoder {
     static let adapterCurrentMilliampRange = 1...10_000
 
     /// `readAt` is stamped on the card as `lastReadAt`; the decoder itself never reads a clock.
+    /// `transport` is how the handle was reached (USB or Wi-Fi), when known.
     static func decode(product: [String: Any], battery: [String: Any],
                        diagnostics: BatteryDiagnostics = .notAttempted, ordinal: Int,
-                       readAt: Date? = nil) -> ConnectedDeviceSnapshot? {
+                       readAt: Date? = nil, transport: DeviceTransport? = nil) -> ConnectedDeviceSnapshot? {
         let type = safeString(product["ProductType"], pattern: "^(iPhone|iPad)[0-9]+,[0-9]+$")
         let deviceClass = product["DeviceClass"] as? String
         let kind: DeviceKind
@@ -163,7 +165,8 @@ enum DeviceDecoder {
             message: message,
             batteryVoltageMillivolts: voltageMV, batteryCurrentMilliamps: currentMA,
             adapterWatts: adapterWatts, adapterVoltageMillivolts: adapterMV,
-            adapterCurrentMilliamps: adapterMA, lastReadAt: readAt
+            adapterCurrentMilliamps: adapterMA, lastReadAt: readAt,
+            name: PeripheralName.clean(product["DeviceName"]), transport: transport
         )
     }
 

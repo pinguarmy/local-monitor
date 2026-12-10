@@ -58,7 +58,7 @@ struct StandaloneRunner {
             ("condition, privacy, Codable", tests.testConditionPrefersSpecificOfficialConditionAndNeverLeaksIdentifiers),
             ("known power source states", tests.testPowerSourceStateAcceptsOnlyKnownValues),
             ("earbuds and case", AccessoryBatteryTests().testEarbudsDecodeWithBothSidesAndTheirCaseAsASecondEntry),
-            ("accessory allowlist and privacy", AccessoryBatteryTests().testOnlyAllowedFieldsSurviveAndNoNameOrIdentifierIsEverOutput),
+            ("accessory allowlist and privacy", AccessoryBatteryTests().testOnlyAllowedFieldsSurviveAndNoIdentifierIsEverOutput),
             ("accessory kind", AccessoryBatteryTests().testKindComesFromFixedWordsAndFallsBackToAccessory),
             ("accessory percent and skipped sources", AccessoryBatteryTests().testPercentRulesAndAbsentOrInternalSourcesAreSkipped),
             ("accessory order and identifiers", AccessoryBatteryTests().testEntriesAreOrderedByKindWithStableIdentifiers),

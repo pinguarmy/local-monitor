@@ -1,6 +1,6 @@
 import Foundation
 
-/// Event-driven reader for USB-connected, already-trusted iPhone/iPad devices.
+/// Event-driven reader for already-trusted iPhone/iPad devices, connected by USB or visible over Wi-Fi.
 ///
 /// While it is running the monitor holds ONE notification subscription on a dedicated thread,
 /// so it always knows which devices are attached. A read then talks to those devices at once:
@@ -15,9 +15,10 @@ import Foundation
 /// within 10 µs, with zero idle wake-ups).
 ///
 /// Same rules as the one-shot path: read-only, never pairs, never writes, no UDID, serial
-/// number, device name or pairing record is requested, Wi-Fi-only devices are skipped, nothing
-/// is written to disk. What stays in memory per attached device is its model code, OS version
-/// and device class (so that a refresh does not ask again) and its last good card (so that a
+/// number, ECID or pairing record is requested (the device's name is, and is shown), USB
+/// devices are read before Wi-Fi ones, nothing is written to disk. What stays in memory per
+/// attached device is its model code, OS version, device class and name (so that a refresh
+/// does not ask again) and its last good card (so that a
 /// transient failure does not wipe it); both are dropped when the device detaches or the
 /// monitor stops.
 ///
@@ -115,7 +116,7 @@ public final class DeviceMonitor: @unchecked Sendable {
         old?.requestStop()
     }
 
-    /// Reads the attached USB devices now and returns within the deadline (clamped to
+    /// Reads the attached devices now (USB first, then Wi-Fi) and returns within the deadline (clamped to
     /// 0.05...15 seconds). One native read runs at a time in the whole process; while one is
     /// still running, another read is answered at once (`timedOut`, issue `readInProgress`, or
     /// stale cards as below) and followed by `onChange` when the running read is over.

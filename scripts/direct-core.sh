@@ -16,7 +16,8 @@ RELEASE_FLAGS=(-swift-version 5 -O -whole-module-optimization -sdk "$SDK" -targe
 
 # build_core_libraries <directory> [extra swiftc flags...]
 # Compiles BatteryCore, SystemCore and DeviceCore into <directory> as lib<Module>.a plus
-# <Module>.swiftmodule. The frameworks they use (IOKit, CoreWLAN) are linked by the executables.
+# <Module>.swiftmodule. The frameworks they use (IOKit, CoreWLAN, and DeviceCore's AppKit,
+# CoreGraphics, CoreAudio, GameController, IOBluetooth, CoreBluetooth) are linked by the executables.
 build_core_libraries() {
   local directory="$1" module sources
   shift

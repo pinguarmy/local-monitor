@@ -1,6 +1,6 @@
 import Foundation
 
-/// One-shot reader for USB-connected, already-trusted iPhone/iPad devices: every call subscribes,
+/// One-shot reader for already-trusted iPhone/iPad devices on USB or Wi-Fi: every call subscribes,
 /// waits for the attach notifications, reads and unsubscribes. This is the path for the CLI and
 /// for a single probe. An app that keeps a devices view open uses `DeviceMonitor`, which holds
 /// one subscription and reads without the scan wait.
@@ -299,8 +299,7 @@ enum DeviceMessage {
     static let timedOut = "Device read timed out. Check the connection, unlock the device and try again."
     static let timedOutDuringRead = "Device read timed out. Check the connection and try again."
     static let communicationTimedOut = "Device communication timed out. Check the connection and try again."
-    static let noDevice = "No locally connected iPhone or iPad found. Connect it with a USB cable, unlock it, trust this Mac, then refresh manually."
-    static let noUSBDevice = "No USB-connected iPhone or iPad found. Devices visible only over Wi-Fi are not read."
+    static let noDevice = "No iPhone or iPad found. Connect it with a USB cable or keep it on the same Wi-Fi network, unlock it, trust this Mac, then refresh manually."
     static let noReadableDevice = "No readable iPhone or iPad found."
     static let available = "Read from locally trusted devices. Only read-only metrics the device reports are shown."
     static let partiallyAvailable = "Some devices were read; others could not be read. Check that they are unlocked, trusted and connected."

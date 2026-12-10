@@ -324,14 +324,25 @@ final class DeviceReaderTests: XCTestCase {
                                                           lastEventAt: 11.49, deviceCount: 1))
     }
 
-    /// USB only: skip exactly interface type 2 (Wi-Fi); anything else, or no symbol, is read as before.
-    func testTransportPolicySkipsOnlyWiFi() {
-        XCTAssertTrue(DeviceTransportPolicy.shouldSkip(interfaceType: 2))
-        XCTAssertFalse(DeviceTransportPolicy.shouldSkip(interfaceType: 1))
-        XCTAssertFalse(DeviceTransportPolicy.shouldSkip(interfaceType: nil))
-        for other: Int32 in [0, 3, -1, Int32.max, Int32.min] {
-            XCTAssertFalse(DeviceTransportPolicy.shouldSkip(interfaceType: other))
+    /// Wi-Fi handles are read now (the rule changed from "USB only"): interface type 1 is USB,
+    /// 2 is Wi-Fi, anything else (or no symbol) is unknown and read like USB. USB comes first;
+    /// Wi-Fi gets a longer diagnostics window and is not started with under 2 s left.
+    func testTransportPolicyReadsWiFiAfterUSB() {
+        XCTAssertEqual(DeviceTransport(interfaceType: 1), .usb)
+        XCTAssertEqual(DeviceTransport(interfaceType: 2), .wifi)
+        for other: Int32? in [nil, 0, 3, -1, Int32.max, Int32.min] {
+            XCTAssertNil(DeviceTransport(interfaceType: other))
         }
+        XCTAssertEqual(DeviceTransportPolicy.readOrder([.wifi, .usb, nil, .wifi, .usb]), [1, 2, 4, 0, 3])
+        XCTAssertEqual(DeviceTransportPolicy.readOrder([.wifi]), [0])
+        XCTAssertEqual(DeviceTransportPolicy.readOrder([]), [])
+        XCTAssertEqual(DeviceTransportPolicy.diagnosticsWindow(transport: .usb), 1.0)
+        XCTAssertEqual(DeviceTransportPolicy.diagnosticsWindow(transport: nil), 1.0)
+        XCTAssertEqual(DeviceTransportPolicy.diagnosticsWindow(transport: .wifi), 2.5)
+        XCTAssertTrue(DeviceTransportPolicy.startsWiFiRead(remaining: 2))
+        XCTAssertTrue(DeviceTransportPolicy.startsWiFiRead(remaining: 8))
+        XCTAssertFalse(DeviceTransportPolicy.startsWiFiRead(remaining: 1.9))
+        XCTAssertEqual(DeviceTransportPolicy.wifiInterfaceType, 2)
     }
 
     /// AMDeviceGetInterfaceType is optional: its absence never affects readiness.

@@ -428,13 +428,18 @@ final class DeviceNotificationSession: @unchecked Sendable {
         condition.unlock()
         defer { for target in targets { backend.release(target.handle) } }
 
-        // 4. One device after the other.
+        // 4. One device after the other: USB (and unknown) handles first, then Wi-Fi ones.
         var results: [(sequence: Int, outcome: DeviceReadOutcome)] = []
         var updates: [(sequence: Int, apply: (inout Attached) -> Void)] = []
         func remember(_ sequence: Int, _ apply: @escaping (inout Attached) -> Void) {
             updates.append((sequence: sequence, apply: apply))
         }
-        for target in targets {
+        let transports = targets.map { DeviceTransport(interfaceType: backend.interfaceType(of: $0.handle)) }
+        /// Cards of this read reached over USB (or an unknown transport), for the duplicate check.
+        var wiredCards: [ConnectedDeviceSnapshot] = []
+        for index in DeviceTransportPolicy.readOrder(transports) {
+            let target = targets[index]
+            let transport = transports[index]
             func failed(_ status: DeviceReadStatus) {
                 if staleFallback,
                    let stale = DeviceStalePolicy.staleCard(previous: target.lastGood, reason: status, now: Date(),
@@ -446,20 +451,28 @@ final class DeviceNotificationSession: @unchecked Sendable {
                     remember(target.sequence) { $0.lastGood = nil }
                 }
             }
-            guard !progress.isCancelled, DeviceNotificationSession.uptime() < deadline else {
+            let now = DeviceNotificationSession.uptime()
+            guard !progress.isCancelled, now < deadline else {
                 failed(.timedOut)
-                continue
-            }
-            // USB only: a Wi-Fi-visible handle is skipped (not a failure) and never queried.
-            if DeviceTransportPolicy.shouldSkip(interfaceType: backend.interfaceType(of: target.handle)) {
-                results.append((sequence: target.sequence, outcome: .skippedNonUSB))
                 continue
             }
             if target.unsupported {
                 results.append((sequence: target.sequence, outcome: .unsupported))
                 continue
             }
-            let raw = backend.read(target.handle, knownProduct: target.product, deadline: deadline, progress: progress)
+            if transport == .wifi {
+                // The same phone on USB as well: its Wi-Fi handle is not connected to again.
+                if let previous = target.lastGood, wiredCards.contains(where: { $0.isSameDevice(as: previous) }) {
+                    results.append((sequence: target.sequence, outcome: .duplicate))
+                    continue
+                }
+                guard DeviceTransportPolicy.startsWiFiRead(remaining: deadline - now) else {
+                    failed(.timedOut)
+                    continue
+                }
+            }
+            let raw = backend.read(target.handle, knownProduct: target.product, transport: transport,
+                                   deadline: deadline, progress: progress)
             let answeredProduct: DeviceProductFacts?
             if case .values(let product, _, _) = raw, product.isComplete {
                 answeredProduct = product
@@ -467,9 +480,10 @@ final class DeviceNotificationSession: @unchecked Sendable {
                 answeredProduct = nil
             }
             switch MobileDeviceBackend.decode(raw, ordinal: target.sequence, readAt: Date(),
-                                              productWasCached: target.product != nil) {
+                                              productWasCached: target.product != nil, transport: transport) {
             case .fresh(let card):
                 results.append((sequence: target.sequence, outcome: .fresh(card)))
+                if transport != .wifi { wiredCards.append(card) }
                 remember(target.sequence) {
                     $0.lastGood = card
                     if let answeredProduct { $0.product = answeredProduct }
@@ -480,10 +494,13 @@ final class DeviceNotificationSession: @unchecked Sendable {
                 if answeredProduct != nil { remember(target.sequence) { $0.unsupported = true } }
             case .failure(let status):
                 failed(status)
-            case .stale, .skippedNonUSB:
+                if transport != .wifi, case .stale(let card)? = results.last?.outcome { wiredCards.append(card) }
+            case .stale, .duplicate:
                 break
             }
         }
+        // Cards in the order the devices were attached, whatever order they were read in.
+        results.sort { $0.sequence < $1.sequence }
 
         // 5. Remember what was learned, for the attachments that still exist.
         condition.lock()

@@ -701,8 +701,9 @@ final class DeviceMonitorTests: XCTestCase {
         _ = await monitor.read(timeout: 2)
         XCTAssertEqual(backend.productRequests(phoneA), 4)
 
-        // Something that is not an iPhone or iPad is recognised once and not connected to again;
-        // a handle visible only over Wi-Fi is never read at all.
+        // Something that is not an iPhone or iPad is recognised once and not connected to again.
+        // A Wi-Fi handle is read too (after USB); one that turns out to be the phone already on
+        // USB is shown once, from USB, and not connected to again while that phone stays.
         backend.setReader { handle, known in
             let facts: [String: Any] = handle == self.other
                 ? ["ProductType": "AppleTV6,2", "ProductVersion": "18.3", "DeviceClass": "AppleTV"]
@@ -713,17 +714,22 @@ final class DeviceMonitorTests: XCTestCase {
         backend.setInterfaceType(2, for: phoneB)
         XCTAssertTrue(backend.emit(other, 1))
         XCTAssertTrue(backend.emit(phoneB, 1))
-        let mixed = await monitor.read(timeout: 2)
-        let mixedAgain = await monitor.read(timeout: 2)
+        let mixed = await monitor.read(timeout: 3)
+        let mixedAgain = await monitor.read(timeout: 3)
         XCTAssertEqual(mixed.devices.count, 1)
+        XCTAssertEqual(mixed.devices.first?.transport, nil)
         XCTAssertEqual(mixedAgain.devices.count, 1)
         XCTAssertEqual(backend.readCount(other), 1)
-        XCTAssertEqual(backend.readCount(phoneB), 0)
+        XCTAssertEqual(backend.readCount(phoneB), 1)
+        XCTAssertEqual(backend.lastTransport(phoneB), .wifi)
         XCTAssertTrue(backend.emit(phoneA, 2))
         XCTAssertTrue(backend.emit(other, 2))
-        let wifiOnly = await monitor.read(timeout: 2)
-        XCTAssertEqual(wifiOnly.status, .noDevice)
-        XCTAssertEqual(wifiOnly.message, DeviceMessage.noUSBDevice)
+        // The cable is gone: the phone is shown from its Wi-Fi handle.
+        let wifiOnly = await monitor.read(timeout: 3)
+        XCTAssertEqual(wifiOnly.status, .available)
+        XCTAssertEqual(wifiOnly.devices.count, 1)
+        XCTAssertEqual(wifiOnly.devices.first?.transport, .wifi)
+        XCTAssertEqual(backend.readCount(phoneB), 2)
         monitor.stop()
         XCTAssertTrue(waitUntil { backend.discardCount == 1 })
         XCTAssertEqual(backend.totalRetains, backend.totalReleases)
@@ -1129,7 +1135,7 @@ final class DeviceMonitorTests: XCTestCase {
         let allGood = assemble([.fresh(fresh)])
         XCTAssertEqual(allGood.status, .available)
         XCTAssertEqual(allGood.message, DeviceMessage.available)
-        let partial = assemble([.fresh(fresh), .failure(.requiresUnlockAndTrust), .skippedNonUSB, .unsupported])
+        let partial = assemble([.fresh(fresh), .failure(.requiresUnlockAndTrust), .duplicate, .unsupported])
         XCTAssertEqual(partial.status, .available)
         XCTAssertEqual(partial.message, DeviceMessage.partiallyAvailable)
         XCTAssertEqual(partial.devices, [fresh])
@@ -1145,15 +1151,39 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertEqual(slow.status, .timedOut)
         XCTAssertEqual(slow.message, DeviceMessage.communicationTimedOut)
         XCTAssertNil(slow.issue)
-        let unreadable = assemble([.failure(.unavailable), .skippedNonUSB])
+        let unreadable = assemble([.failure(.unavailable), .duplicate])
         XCTAssertEqual(unreadable.status, .unavailable)
         XCTAssertEqual(unreadable.issue, .deviceUnreadable)
-        let wifi = assemble([.skippedNonUSB, .skippedNonUSB])
-        XCTAssertEqual(wifi.status, .noDevice)
-        XCTAssertEqual(wifi.message, DeviceMessage.noUSBDevice)
-        let unsupported = assemble([.unsupported, .skippedNonUSB])
+        let unsupported = assemble([.unsupported, .duplicate])
         XCTAssertEqual(unsupported.status, .noDevice)
         XCTAssertEqual(unsupported.message, DeviceMessage.noReadableDevice)
+
+        // Wi-Fi handles are read now. A phone on USB and on Wi-Fi at once is shown once, from
+        // USB; two devices on Wi-Fi, or two on USB, are never merged, even with the same name.
+        let wired = ConnectedDeviceSnapshot(id: "device-1", productType: "iPhone16,1", productVersion: "18.3",
+                                            kind: .iPhone, name: "Work iPhone", transport: .usb)
+        let wireless = ConnectedDeviceSnapshot(id: "device-2", productType: "iPhone16,1", productVersion: "18.3",
+                                               kind: .iPhone, name: "Work iPhone", transport: .wifi)
+        let another = ConnectedDeviceSnapshot(id: "device-3", productType: "iPhone16,1", productVersion: "18.3",
+                                              kind: .iPhone, name: "Other iPhone", transport: .wifi)
+        let twin = ConnectedDeviceSnapshot(id: "device-4", productType: "iPhone16,1", productVersion: "18.3",
+                                           kind: .iPhone, name: "Work iPhone", transport: .wifi)
+        let wiredTwin = ConnectedDeviceSnapshot(id: "device-5", productType: "iPhone16,1", productVersion: "18.3",
+                                                kind: .iPhone, name: "Work iPhone", transport: .usb)
+        let updated = ConnectedDeviceSnapshot(id: "device-6", productType: "iPhone16,1", productVersion: "18.4",
+                                              kind: .iPhone, name: "Work iPhone", transport: .wifi)
+        XCTAssertEqual(assemble([.fresh(wireless), .fresh(wired)]).devices, [wired])
+        XCTAssertEqual(assemble([.fresh(wireless), .fresh(wired)]).message, DeviceMessage.available)
+        XCTAssertEqual(assemble([.fresh(wireless), .fresh(another)]).devices, [wireless, another])
+        XCTAssertEqual(assemble([.fresh(wired), .fresh(another)]).devices, [wired, another])
+        XCTAssertEqual(assemble([.fresh(wireless), .fresh(twin)]).devices, [wireless, twin])
+        XCTAssertEqual(assemble([.fresh(wired), .fresh(wiredTwin)]).devices, [wired, wiredTwin])
+        XCTAssertEqual(assemble([.fresh(wired), .fresh(updated)]).devices, [wired, updated])
+        XCTAssertEqual(assemble([.stale(wired.markedStale(reason: .timedOut)), .fresh(wireless)]).devices.count, 1)
+        XCTAssertEqual(assemble([.duplicate]).status, .noDevice)
+        XCTAssertTrue(wired.isSameDevice(as: wireless))
+        XCTAssertFalse(wired.isSameDevice(as: another))
+        XCTAssertFalse(wired.hidingName().isSameDevice(as: wireless))
     }
 
     /// The facts that are cached per attachment: strings only, and kept only when complete.
@@ -1162,6 +1192,14 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertTrue(complete.isComplete)
         XCTAssertFalse(complete.isEmpty)
         XCTAssertEqual(complete.strings.count, 3)
+        // The device's name is asked for too, and kept up to 256 bytes; it is not required.
+        XCTAssertEqual(DeviceProductFacts.keys, ["ProductType", "ProductVersion", "DeviceClass", "DeviceName"])
+        let named = DeviceProductFacts(values: ["ProductType": "iPhone16,1", "ProductVersion": "18.3", "DeviceClass": "iPhone",
+                                                "DeviceName": String(repeating: "n", count: 60)])
+        XCTAssertTrue(named.isComplete)
+        XCTAssertEqual(named.strings["DeviceName"]?.count, 60)
+        XCTAssertNil(DeviceProductFacts(values: ["DeviceName": String(repeating: "n", count: 257)]).strings["DeviceName"])
+        XCTAssertFalse(DeviceProductFacts(values: ["DeviceName": "Work iPhone", "ProductType": "iPhone16,1"]).isComplete)
         let partial = DeviceProductFacts(values: ["ProductType": "iPhone16,1", "ProductVersion": 18,
                                                   "DeviceClass": String(repeating: "x", count: 41)])
         XCTAssertFalse(partial.isComplete)
@@ -1190,7 +1228,7 @@ final class DeviceMonitorTests: XCTestCase {
             case .fresh: return "fresh"
             case .failure(let status): return "failure-\(status.rawValue)"
             case .unsupported: return "unsupported"
-            case .stale, .skippedNonUSB: return "other"
+            case .stale, .duplicate: return "other"
             }
         }
         XCTAssertEqual(outcome(battery: [:], diagnostics: .failed, cached: true), "failure-unavailable")
@@ -1265,6 +1303,7 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     private var reads: [DeviceHandle: Int] = [:]
     private var productAsks: [DeviceHandle: Int] = [:]
     private var interfaceTypes: [DeviceHandle: Int32] = [:]
+    private var transports: [DeviceHandle: DeviceTransport?] = [:]
     private var reader: Reader = FakeDeviceBackend.goodRead(percentage: 80)
     private var deliver: ((DeviceHandle, UInt32) -> Void)?
     private var runLoop: CFRunLoop?
@@ -1296,6 +1335,8 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     func productRequests(_ handle: DeviceHandle) -> Int { locked { productAsks[handle] ?? 0 } }
     func setReader(_ reader: @escaping Reader) { locked { self.reader = reader } }
     func setInterfaceType(_ type: Int32, for handle: DeviceHandle) { locked { interfaceTypes[handle] = type } }
+    /// The transport the latest read of this handle was given; nil when never read.
+    func lastTransport(_ handle: DeviceHandle) -> DeviceTransport? { locked { transports[handle] ?? nil } }
 
     /// A trusted, unlocked iPhone that answers every key.
     static func goodRead(percentage: Int) -> Reader {
@@ -1377,10 +1418,11 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     func release(_ handle: DeviceHandle) { locked { releases[handle, default: 0] += 1 } }
     func interfaceType(of handle: DeviceHandle) -> Int32? { locked { interfaceTypes[handle] } }
 
-    func read(_ handle: DeviceHandle, knownProduct: DeviceProductFacts?,
+    func read(_ handle: DeviceHandle, knownProduct: DeviceProductFacts?, transport: DeviceTransport?,
               deadline: TimeInterval, progress: DeviceReadProgress) -> DeviceRawRead {
         let reader: Reader = locked {
             reads[handle, default: 0] += 1
+            transports[handle] = transport
             if knownProduct == nil { productAsks[handle, default: 0] += 1 }
             return self.reader
         }

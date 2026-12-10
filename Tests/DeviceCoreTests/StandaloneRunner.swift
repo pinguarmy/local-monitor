@@ -40,6 +40,7 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
         let decoder = DeviceDecoderTests()
         let reader = DeviceReaderTests()
         let monitor = DeviceMonitorTests()
+        let peripheral = PeripheralDecoderTests()
         let tests: [(String, () throws -> Void)] = [
             ("phone fixture", decoder.testFixturePhoneBattery),
             ("pad fixture and unknown charging", decoder.testFixturePadFullAndUnknownState),
@@ -69,7 +70,7 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("gate busy vs quarantined", reader.testGateAttemptDistinguishesBusyAndQuarantined),
             ("scan policy without device", reader.testScanPolicyWithoutDeviceWaitsUntilHardEnd),
             ("scan policy quiet period", reader.testScanPolicyStopsAfterQuietPeriodWithDevice),
-            ("transport skips only Wi-Fi", reader.testTransportPolicySkipsOnlyWiFi),
+            ("transport reads Wi-Fi after USB", reader.testTransportPolicyReadsWiFiAfterUSB),
             ("interface type symbol optional", reader.testInterfaceTypeSymbolIsOptional),
             ("gate quarantine from outside a read", reader.testGateQuarantineFromOutsideARead),
             ("gate tells a refused observer when released", reader.testGateTellsRefusedObserverWhenReleased),
@@ -88,7 +89,16 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("monitor paces onChange for a flapping device", monitor.testMonitorPacesOnChangeForFlappingDevice),
             ("stale policy rules", monitor.testStalePolicyRules),
             ("snapshot assembly rules", monitor.testSnapshotAssemblyRules),
-            ("product facts keep only short strings", monitor.testProductFactsKeepOnlyShortStrings)
+            ("product facts keep only short strings", monitor.testProductFactsKeepOnlyShortStrings),
+            ("peripheral names cleaned and bounded", peripheral.testNamesAreCleanedAndBounded),
+            ("USB tree order, depth, built-in devices", peripheral.testUSBTreeOrderDepthAndBuiltInDevices),
+            ("USB speed, power and kind", peripheral.testUSBSpeedPowerAndKind),
+            ("USB allowlist never asks for identifiers", peripheral.testUSBReaderAllowlistNeverAsksForIdentifiers),
+            ("displays order, sizes, refresh", peripheral.testDisplaysOrderSizesAndRefresh),
+            ("audio transports, channels, defaults", peripheral.testAudioTransportsChannelsAndDefaults),
+            ("controllers battery", peripheral.testControllersBattery),
+            ("Bluetooth class of device", peripheral.testBluetoothClassOfDevice),
+            ("hiding names removes every name", peripheral.testHidingNamesRemovesEveryName)
         ]
         let asyncTests: [(String, () async -> Void)] = [
             ("deadline and reentry", reader.testDeadlineDoesNotAccumulateNativeWork),

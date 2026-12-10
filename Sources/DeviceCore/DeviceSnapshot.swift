@@ -23,7 +23,23 @@ public enum DeviceChargingState: String, Codable, Sendable {
     case charging, full, notCharging
 }
 
-/// No persistent identifiers or user-assigned device names are collected.
+/// How the Mac reaches a device: a USB cable, or the network (Wi-Fi sync). Read from
+/// AMDeviceGetInterfaceType: 1 is USB, 2 the network; anything else is not known.
+public enum DeviceTransport: String, Codable, Sendable {
+    case usb, wifi
+
+    public init?(interfaceType: Int32?) {
+        switch interfaceType {
+        case 1: self = .usb
+        case 2: self = .wifi
+        default: return nil
+        }
+    }
+}
+
+/// The name the user gave the device (lockdown `DeviceName`) is collected and shown, and
+/// `hidingName()` removes it. No persistent identifier (UDID, serial number, ECID, pairing
+/// record, phone number) is ever requested.
 public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiable {
     /// Not a UDID and never derived from the device. From `DeviceReader` it is an ordinal within
     /// one sample and not stable between samples. From `DeviceMonitor` it counts the attach
@@ -73,6 +89,11 @@ public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiabl
     /// value on the card is the previous successful reading from `lastReadAt`. Only
     /// `DeviceMonitor` produces stale cards; a detached device is removed instead.
     public let staleReason: DeviceReadStatus?
+    /// The device's name as its owner set it ("Work iPhone"), cleaned by `PeripheralName`.
+    /// Nil when the device did not say, and after `hidingName()`.
+    public let name: String?
+    /// USB or Wi-Fi; nil when the transport query is not available.
+    public let transport: DeviceTransport?
 
     /// True when the card repeats an earlier reading because the latest read failed.
     public var isStale: Bool { staleReason != nil }
@@ -94,7 +115,7 @@ public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiabl
                 batteryVoltageMillivolts: Int? = nil, batteryCurrentMilliamps: Int? = nil,
                 adapterWatts: Int? = nil, adapterVoltageMillivolts: Int? = nil,
                 adapterCurrentMilliamps: Int? = nil, lastReadAt: Date? = nil,
-                staleReason: DeviceReadStatus? = nil) {
+                staleReason: DeviceReadStatus? = nil, name: String? = nil, transport: DeviceTransport? = nil) {
         self.id = id
         self.productType = productType
         self.productVersion = productVersion
@@ -116,6 +137,8 @@ public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiabl
         self.adapterCurrentMilliamps = adapterCurrentMilliamps
         self.lastReadAt = lastReadAt
         self.staleReason = staleReason
+        self.name = name
+        self.transport = transport
     }
 
     /// The same reading, marked as stale for `reason`. `lastReadAt` is kept, which is the point.
@@ -131,7 +154,32 @@ public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiabl
             batteryCurrentMilliamps: batteryCurrentMilliamps, adapterWatts: adapterWatts,
             adapterVoltageMillivolts: adapterVoltageMillivolts,
             adapterCurrentMilliamps: adapterCurrentMilliamps, lastReadAt: lastReadAt,
-            staleReason: reason)
+            staleReason: reason, name: name, transport: transport)
+    }
+
+    /// The same card without the device's name.
+    public func hidingName() -> ConnectedDeviceSnapshot {
+        ConnectedDeviceSnapshot(
+            id: id, productType: productType, productVersion: productVersion, kind: kind,
+            batteryPercentage: batteryPercentage, chargingState: chargingState,
+            externalPowerConnected: externalPowerConnected, temperatureCelsius: temperatureCelsius,
+            cycleCount: cycleCount, designCapacityMAh: designCapacityMAh,
+            fullChargeCapacityMAh: fullChargeCapacityMAh, batteryDetailsStatus: batteryDetailsStatus,
+            batteryDetailsSource: batteryDetailsSource, message: message,
+            batteryVoltageMillivolts: batteryVoltageMillivolts,
+            batteryCurrentMilliamps: batteryCurrentMilliamps, adapterWatts: adapterWatts,
+            adapterVoltageMillivolts: adapterVoltageMillivolts,
+            adapterCurrentMilliamps: adapterCurrentMilliamps, lastReadAt: lastReadAt,
+            staleReason: staleReason, name: nil, transport: transport)
+    }
+
+    /// Whether `other` is the same device seen through another handle (a phone that is on
+    /// USB and Wi-Fi at once is announced twice). Decided without any identifier: the same
+    /// name, model code and OS version; without names on both, model code and OS version only.
+    func isSameDevice(as other: ConnectedDeviceSnapshot) -> Bool {
+        guard kind == other.kind, productType != nil, productType == other.productType,
+              productVersion == other.productVersion else { return false }
+        return name == other.name
     }
 }
 
@@ -160,4 +208,10 @@ public struct DeviceSnapshot: Codable, Sendable, Equatable {
 
     /// True when at least one card repeats an earlier reading (see `ConnectedDeviceSnapshot.staleReason`).
     public var hasStaleDevices: Bool { devices.contains { $0.isStale } }
+
+    /// The same reading with every device's name removed.
+    public func hidingNames() -> DeviceSnapshot {
+        DeviceSnapshot(capturedAt: capturedAt, status: status, devices: devices.map { $0.hidingName() },
+                       frameworkLoaded: frameworkLoaded, message: message, issue: issue)
+    }
 }

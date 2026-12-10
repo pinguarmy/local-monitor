@@ -40,17 +40,21 @@ final class AccessoryBatteryTests: XCTestCase {
             AccessoryBattery(id: "headphones-1", kind: .headphones, percent: 80, isCharging: true, parts: [
                 AccessoryBatteryPart(side: .left, percent: 80, isCharging: false),
                 AccessoryBatteryPart(side: .right, percent: 85, isCharging: true)
-            ]),
-            AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 100, isCharging: false)
+            ], name: "Jordan\u{2019}s AirPods Pro"),
+            AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 100, isCharging: false,
+                             name: "Jordan\u{2019}s AirPods Pro")
         ])
         XCTAssertTrue(decode([]).isEmpty)
     }
 
-    func testOnlyAllowedFieldsSurviveAndNoNameOrIdentifierIsEverOutput() throws {
+    /// The rule changed: an accessory's name is now read and shown (cleaned, at most 64
+    /// characters; `hidingNames()` removes it). Identifiers are still never copied out.
+    func testOnlyAllowedFieldsSurviveAndNoIdentifierIsEverOutput() throws {
         let kept = AccessoryBatteryDecoder.allowed(earbuds as NSDictionary)
         XCTAssertEqual(Set(kept.keys), ["Type", "Transport Type", "Is Present", "Accessory Category", "Part Identifier",
-                                        "Current Capacity", "Max Capacity", "Is Charging", "Combined Parts"])
-        for forbidden in ["Name", "Accessory Identifier", "Group Identifier", "Vendor ID", "Product ID", "Low Warn Level", "Power Source State"] {
+                                        "Current Capacity", "Max Capacity", "Is Charging", "Combined Parts", "Name"])
+        XCTAssertEqual(kept["Name"] as? String, "Jordan\u{2019}s AirPods Pro")
+        for forbidden in ["Accessory Identifier", "Group Identifier", "Vendor ID", "Product ID", "Low Warn Level", "Power Source State"] {
             XCTAssertNil(kept[forbidden])
             XCTAssertFalse(AccessoryBatteryDecoder.allowedFields.contains(forbidden))
         }
@@ -65,9 +69,19 @@ final class AccessoryBatteryTests: XCTestCase {
                                                 accessories: AccessoryBatteryDecoder.decode([earbuds, chargingCase]),
                                                 limitations: AccessoryBatteryReader.limitations)
         let text = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
-        for secret in ["Jordan", "AirPods", "AA-BB", "GROUP-PRIVATE", "8231", "Bluetooth", "Headset"] {
+        for secret in ["AA-BB", "GROUP-PRIVATE", "8231", "Bluetooth", "Headset", "left bud"] {
             XCTAssertFalse(text.contains(secret))
         }
+        XCTAssertTrue(text.contains("AirPods Pro"))
+        // Hidden names leave nothing of the name behind.
+        let hidden = String(decoding: try JSONEncoder().encode(snapshot.hidingNames()), as: UTF8.self)
+        XCTAssertFalse(hidden.contains("Jordan") || hidden.contains("AirPods"))
+        XCTAssertEqual(snapshot.hidingNames().accessories.map { $0.kind }, snapshot.accessories.map { $0.kind })
+        // A name is cleaned: line breaks and control characters out, at most 64 characters.
+        XCTAssertEqual(AccessoryBatteryDecoder.cleanName(" Desk\nKeyboard\u{0} "), "Desk Keyboard")
+        XCTAssertEqual(AccessoryBatteryDecoder.cleanName(String(repeating: "n", count: 90))?.count, 64)
+        XCTAssertNil(AccessoryBatteryDecoder.cleanName(12))
+        XCTAssertNil(AccessoryBatteryDecoder.cleanName("  "))
         XCTAssertEqual(try JSONDecoder().decode(AccessoryBatterySnapshot.self, from: JSONEncoder().encode(snapshot)), snapshot)
         let empty = AccessoryBatterySnapshot(timestamp: Date(timeIntervalSince1970: 0), isAvailable: false)
         XCTAssertTrue(String(decoding: try JSONEncoder().encode(empty), as: UTF8.self).contains("\"accessories\":[]"))
@@ -97,8 +111,9 @@ final class AccessoryBatteryTests: XCTestCase {
         XCTAssertEqual(kind("", part: "Right"), .headphones)
         XCTAssertEqual(kind(nil), .accessory)
         XCTAssertEqual(kind(nil, part: "Single"), .accessory)
-        // The decoder passes a name through none of this: an unknown kind is just "accessory".
-        XCTAssertEqual(decode([accessory(nil)]), [AccessoryBattery(id: "accessory-1", kind: .accessory, percent: 55)])
+        // The kind never comes from the name: an unknown kind is just "accessory", and the name rides along.
+        XCTAssertEqual(decode([accessory(nil)]), [AccessoryBattery(id: "accessory-1", kind: .accessory, percent: 55,
+                                                                   name: "Private Name")])
         XCTAssertEqual(AccessoryKind.chargingCase.rawValue, "chargingCase")
     }
 
