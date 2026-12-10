@@ -96,8 +96,9 @@ public struct AccessoryBatterySnapshot: Codable, Sendable, Equatable {
 /// Reads the accessory list. See the warning at the top of this file.
 ///
 /// Stateless, like `BatteryReader`: any thread, but keep it off the main thread (one round
-/// trip to the power daemon, about 0.1 ms measured on an M2). Levels change slowly: read
-/// when the view appears and then every 30 to 60 seconds while it is visible.
+/// trip to the power daemon: measured on an M2, 0.2 ms back to back and about 1 ms at a slow
+/// cadence; the first call in a process about 5 ms). Levels change slowly: read when the view
+/// appears and then every 30 to 60 seconds while it is visible.
 public struct AccessoryBatteryReader: Sendable {
     public static let limitations: [String] = [
         "Experimental: accessory batteries come from IOPSCopyPowerSourcesByType, an undocumented IOKit function resolved at run time. It can stop working in any macOS release, in which case isAvailable is false.",

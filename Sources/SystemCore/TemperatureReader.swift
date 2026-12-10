@@ -63,8 +63,9 @@ public struct TemperatureSnapshot: Codable, Sendable, Equatable {
 /// Samples a handful of temperature sensors. See the warning at the top of this file.
 ///
 /// Cost, measured on an M2: each sensor is a synchronous round trip of about a millisecond
-/// in which this process mostly waits (about 0.02 ms of CPU). A reading takes a few
-/// milliseconds; the first one also looks every die sensor up once and takes about 25 ms.
+/// in which this process mostly waits. A reading samples about six sensors and takes 4 to
+/// 7 ms, about 0.5 ms of it CPU; the first one also samples every die sensor once and takes
+/// 25 to 70 ms.
 /// So: own one instance on a background queue, never read on the main thread, and read
 /// every 5 seconds or slower while the value is on screen. Holding the connection costs
 /// about 1 MB and no CPU; call `reset()` to give it back when the value is hidden for long.

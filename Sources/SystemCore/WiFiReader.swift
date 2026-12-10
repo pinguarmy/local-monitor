@@ -87,12 +87,13 @@ public struct WiFiSnapshot: Codable, Sendable, Equatable {
 }
 
 /// Reads the default Wi-Fi interface. Every value is a synchronous round trip to the system's
-/// Wi-Fi service (measured on an M2: about 3 ms for one reading, most of it the signal
-/// strength), so own one instance on a background queue, never call it on the main thread,
-/// and read at a slow cadence: every 5 to 10 seconds while the value is on screen.
+/// Wi-Fi service. Measured on an M2: 4 ms per reading back to back and about 9 ms at a slow
+/// cadence, of which about 1 ms is CPU and the rest waiting. So own one instance on a
+/// background queue, never call it on the main thread, and read at a slow cadence: every 5 to
+/// 10 seconds while the value is on screen.
 /// Not thread-safe and not Sendable: one queue per instance.
 public final class WiFiReader {
-    /// The shared client is created by the first read (1 to 3 ms), not by `init`.
+    /// The shared client is created by the first read (8 to 17 ms in all), not by `init`.
     private lazy var client = CWWiFiClient.shared()
 
     public init() {}
