@@ -152,3 +152,49 @@ func runLoadSamplerEarlyReadChecks(_ check: (Bool, String) -> Void) {
     sampler.stop()
     observer.cancel()
 }
+
+/// A tick that also reads the process list publishes the processes and the system snapshot in
+/// the same main-thread turn, so the panel updates once for both.
+@MainActor
+func runJoinedProcessPublishChecks(_ check: (Bool, String) -> Void) {
+    /// Counts main-thread turns: events marked in the same turn get the same number.
+    @MainActor final class TurnCounter {
+        var turn = 0
+        var pending = false
+        func mark() -> Int {
+            if !pending {
+                pending = true
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.turn += 1; self.pending = false } }
+            }
+            return turn
+        }
+    }
+    let processReadOnMainThread = Locked(false)
+    let monitor = MonitorModel(systemRead: { makeSystemSnapshot(at: 1, usage: 1) }, processRead: {
+        if Thread.isMainThread { processReadOnMainThread.update { $0 = true } }
+        return emptyProcesses()
+    }, usesDeviceMonitor: false)
+    let counter = TurnCounter()
+    var systemTurns: [Int] = []
+    var processTurns: [Int] = []
+    let systemObserver = monitor.systemStore.$snapshot.dropFirst().sink { _ in systemTurns.append(counter.mark()) }
+    let processObserver = monitor.processStore.$snapshot.dropFirst().sink { _ in processTurns.append(counter.mark()) }
+    monitor.select(.memory)
+    monitor.updateVisibility(true)
+    // The session's first sweep (memory only) and the settled early read's sweep, at 1 s.
+    check(pumpMainRunLoop { processTurns.count >= 2 }, "the first and the settled process reads arrive")
+    check(processTurns.count >= 2 && systemTurns.contains(processTurns[1]),
+          "the settled read publishes the processes and the system snapshot in one turn")
+    pumpMainRunLoop(timeout: SamplingPolicy.minimumDeltaWindow + 0.1) { false }
+    let before = processTurns.count
+    monitor.refreshVisiblePage()
+    check(pumpMainRunLoop { processTurns.count > before }, "⌘R on the Memory tab reads the processes")
+    check(processTurns.last.map { systemTurns.contains($0) } == true, "⌘R publishes both in one turn")
+    check(!processReadOnMainThread.get(), "a joined sweep never runs on the main thread")
+    monitor.stop()
+    let published = processTurns.count
+    pumpMainRunLoop(timeout: 0.2) { false }
+    check(processTurns.count == published && !monitor.isSamplingProcesses, "nothing is swept after the panel closes")
+    systemObserver.cancel()
+    processObserver.cancel()
+}

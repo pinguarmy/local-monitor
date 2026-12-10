@@ -38,7 +38,8 @@ extension DeviceMonitor: DeviceSource {}
 /// the panel is really visible on a tab that shows it (`SamplingPolicy`; `updateVisibility`
 /// gets `sleeping: true` whenever `PanelSuspension` says nothing can be seen):
 /// - System and Memory: the system reader every 2 s on its serial queue, and the process list
-///   on the same ticks (every tick on Memory, every third on System) on a queue of its own.
+///   on the same ticks (every other one on Memory, every third on System), swept right after
+///   the system read and published with it in one main-thread turn.
 /// - Power: a battery refresh every 5 s, which also feeds the battery power history.
 /// - Devices: one `DeviceMonitor` subscription, read on every attach or detach, on ⌘R and on
 ///   a slow timer for the battery values.
@@ -276,18 +277,21 @@ final class MonitorModel: ObservableObject {
         earlyTimers = delays.map { delay in
             let settled = delay == SamplingPolicy.settledReadDelay
             return oneShotRead(after: firstReadAt + delay - now) { model in
-                if !model.inFlight { model.refreshSystem() }
-                if settled, SamplingPolicy.processTickDivisor(page: model.page) != nil { model.processes.read() }
+                let withProcesses = settled && SamplingPolicy.processTickDivisor(page: model.page) != nil
+                let joined = !model.inFlight && model.refreshSystem(withProcesses: withProcesses)
+                if withProcesses && !joined { model.processes.read() }
             }
         }
     }
 
     /// Regular ticks skip the system read while one is still running instead of queueing a
-    /// back-to-back read. Every tick (Memory) or every third (System) also reads processes.
+    /// back-to-back read. Every other tick (Memory) or every third (System) also reads
+    /// processes, joined to the system read so both are published in one main-thread turn.
     private func timerTick() {
         tickCount += 1
-        if !inFlight { refreshSystem() }
-        if SamplingPolicy.readsProcesses(onTick: tickCount, page: page) { processes.read() }
+        let withProcesses = SamplingPolicy.readsProcesses(onTick: tickCount, page: page, interval: systemInterval ?? 2)
+        let joined = !inFlight && refreshSystem(withProcesses: withProcesses)
+        if withProcesses && !joined { processes.read() }
         readSystemExtrasIfDue(opening: false)
     }
 
@@ -320,11 +324,17 @@ final class MonitorModel: ObservableObject {
     /// reads never overlap, and a read is never taken sooner than
     /// `SamplingPolicy.minimumDeltaWindow` after the previous one of the same session, because
     /// its CPU usage and network rates are measured over exactly that gap.
-    func refreshSystem() {
-        guard panelVisible, page == .system || page == .memory, !sleeping else { return }
+    ///
+    /// `withProcesses` also sweeps the process list on the sampling queue right after the system
+    /// read and publishes both results in the same main-thread turn, so the panel updates once.
+    /// Returns whether that joined sweep was started; when it was not (no read now, or a sweep
+    /// still running), the caller reads the processes on their own if it wants them.
+    @discardableResult
+    func refreshSystem(withProcesses: Bool = false) -> Bool {
+        guard panelVisible, page == .system || page == .memory, !sleeping else { return false }
         guard !inFlight else {
             refreshPending = true
-            return
+            return false
         }
         let sinceLastRead = lastReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
         let wait = SamplingPolicy.delayBeforeRead(sinceLastRead: sinceLastRead)
@@ -335,7 +345,7 @@ final class MonitorModel: ObservableObject {
                     model.refreshSystem()
                 }
             }
-            return
+            return false
         }
         refreshPending = false
         // This read also serves a request that was still waiting for the window.
@@ -343,13 +353,19 @@ final class MonitorModel: ObservableObject {
         spacingTimer = nil
         inFlight = true
         let requestGeneration = generation
+        let join = withProcesses ? processes.beginJoinedRead() : nil
         queue.async { [reader, weak self] in
             let sample = reader.read()
             let returnedAt = ProcessInfo.processInfo.systemUptime
+            let swept = join?.run()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlight = false
                 self.systemReadCount += 1
+                // Published in this same turn as the system snapshot below: one panel update.
+                if let join, let swept {
+                    self.processes.finishJoinedRead(join, snapshot: swept.snapshot, milliseconds: swept.milliseconds)
+                }
                 if self.generation == requestGeneration, self.isSampling {
                     let isFirstOfSession = self.lastReadAt == nil
                     self.lastReadAt = returnedAt
@@ -367,14 +383,15 @@ final class MonitorModel: ObservableObject {
                 }
             }
         }
+        return join != nil
     }
 
     /// ⌘R: re-reads what the visible tab shows.
     func refreshVisiblePage() {
         switch page {
         case .system, .memory:
-            refreshSystem()
-            if SamplingPolicy.processTickDivisor(page: page) != nil, systemInterval != nil { processes.read() }
+            let withProcesses = SamplingPolicy.processTickDivisor(page: page) != nil && systemInterval != nil
+            if !refreshSystem(withProcesses: withProcesses) && withProcesses { processes.read() }
         case .power: battery?.refresh()
         case .devices:
             refreshDevices()

@@ -35,6 +35,7 @@ struct PresentationRunner {
         runLoadSamplerReaderRoutingChecks(check)
         runReadSchedulePolicyChecks(check)
         runSystemReadScheduleChecks(check)
+        runJoinedProcessPublishChecks(check)
         runLoadSamplerEarlyReadChecks(check)
         runHarnessRuleChecks(check)
         runPanelReviewChecks(check)
@@ -135,16 +136,28 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
           "no warm-up when the interval is already that short")
     check(SamplingPolicy.warmUpDelay(interval: nil) == nil, "no warm-up without sampling")
 
-    // Process list: rides on the system ticks, every tick on Memory, every third on System.
-    check(SamplingPolicy.processTickDivisor(page: .memory) == 1 && SamplingPolicy.processTickDivisor(page: .system) == 3
+    // Process list: rides on the system ticks, at least 3 s apart on Memory, every third tick on System.
+    check(SamplingPolicy.processTickDivisor(page: .memory) == 2 && SamplingPolicy.processTickDivisor(page: .system) == 3
             && SamplingPolicy.processTickDivisor(page: .power) == nil && SamplingPolicy.processTickDivisor(page: .devices) == nil,
           "process reads per tab")
+    check(SamplingPolicy.processTickDivisor(page: .memory, interval: 5) == 1
+            && SamplingPolicy.processTickDivisor(page: .memory, interval: 3) == 1
+            && SamplingPolicy.processTickDivisor(page: .memory, interval: 1) == 3
+            && SamplingPolicy.processTickDivisor(page: .system, interval: 5) == 3,
+          "Memory spaces sweeps by time, System by ticks")
+    for interval in [1.0, 2, 3, 5] {
+        let divisor = SamplingPolicy.processTickDivisor(page: .memory, interval: interval) ?? 0
+        check(Double(divisor) * interval >= SamplingPolicy.memoryProcessSpacing
+                && Double(divisor - 1) * interval < SamplingPolicy.memoryProcessSpacing,
+              "Memory sweeps are the fewest ticks at least 3 s apart (\(interval) s ticks)")
+    }
     check((1...9).filter { SamplingPolicy.readsProcesses(onTick: $0, page: .system) } == [3, 6, 9],
           "System reads processes on every third tick")
-    check((1...3).allSatisfy { SamplingPolicy.readsProcesses(onTick: $0, page: .memory) }
+    check((1...6).filter { SamplingPolicy.readsProcesses(onTick: $0, page: .memory) } == [2, 4, 6]
+            && (1...3).allSatisfy { SamplingPolicy.readsProcesses(onTick: $0, page: .memory, interval: 5) }
             && !SamplingPolicy.readsProcesses(onTick: 0, page: .memory)
             && !(1...6).contains { SamplingPolicy.readsProcesses(onTick: $0, page: .power) },
-          "Memory reads processes on every tick, Power never")
+          "Memory reads processes every other 2 s tick and every 5 s tick, Power never")
 
     // Power tab refresh and the Devices subscription: only while visible on their own tab and awake.
     let issues: [DeviceReadIssue?] = [nil, .frameworkUnavailable, .subscriptionFailed, .notificationCleanupFailed,

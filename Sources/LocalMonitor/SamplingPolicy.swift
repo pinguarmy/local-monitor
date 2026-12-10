@@ -19,21 +19,30 @@ enum SamplingPolicy {
                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) ?? 2
     }
 
-    /// The process list rides on the system timer instead of a timer of its own: a read on
-    /// every system tick while the Memory tab is visible (its table and map), on every third
-    /// while the System tab is (its two "Top" lines). Nil: no process reads on this tab.
-    static func processTickDivisor(page: MonitorPage) -> Int? {
+    /// The process list rides on the system timer instead of a timer of its own, so a tick
+    /// that reads it costs one wake-up and one panel update (`MonitorModel` publishes both
+    /// results together). A sweep costs 8-20 ms of CPU, so it is taken at most every
+    /// `memoryProcessSpacing` while the Memory tab is visible (its table and map): every
+    /// other 2 s tick (4 s), every tick at 5 s in Low Power Mode. On the System tab, whose
+    /// two "Top" lines are all it feeds, every third tick. Nil: no process reads on this tab.
+    static func processTickDivisor(page: MonitorPage, interval: TimeInterval = 2) -> Int? {
         switch page {
-        case .memory: return 1
+        case .memory:
+            guard interval > 0 else { return 1 }
+            return max(1, Int((memoryProcessSpacing / interval).rounded(.up)))
         case .system: return 3
         case .power, .devices: return nil
         }
     }
 
+    /// The least time between two process sweeps on the Memory tab (SystemCore's guidance:
+    /// every 3 s while the list is visible, about 0.25 % of one core; 2 s is about 0.4 %).
+    static let memoryProcessSpacing: TimeInterval = 3
+
     /// Whether the tick with this number (1 for the first regular tick of a session) also reads
     /// the process list.
-    static func readsProcesses(onTick tick: Int, page: MonitorPage) -> Bool {
-        guard let divisor = processTickDivisor(page: page), tick > 0 else { return false }
+    static func readsProcesses(onTick tick: Int, page: MonitorPage, interval: TimeInterval = 2) -> Bool {
+        guard let divisor = processTickDivisor(page: page, interval: interval), tick > 0 else { return false }
         return tick % divisor == 0
     }
 
