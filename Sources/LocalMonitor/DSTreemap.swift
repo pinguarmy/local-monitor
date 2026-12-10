@@ -437,7 +437,11 @@ struct DSTreemapCells: View, Equatable {
             name = resolved
             nameWidth = context.dsMeasure(resolved).width
             if nameWidth > room {
-                let short = L.truncated(item.name, room: room) { context.dsMeasure(DSType.text($0, .cellName, ink)).width }
+                // The remainder tile falls back to its short name ("Other apps" → "Other"), not
+                // to a cut one: "Other…" would read as a word that was cut.
+                let short = item.isOther && item.name != DSStrings.treemapOther
+                    ? DSStrings.treemapOther
+                    : L.truncated(item.name, room: room) { context.dsMeasure(DSType.text($0, .cellName, ink)).width }
                 if let short {
                     let resolvedShort = context.resolve(DSType.text(short, .cellName, ink))
                     truncated = resolvedShort
