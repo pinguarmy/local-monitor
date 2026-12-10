@@ -20,6 +20,7 @@ func runReviewFixChecks(_ check: (Bool, String) -> Void) {
     runTabStripLightChecks(check)
     runStatusTitleFixChecks(check)
     runSmallStateFixChecks(check)
+    runReviewLayoutChecks(check)
 }
 
 // MARK: - Joined sweep after stop()
