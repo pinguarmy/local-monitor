@@ -119,21 +119,28 @@ enum MemoryPageModel {
     /// "com.apple.WebKit.WebContent.CaptivePortal", not "com.apple.WebKit.WebContentX"). Only
     /// the executable name is used: nothing is looked up.
     static func helperLabel(_ name: String) -> String? {
-        let known: [(prefix: String, en: String, zh: String)] = [
-            ("com.apple.WebKit.WebContent", "WebKit (Web Content)", "WebKit（网页内容）"),
-            ("com.apple.WebKit.Networking", "WebKit (Networking)", "WebKit（网络）"),
-            ("com.apple.WebKit.GPU", "WebKit (GPU)", "WebKit（GPU）"),
-            ("com.apple.WebKit.Model", "WebKit (Model)", "WebKit（模型）"),
-            ("com.apple.Virtualization.VirtualMachine", "Virtualization (Virtual Machine)", "虚拟化（虚拟机）"),
-            ("com.apple.appkit.xpc.openAndSavePanelService", "Open and Save Panel", "打开与存储面板"),
-            ("com.apple.quicklook.ThumbnailsAgent", "Quick Look (Thumbnails)", "快速查看（缩略图）"),
-            ("com.apple.dock.extra", "Dock (Extra)", "程序坞（扩展）"),
-        ]
-        for entry in known where name == entry.prefix || name.hasPrefix(entry.prefix + ".") {
+        // Every known name is under "com.apple."; most of the few hundred executables of a
+        // process read are not, and they are rejected here without touching the table.
+        guard name.hasPrefix(applePrefix) else { return nil }
+        for entry in knownHelpers where name == entry.prefix || name.hasPrefix(entry.dotted) {
             return L10n.tr(en: entry.en, zh: entry.zh)
         }
         return nil
     }
+
+    private static let applePrefix = "com.apple."
+
+    /// Built once: `helperLabel` runs for every group and member of each process read.
+    private static let knownHelpers: [(prefix: String, dotted: String, en: String, zh: String)] = [
+        ("com.apple.WebKit.WebContent", "WebKit (Web Content)", "WebKit（网页内容）"),
+        ("com.apple.WebKit.Networking", "WebKit (Networking)", "WebKit（网络）"),
+        ("com.apple.WebKit.GPU", "WebKit (GPU)", "WebKit（GPU）"),
+        ("com.apple.WebKit.Model", "WebKit (Model)", "WebKit（模型）"),
+        ("com.apple.Virtualization.VirtualMachine", "Virtualization (Virtual Machine)", "虚拟化（虚拟机）"),
+        ("com.apple.appkit.xpc.openAndSavePanelService", "Open and Save Panel", "打开与存储面板"),
+        ("com.apple.quicklook.ThumbnailsAgent", "Quick Look (Thumbnails)", "快速查看（缩略图）"),
+        ("com.apple.dock.extra", "Dock (Extra)", "程序坞（扩展）"),
+    ].map { (prefix: $0.0, dotted: $0.0 + ".", en: $0.1, zh: $0.2) }
 
     /// One `DSProcessApp` per group of the snapshot; its members are folded by name into the
     /// rows shown when the app is expanded ("Renderer × 12").
