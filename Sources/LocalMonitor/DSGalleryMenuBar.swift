@@ -12,6 +12,9 @@ struct DSGalleryMenuItem: Identifiable {
     let draw: (CGContext) -> Void
     /// The status item's ordinary title beside the image (the sparkline's percentage).
     var title: String? = nil
+    /// Pixels per point of the bitmap; nil renders at 2x (a Retina menu bar). A 1x specimen
+    /// shows the pixel grid of a non-Retina display, enlarged without smoothing.
+    var renderScale: CGFloat? = nil
 
     var id: String { name }
 }
@@ -25,8 +28,9 @@ private struct DSGalleryMenuImage: View {
     var body: some View {
         // The sheets are rendered at 2x: the bitmap gets two pixels per magnified point, so
         // what is on the sheet is what a Retina menu bar shows, pixel for pixel.
-        if let image = DSMenuBar.render(size: item.size, scale: 2 * magnification, draw: item.draw) {
-            Image(decorative: image, scale: 2)
+        let scale = item.renderScale ?? 2 * magnification
+        if let image = DSMenuBar.render(size: item.size, scale: scale, draw: item.draw) {
+            Image(decorative: image, scale: item.renderScale.map { $0 / magnification } ?? 2)
                 .renderingMode(.template)
                 .interpolation(.none)
                 .foregroundColor(color)
@@ -177,6 +181,10 @@ extension DSGallery {
         let unsplit = DSMenuBarCoreBars(performance: [], efficiency: [], other: [71, 12, 44, 3, 0, 100])
         let full = DSMenuBarDualLine(cpuPercent: 100, memoryPercent: 100)
         let partial = DSMenuBarDualLine(cpuPercent: 7, memoryPercent: nil)
+        let unread = DSMenuBarDualLine(cpuPercent: nil, memoryPercent: nil)
+        let bars = DSMenuBarCoreBars(performance: [62, 48, 31, 22], efficiency: [9, 7, 4, 3])
+        let dual = DSMenuBarDualLine(cpuPercent: 23, memoryPercent: 71)
+        let network = DSMenuBarNetwork(uploadBytesPerSecond: 184 * 1024, downloadBytesPerSecond: 2.4 * sampleMB)
         let slow = DSMenuBarNetwork(uploadBytesPerSecond: 0, downloadBytesPerSecond: 812)
         let fast = DSMenuBarNetwork(uploadBytesPerSecond: 999.4 * sampleMB, downloadBytesPerSecond: 1.26 * sampleGB)
         let half = DSMenuBarNetwork(uploadBytesPerSecond: nil, downloadBytesPerSecond: 15.2 * 1024)
@@ -195,14 +203,22 @@ extension DSGallery {
                               size: unsplit.size, draw: { unsplit.draw(in: $0) }),
             DSGalleryMenuItem(name: "dual line · 100 % / 100 %", note: "the widest value fills the field exactly",
                               size: full.size, draw: { full.draw(in: $0) }),
-            DSGalleryMenuItem(name: "dual line · memory not read", note: "the row keeps its label, the width stays",
+            DSGalleryMenuItem(name: "dual line · memory not read", note: "the row goes; CPU is centred, the width stays",
                               size: partial.size, draw: { partial.draw(in: $0) }),
+            DSGalleryMenuItem(name: "dual line · nothing read", note: "no image (displayImage is nil): the icon alone",
+                              size: unread.size, draw: { unread.draw(in: $0) }),
             DSGalleryMenuItem(name: "network · 0 B/s up, 812 B/s down", note: "K is the smallest unit: 0.0 K, 0.8 K",
                               size: DSMenuBarNetwork.size, draw: { slow.draw(in: $0) }),
             DSGalleryMenuItem(name: "network · 999.4 MB/s up, 1.26 GB/s down", note: "999 M, 1.3 G: never a fourth character",
                               size: DSMenuBarNetwork.size, draw: { fast.draw(in: $0) }),
-            DSGalleryMenuItem(name: "network · upload not read", note: "the arrow stays, the number is absent",
+            DSGalleryMenuItem(name: "network · upload not read", note: "the row goes; download is centred",
                               size: DSMenuBarNetwork.size, draw: { half.draw(in: $0) }),
+            DSGalleryMenuItem(name: "core bars · 4P + 4E at 1x", note: widthNote(bars.size, "3 px bars, 1 px gaps on whole pixels"),
+                              size: bars.size, draw: { bars.draw(in: $0) }, renderScale: 1),
+            DSGalleryMenuItem(name: "dual line at 1x", note: "9 pt values, 6.5 pt labels on a 1x display",
+                              size: dual.size, draw: { dual.draw(in: $0) }, renderScale: 1),
+            DSGalleryMenuItem(name: "network at 1x", note: "↓ download first, as in the panel",
+                              size: DSMenuBarNetwork.size, draw: { network.draw(in: $0) }, renderScale: 1),
         ]
     }
 

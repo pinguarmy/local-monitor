@@ -21,7 +21,12 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
 
     // Tiles flow left in rows of four; a missing tile is simply not in the array.
     let tiles = (1...5).map { DSTile(label: "T\($0)", value: .number("\($0)", unit: "u")) }
-    check(DSTileRow.rows(tiles, perRow: 4).map { $0.count } == [4, 1], "ds five tiles wrap to a second row")
+    check(DSTileRow.rows(tiles, perRow: 4).map { $0.count } == [3, 2], "ds five tiles wrap as 3 + 2, no orphan")
+    let many = (1...9).map { DSTile(label: "T\($0)", value: .number("\($0)")) }
+    check(DSTileRow.rows(Array(many.prefix(6)), perRow: 4).map { $0.count } == [3, 3]
+          && DSTileRow.rows(Array(many.prefix(8)), perRow: 4).map { $0.count } == [4, 4]
+          && DSTileRow.rows(many, perRow: 4).map { $0.count } == [3, 3, 3]
+          && DSTileRow.rows(Array(many.prefix(4)), perRow: 4).map { $0.count } == [4], "ds tile rows are balanced")
     check(DSTileRow.rows(Array(tiles.prefix(3)), perRow: 4).map { $0.count } == [3], "ds three tiles stay on one row")
     check(DSTileRow.rows([], perRow: 4).isEmpty, "ds no tiles, no row")
     check(DSTileRow.rows(tiles, perRow: 0).map { $0.count } == [1, 1, 1, 1, 1], "ds tiles per row clamps to one")
@@ -29,6 +34,17 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
     check(DSTileValue.number("4,563", unit: "mAh") == .reading([DSReadingPart(text: "4,563"), DSReadingPart(text: " mAh", isUnit: true)]),
           "ds tile number with unit")
     check(DSTileValue.number("214") == .reading([DSReadingPart(text: "214")]), "ds tile number without unit")
+    // Tile values never shrink: the widest expected reading of each kind fits the value room.
+    let uptime = DSTileValue.reading([DSReadingPart(text: "99"), DSReadingPart(text: "d ", isUnit: true), DSReadingPart(text: "23"),
+                                      DSReadingPart(text: "h ", isUnit: true), DSReadingPart(text: "59"), DSReadingPart(text: "m", isUnit: true)])
+    for value in [DSTileValue.number("12,480", unit: "mAh"), .number("100.0", unit: "°C"), uptime, .number("1,024", unit: "cycles")] {
+        if let width = DSStatTile.valueWidth(value) {
+            check(width <= DSStatTile.valueRoom, "ds tile value \(value.spoken) fits \(DSStatTile.valueRoom) pt (\(width))")
+        } else {
+            check(false, "ds tile reading has a width: \(value.spoken)")
+        }
+    }
+    check(DSStatTile.valueRoom == 84 && DSStatTile.valueWidth(.word("Off")) == nil, "ds tile value room; words are not mono")
     check(DSTileValue.number("4,563", unit: "mAh").spoken == "4,563 mAh" && DSTileValue.word("Off").spoken == "Off"
             && DSTileValue.ladder(.thermal(level: 1), word: "Nominal").spoken == "Nominal", "ds tile spoken values")
 
@@ -44,9 +60,18 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
 
     // "Top" items: CPU as one ink2 value, memory as number + unit letter; unreadable values drop the item.
     let gb = 1_073_741_824.0
-    check(DSTopItem.cpu(name: "Xcode", percent: 84.26) == DSTopItem(name: "Xcode", number: "", unit: "84.3%"), "ds top CPU item")
-    check(DSTopItem.memory(name: "Chrome", bytes: 1.02 * gb) == DSTopItem(name: "Chrome", number: "1.02", unit: "G"), "ds top memory item")
-    check(DSTopItem.memory(name: "Music", bytes: 80 * 1_048_576) == DSTopItem(name: "Music", number: "80", unit: "M"), "ds top memory item in MB")
+    check(DSTopItem.cpu(name: "Xcode", percent: 84.26) == DSTopItem(name: "Xcode", number: "", unit: "84.3%", field: 6), "ds top CPU item")
+    check(DSTopItem.memory(name: "Chrome", bytes: 1.02 * gb) == DSTopItem(name: "Chrome", number: "1.02", unit: "G", field: 5), "ds top memory item")
+    check(DSTopItem.memory(name: "Music", bytes: 80 * 1_048_576) == DSTopItem(name: "Music", number: "80", unit: "M", field: 5), "ds top memory item in MB")
+    // Fixed value fields: the widest usual value of each kind fits, so later items never move.
+    check(DSTopItem.fieldCharacters(.cpu) == "100.0%".count && DSTopItem.fieldCharacters(.memory) == "1.02G".count, "ds top value field sizes")
+    check(DSTopItem.fieldWidth(.cpu) >= DSMono.width(of: "100.0%", size: DSTextRole.meta.style.size, weight: DSTextRole.meta.style.weight)
+          && DSTopItem.fieldWidth(.memory) < DSTopItem.fieldWidth(.cpu), "ds top value field widths")
+    check(DSMono.width(characters: 4, size: 10) == DSMono.width(characters: 4, size: 10) && DSMono.width(characters: 4, size: 10) > 0
+          && DSMono.width(characters: 0, size: 10) == 0 && DSMono.width(characters: 3, size: 10) < DSMono.width(characters: 4, size: 10),
+          "ds mono field widths")
+    let half = DSMono.width(characters: 7, size: 10.5)
+    check(half * 2 == (half * 2).rounded(), "ds mono field widths sit on half points")
     check(DSTopItem.cpu(name: "x", percent: .nan) == nil && DSTopItem.memory(name: "x", bytes: -1) == nil, "ds top item without a reading")
     let top = [DSTopItem.cpu(name: "A", percent: 1), DSTopItem.cpu(name: "B", percent: 2), DSTopItem.cpu(name: "C", percent: 3),
                DSTopItem.cpu(name: "D", percent: 4)].compactMap { $0 }
@@ -58,6 +83,10 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
     // Tabs: the label carries the live value; a tab without one reads its label only.
     check(DSTabCell.spoken(label: "Memory", value: "71%") == "Memory, 71%", "ds tab with value")
     check(DSTabCell.spoken(label: "Power", value: nil) == "Power", "ds tab without value")
+    check(DSTabCell.valueFieldCharacters("7%") == 4 && DSTabCell.valueFieldCharacters("100%") == 4 && DSTabCell.valueFieldCharacters("3") == 2
+          && DSTabCell.valueFieldCharacters("12") == 2, "ds tab value field: 4 characters for a percentage, 2 for a count")
+    // Values of one item are two spaces apart; "/ 8.00 GB" continues its number with one.
+    check(DSMetaLine.joiner(before: "1.87") == "  " && DSMetaLine.joiner(before: "/ 8.00 GB") == " ", "ds meta values are two spaces apart")
 
     // Readout line boxes are the ones the page budgets are counted with.
     check(DSReadout.Size.hero.lineHeight == 30 && DSReadout.Size.power.lineHeight == 40 && DSReadout.Size.device.lineHeight == 24,

@@ -126,12 +126,18 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(many.count == 40, "ds forty parts, forty spans")
     check(many.allSatisfy { $0.width >= 0.5 && $0.x >= 0 && $0.x + $0.width <= 388 }, "ds every span is visible and inside the bar")
     check(zip(many, many.dropFirst()).allSatisfy { $1.x >= $0.x + $0.width - 0.5 }, "ds spans never overlap by more than a pixel")
+    check(zip(many, many.dropFirst()).allSatisfy { $1.x >= $0.x + $0.width + 0.5 }, "ds spans keep a gap after a thin neighbour")
+    // A part thinner than a quarter point must not vanish under the next one.
+    let slivers = DSStackedBar.spans(values: [0.2, 0.2, 0.2, 99.4], total: 100, width: 388, gap: 1)
+    let drawnSlivers = slivers.compactMap { $0 }
+    check(zip(drawnSlivers, drawnSlivers.dropFirst()).allSatisfy { $1.x >= $0.x + $0.width + 0.5 }
+          && drawnSlivers.allSatisfy { $0.width >= 0.5 && $0.x + $0.width <= 388 }, "ds slivers keep their place: \(drawnSlivers)")
 
     // Legend: five items spread edge to edge; fewer stay together on the left.
     let five = DSLegendLayout.origins(widths: [60, 70, 68, 72, 62], available: 388)
     check(five.count == 5 && five[0] == 0 && near(five[4] + 62, 388, 0.5), "ds five legend items reach both edges")
     let three = DSLegendLayout.origins(widths: [60, 68, 62], available: 388)
-    check(three == [0, 88, 184], "ds three legend items keep a capped gap: \(three)")
+    check(three == [0, 76, 160], "ds three legend items keep a gap capped at 16 pt, as the Top line: \(three)")
     check(DSLegendLayout.origins(widths: [60], available: 388) == [0] && DSLegendLayout.origins(widths: [], available: 388).isEmpty, "ds one or no legend item")
     let tight = DSLegendLayout.origins(widths: [100, 100, 100, 100], available: 388)
     check(tight == [0, 106, 212, 318], "ds legend items never touch")
@@ -228,5 +234,7 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(DSMiniGauge.spoken(percent: 14, key: nil) == "14 percent, low" && DSMiniGauge.spoken(percent: 4, key: "R") == "Right 4 percent, very low",
           "ds low gauge sentences")
     check(DSMiniGauge.spoken(percent: 130, key: nil) == "100 percent", "ds gauge sentence clamps")
+    check(Gauge.spoken(percent: 120, threshold: nil) == "100 percent" && Gauge.spoken(percent: -4, threshold: nil) == "0 percent"
+          && Gauge.spoken(percent: .nan, threshold: nil) == "0 percent", "ds tick gauge sentence says what is drawn")
     check(DSGaugeReading(key: "L", percent: 80).id == "L" && DSGaugeReading(percent: 80).id.isEmpty, "ds gauge identity is its key")
 }

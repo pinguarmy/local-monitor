@@ -173,14 +173,29 @@ struct DSPalette: Equatable {
 struct DSTheme: DynamicProperty, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dsContrastOverride) private var contrastOverride
 
     init() {}
 
     var wrappedValue: DSPalette {
-        DSPalette(isDark: colorScheme == .dark, increasedContrast: contrast == .increased)
+        DSPalette(isDark: colorScheme == .dark, increasedContrast: (contrastOverride ?? contrast) == .increased)
     }
 
     static func == (lhs: DSTheme, rhs: DSTheme) -> Bool { true }
+}
+
+private struct DSContrastOverrideKey: EnvironmentKey {
+    static let defaultValue: ColorSchemeContrast? = nil
+}
+
+extension EnvironmentValues {
+    /// A contrast setting that wins over the system's Increase Contrast. `colorSchemeContrast`
+    /// is read-only in the environment, so without this an offscreen render (the gallery)
+    /// could never show the Increase Contrast palette. nil, the default, follows the system.
+    var dsContrastOverride: ColorSchemeContrast? {
+        get { self[DSContrastOverrideKey.self] }
+        set { self[DSContrastOverrideKey.self] = newValue }
+    }
 }
 
 /// A state that may colour a mark and the number beside it. Normal states stay neutral:

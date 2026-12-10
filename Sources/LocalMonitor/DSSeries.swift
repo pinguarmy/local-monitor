@@ -242,6 +242,12 @@ struct DSChartReading: Equatable {
     let samplesAgo: Int
     /// One value per series of the chart, nil where that series has a gap.
     let values: [Double?]
+    /// The plot position the pointer is on (0 = the oldest position of a full window), when
+    /// the reading was made from the pointer. It stays fixed while samples arrive; `index`
+    /// does not, so the page passes `slot` back as `hoveredSlot` and rebuilds the reading
+    /// from the current window on every render (`DSChartCrosshair.reading`), never caching
+    /// `values` across samples.
+    var slot: Int? = nil
 }
 
 enum DSChartHover {
@@ -280,17 +286,63 @@ enum DSChartHover {
                               values: series.map { index >= 0 && index < $0.count ? $0[index] : nil })
     }
 
-    /// "−0:42": how long before now a sample was taken. `interval` is seconds per sample.
+    /// The plot position under `x`: the nearest of the `capacity` positions, whether or not
+    /// a sample is there yet. nil off a layout without positions or for a non-finite x.
+    static func slot(x: CGFloat, layout: DSSeriesLayout) -> Int? {
+        guard layout.capacity > 0, layout.step > 0, x.isFinite else { return nil }
+        let position = min(Double(layout.capacity - 1), max(0, Double(x / layout.step).rounded()))
+        return Int(position)
+    }
+
+    /// The plot position of sample `index` of a window of `count` samples (samples are
+    /// right-aligned, so a window that is not full starts `capacity - count` positions in).
+    static func slot(index: Int, count: Int, layout: DSSeriesLayout) -> Int {
+        index + max(0, layout.capacity - count)
+    }
+
+    /// The reading at a plot position, snapped to the nearest sample of the current window
+    /// (gaps skipped, as `index(x:)`). Fixed to the pointer, not to a sample: called again
+    /// after a new sample arrives it reports the sample now under the pointer. nil when the
+    /// window has no sample.
+    static func reading(slot: Int, layout: DSSeriesLayout, series: [[Double?]]) -> DSChartReading? {
+        guard slot >= 0, slot < layout.capacity else { return nil }
+        let exists = Self.present(series)
+        guard let index = Self.index(x: CGFloat(slot) * layout.step, layout: layout, present: exists) else { return nil }
+        let found = reading(index: index, series: series)
+        return DSChartReading(index: found.index, samplesAgo: found.samplesAgo, values: found.values, slot: slot)
+    }
+
+    /// "−0:42": how long before now a sample was taken. `interval` is seconds per sample;
+    /// an interval that is not finite gives "" (no time is shown).
     static func timeText(samplesAgo: Int, interval: Double) -> String {
-        let seconds = Int((Double(max(0, samplesAgo)) * max(0, interval)).rounded())
+        guard interval.isFinite else { return "" }
+        let total = min(1e12, Double(max(0, samplesAgo)) * max(0, interval))
+        let seconds = Int(total.rounded())
         return "\(DSStrings.minus)\(seconds / 60):" + String(format: "%02ld", seconds % 60)
+    }
+
+    /// The read-out as items of the header's meta line, in its grammar: the time offset as a
+    /// key (ink3), each value in ink2 after its mark (also a key), and only the first series
+    /// (CPU %, or the download rate) as the line's one strong value. A gap is left out.
+    static func readoutItems(_ reading: DSChartReading, interval: Double, unit: DSSeriesUnit,
+                             prefixes: [String] = []) -> [DSMetaItem] {
+        var items: [DSMetaItem] = []
+        let time = timeText(samplesAgo: reading.samplesAgo, interval: interval)
+        if !time.isEmpty { items.append(.note(time)) }
+        for (position, value) in reading.values.enumerated() {
+            guard let value, let text = unit.text(value) else { continue }
+            let key = position < prefixes.count ? prefixes[position] : nil
+            items.append(.reading(key, text, strong: position == 0))
+        }
+        return items
     }
 
     /// "−0:42 · 61%": what a section header shows while the pointer is on a chart. A series
     /// with a gap at that sample is left out; with `prefixes` each value gets its mark
     /// ("↓ 2.41 MB/s · ↑ 184 KB/s").
     static func readout(_ reading: DSChartReading, interval: Double, unit: DSSeriesUnit, prefixes: [String] = []) -> String {
-        var parts = [timeText(samplesAgo: reading.samplesAgo, interval: interval)]
+        let time = timeText(samplesAgo: reading.samplesAgo, interval: interval)
+        var parts = time.isEmpty ? [] : [time]
         for (position, value) in reading.values.enumerated() {
             guard let value, let text = unit.text(value) else { continue }
             parts.append(position < prefixes.count ? "\(prefixes[position]) \(text)" : text)

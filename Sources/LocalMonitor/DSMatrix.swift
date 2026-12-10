@@ -31,7 +31,10 @@ enum DSDotMatrixLayout {
     /// zero so activity never disappears, none for zero or a missing sample.
     static func litRows(value: Double?, ceiling: Double) -> Int {
         guard let value, value.isFinite, value > 0, ceiling > 0 else { return 0 }
-        return min(rows, max(1, Int((value / ceiling * Double(rows)).rounded())))
+        // Clamped before the conversion: a huge ratio (or a tiny ceiling) must not overflow Int.
+        let ratio = min(Double(rows), value / ceiling * Double(rows))
+        guard ratio.isFinite else { return rows }
+        return min(rows, max(1, Int(ratio.rounded())))
     }
 
     /// Lit dots for each of the 46 columns; a window that is not full is right-aligned.
@@ -191,18 +194,28 @@ struct DSHeatStripLayout: Equatable {
     /// missing sample, which is no cell at all rather than the cell of an idle core.
     static func step(percent: Double?) -> Int? {
         guard let percent, percent.isFinite else { return nil }
-        return min(steps - 1, max(0, Int((percent / 12.5).rounded(.down))))
+        // Clamped to 0…100 before the conversion, which would trap on a value beyond Int.
+        let clamped = min(100, max(0, percent))
+        return min(steps - 1, max(0, Int((clamped / 12.5).rounded(.down))))
     }
 
     /// Accent opacity of a step over the track colour. Step 0 is the bare track: a core below
-    /// 12.5 % is idle for this purpose, and an idle strip should look empty.
+    /// 12.5 % is idle for this purpose, and an idle strip should look empty. The light ramp
+    /// starts higher: the light accent over the light track needs 0.28 for the first step to
+    /// stand 1.4:1 off the track, where the dark one needs 0.18.
+    static func opacity(step: Int, dark: Bool) -> Double {
+        let ramp: [Double] = dark ? [0, 0.18, 0.32, 0.46, 0.6, 0.74, 0.87, 1] : [0, 0.28, 0.40, 0.52, 0.64, 0.76, 0.88, 1]
+        return ramp[min(steps - 1, max(0, step))]
+    }
+
+    /// The dark ramp; kept for callers of the earlier form.
     static func opacity(step: Int) -> Double {
-        [0, 0.18, 0.32, 0.46, 0.6, 0.74, 0.87, 1][min(steps - 1, max(0, step))]
+        opacity(step: step, dark: true)
     }
 
     /// The opaque colour of a step for a palette (one fill per step).
     static func rgb(step: Int, palette: DSPalette) -> DSRGB {
-        palette.accent.mixed(over: palette.track, opacity: opacity(step: step))
+        palette.accent.mixed(over: palette.track, opacity: opacity(step: step, dark: palette.isDark))
     }
 
     var rowCount: Int { groups.reduce(0) { $0 + $1.count } }

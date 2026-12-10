@@ -20,7 +20,7 @@ struct DSProcessGroup: Equatable, Identifiable {
 /// One app as the table takes it. A reading that was not obtained is nil and its cell is empty.
 struct DSProcessApp: Equatable, Identifiable {
     /// Stable across samples (a bundle identifier or the name): expansion and the frozen order
-    /// are kept by it.
+    /// are kept by it. Unique: a second app with the same id is dropped.
     let id: String
     let name: String
     var processCount: Int? = nil
@@ -220,9 +220,12 @@ enum DSProcessList {
     }
 
     /// The order shown: sorted, or the frozen order with apps that appeared since appended in
-    /// sorted order and apps that quit removed.
+    /// sorted order and apps that quit removed. An id given twice is listed once (its first
+    /// place in the sorted order): rows are identified by id, and a repeated id would make
+    /// SwiftUI reuse one row for two.
     static func ordered(_ apps: [DSProcessApp], state: DSProcessListState) -> [DSProcessApp] {
-        let sortedApps = sorted(apps, by: state.sort)
+        var unique = Set<String>()
+        let sortedApps = sorted(apps, by: state.sort).filter { unique.insert($0.id).inserted }
         guard let frozen = state.frozenOrder else { return sortedApps }
         var byID: [String: DSProcessApp] = [:]
         for app in sortedApps where byID[app.id] == nil { byID[app.id] = app }

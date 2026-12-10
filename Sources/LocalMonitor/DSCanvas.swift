@@ -39,8 +39,10 @@ struct DSSegments: Equatable {
     /// How many whole 3 pt cells with 1 pt gaps fit `width`: the disk bar keeps its cell size
     /// when it takes the full column instead of half of it.
     static func fineCount(width: CGFloat, cell: CGFloat = 3, gap: CGFloat = 1) -> Int {
-        guard width.isFinite, width >= cell, cell + gap > 0 else { return 0 }
-        return Int(((width + gap) / (cell + gap)).rounded(.down))
+        guard width.isFinite, width >= cell, cell.isFinite, gap.isFinite, cell + gap > 0 else { return 0 }
+        // Bounded before the conversion: `Int(_:)` traps on a value beyond its range.
+        let count = ((width + gap) / (cell + gap)).rounded(.down)
+        return count < 100_000 ? Int(count) : 100_000
     }
 }
 
@@ -51,18 +53,19 @@ struct DSLitSegments: Equatable {
     /// Width fraction of the cell after the full ones; 0 when that cell is not drawn.
     let partial: Double
 
-    /// The last lit cell is drawn in part when the value covers more than 12 % of it and in
-    /// full from 88 %: below that a sliver would be noise, above it the missing sliver would
+    /// The last lit cell is drawn in part when the value covers more than 12 % of it and less
+    /// than 88 %, and in full from 88 %: below that a sliver would be noise, above it the missing sliver would
     /// read as a rendering fault. A missing or non-finite value lights nothing.
     static func lit(fraction: Double?, count: Int) -> DSLitSegments {
         guard let fraction, fraction.isFinite, count > 0 else { return DSLitSegments(full: 0, partial: 0) }
         let cells = min(1, max(0, fraction)) * Double(count)
         var full = Int(cells.rounded(.down))
         var partial = cells - Double(full)
-        if partial > 0.88 {
+        // The thresholds allow for binary rounding: 0.1552 × 25 is 3.8799999…, which is 88 %.
+        if partial >= 0.88 - 1e-9 {
             full += 1
             partial = 0
-        } else if partial <= 0.12 {
+        } else if partial <= 0.12 + 1e-9 {
             partial = 0
         }
         if full >= count { return DSLitSegments(full: count, partial: 0) }
@@ -146,11 +149,23 @@ extension GraphicsContext {
         resolve(text).measure(in: CGSize(width: 10_000, height: 10_000))
     }
 
+    /// Size of a text that is already resolved (measure, then draw it with the same value).
+    func dsMeasure(_ resolved: GraphicsContext.ResolvedText) -> CGSize {
+        resolved.measure(in: CGSize(width: 10_000, height: 10_000))
+    }
+
     /// Draws a single-line text with its baseline at `baseline`, so runs of different sizes
     /// and designs line up the way they do in a text line. Returns the width drawn.
     @discardableResult
     func dsDraw(_ text: Text, x: CGFloat, baseline: CGFloat, anchor: DSTextAnchor = .leading) -> CGFloat {
-        let resolved = resolve(text)
+        dsDraw(resolve(text), x: x, baseline: baseline, anchor: anchor)
+    }
+
+    /// The same for a text resolved once by the caller: a text that is measured before it is
+    /// drawn is resolved (shaped) once instead of twice.
+    @discardableResult
+    func dsDraw(_ resolved: GraphicsContext.ResolvedText, x: CGFloat, baseline: CGFloat,
+                anchor: DSTextAnchor = .leading) -> CGFloat {
         let size = resolved.measure(in: CGSize(width: 10_000, height: 10_000))
         let ascent = resolved.firstBaseline(in: size)
         let originX: CGFloat

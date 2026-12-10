@@ -20,6 +20,8 @@ func runDSInstrumentChecks(_ check: (Bool, String) -> Void) {
     check(Dots.litRows(value: 0, ceiling: 25) == 0 && Dots.litRows(value: nil, ceiling: 25) == 0 && Dots.litRows(value: .nan, ceiling: 25) == 0, "ds nothing lit for zero or missing")
     check(Dots.litRows(value: 0.1, ceiling: 100) == 1 && Dots.litRows(value: 9, ceiling: 100) == 1, "ds any load lights at least one row")
     check(Dots.litRows(value: 12, ceiling: 25) == 2 && Dots.litRows(value: 25, ceiling: 25) == 5 && Dots.litRows(value: 30, ceiling: 25) == 5, "ds lit rows round and cap at 5")
+    check(Dots.litRows(value: 1e308, ceiling: 1e-300) == 5 && Dots.litRows(value: .infinity, ceiling: 25) == 0
+          && Dots.litRows(value: 5, ceiling: .nan) == 0, "ds lit rows survive huge and non-finite inputs")
     check(Dots.litRows(value: 50, ceiling: 100) == 3 && Dots.litRows(value: 10, ceiling: 100) == 1 && Dots.litRows(value: 5, ceiling: 0) == 0, "ds lit rows at half steps")
     let lit = Dots.lit([10, nil, 50])
     check(lit.count == 46 && Array(lit.suffix(3)) == [1, 0, 5] && lit.prefix(43).allSatisfy { $0 == 0 }, "ds short window is right-aligned in the matrix")
@@ -65,7 +67,15 @@ func runDSInstrumentChecks(_ check: (Bool, String) -> Void) {
     check(Heat.step(percent: 87.4) == 6 && Heat.step(percent: 87.5) == 7 && Heat.step(percent: 100) == 7 && Heat.step(percent: 400) == 7 && Heat.step(percent: -1) == 0,
           "ds heat steps at the top and outside")
     var rising = true
-    for step in 1..<Heat.steps where Heat.opacity(step: step) <= Heat.opacity(step: step - 1) { rising = false }
+    for dark in [false, true] {
+        for step in 1..<Heat.steps where Heat.opacity(step: step, dark: dark) <= Heat.opacity(step: step - 1, dark: dark) { rising = false }
+    }
+    for palette in [DSPalette.light, DSPalette.dark, DSPalette(isDark: false, increasedContrast: true), DSPalette(isDark: true, increasedContrast: true)] {
+        check(Heat.rgb(step: 1, palette: palette).contrast(against: palette.track) >= 1.4,
+              "ds the first heat step stands off the track (dark \(palette.isDark), contrast \(palette.increasedContrast))")
+    }
+    check(Heat.step(percent: 1e300) == 7 && Heat.step(percent: -1e300) == 0 && Heat.step(percent: .infinity) == nil
+          && Heat.step(percent: .nan) == nil, "ds heat step survives huge and non-finite inputs")
     check(rising && Heat.opacity(step: 0) == 0 && Heat.opacity(step: 7) == 1 && Heat.opacity(step: 99) == 1, "ds heat opacity rises from track to full accent")
     for palette in [DSPalette.light, DSPalette.dark] {
         check(Heat.rgb(step: 0, palette: palette) == palette.track && Heat.rgb(step: 7, palette: palette) == palette.accent,
@@ -132,4 +142,6 @@ func runDSInstrumentChecks(_ check: (Bool, String) -> Void) {
     check(FlowGeometry.single.midY == FlowGeometry.source.midY, "ds a single consumer sits on the source's centre line")
     check(FlowGeometry.source.maxX < FlowGeometry.junctionX && FlowGeometry.junctionX + FlowGeometry.arrow.width < FlowGeometry.upper.minX, "ds junction lies between the nodes")
     check(FlowGeometry.upper.midY < FlowGeometry.source.midY && FlowGeometry.source.midY < FlowGeometry.lower.midY, "ds the trunk meets the junction between the branches")
+    check(FlowGeometry.reversedTipX(from: FlowGeometry.junctionX) == FlowGeometry.junctionX + FlowGeometry.wireWidth / 2
+          && FlowGeometry.reversedTipX(from: FlowGeometry.junctionX) == 136.625, "ds a reversed arrow's tip sits on the junction wire")
 }

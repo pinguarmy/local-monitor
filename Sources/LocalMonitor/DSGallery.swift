@@ -6,9 +6,36 @@ import SwiftUI
 /// Nothing is sampled and nothing outside the given directory is written.
 /// With `--gallery-timing` the run also draws every instrument offscreen 200 times and prints
 /// one `UI_GALLERY_TIMING name= ms_per_draw=` line each (see DSGalleryTiming.swift).
+/// `--gallery-scale 1` also writes every sheet at 1x ("…-1x.png": the hatches, 1 pt gaps and
+/// menu bar bars on a non-Retina grid), and `--gallery-contrast increased` writes it with the
+/// Increase Contrast palette ("…-ic.png"), which a render cannot get from the system setting.
 extension HarnessOptions {
     var galleryDirectory: String? { value(after: "--render-gallery") }
     var galleryTiming: Bool { arguments.contains("--gallery-timing") }
+    /// An extra bitmap scale to render, besides 2x.
+    var galleryScale: CGFloat? {
+        guard let text = value(after: "--gallery-scale"), let scale = Double(text), scale > 0, scale <= 4, scale != 2 else { return nil }
+        return CGFloat(scale)
+    }
+    var galleryIncreasedContrast: Bool { value(after: "--gallery-contrast") == "increased" }
+}
+
+/// One rendering of every sheet: its scale, contrast and the file name suffix.
+struct DSGalleryVariant {
+    var scale: CGFloat = 2
+    var increasedContrast = false
+    var suffix = ""
+
+    static func all(options: HarnessOptions) -> [DSGalleryVariant] {
+        var variants = [DSGalleryVariant()]
+        if let scale = options.galleryScale {
+            variants.append(DSGalleryVariant(scale: scale, suffix: "-\(String(format: "%g", Double(scale)))x"))
+        }
+        if options.galleryIncreasedContrast {
+            variants.append(DSGalleryVariant(increasedContrast: true, suffix: "-ic"))
+        }
+        return variants
+    }
 }
 
 extension AppDelegate {
@@ -25,11 +52,12 @@ extension AppDelegate {
             success = false
         }
         if success {
+            for variant in DSGalleryVariant.all(options: options) {
             for sheet in DSGallery.sheets() {
                 for dark in [false, true] {
-                    let name = "\(sheet.name)-\(dark ? "dark" : "light")-\(L10n.language.rawValue).png"
+                    let name = "\(sheet.name)-\(dark ? "dark" : "light")-\(L10n.language.rawValue)\(variant.suffix).png"
                     let file = folder.appendingPathComponent(name)
-                    guard let data = DSGallery.png(of: sheet, dark: dark) else {
+                    guard let data = DSGallery.png(of: sheet, dark: dark, variant: variant) else {
                         print("UI_GALLERY_FAILED render \(name)")
                         success = false
                         continue
@@ -43,6 +71,7 @@ extension AppDelegate {
                         success = false
                     }
                 }
+            }
             }
         }
         if options.galleryTiming { DSGallery.runTiming() }
@@ -70,14 +99,15 @@ enum DSGallery {
          seriesSheet(), flowSheet(), menuBarSheet()]
     }
 
-    /// Renders a sheet offscreen at 2x. No window is created.
-    static func png(of sheet: DSGallerySheet, dark: Bool) -> Data? {
+    /// Renders a sheet offscreen, at 2x unless the variant says otherwise. No window is created.
+    static func png(of sheet: DSGallerySheet, dark: Bool, variant: DSGalleryVariant = DSGalleryVariant()) -> Data? {
         let view = DSGalleryPage(title: sheet.title, dark: dark, content: sheet.content)
             .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.dsContrastOverride, variant.increasedContrast ? .increased : nil)
             .frame(width: DSGrid.panelWidth)
             .fixedSize(horizontal: false, vertical: true)
         let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
+        renderer.scale = variant.scale
         guard let image = renderer.cgImage else { return nil }
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }

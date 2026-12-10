@@ -170,7 +170,7 @@ struct DSMetaItem: Equatable {
     /// Drawn in ink3 ("load 1·5·15 m", "pressure").
     var key: String? = nil
     var ladder: DSLadderLevel? = nil
-    /// Drawn in ink2, joined by single spaces.
+    /// Drawn in ink2, two spaces apart (see `DSMetaLine.joiner`).
     var values: [Value] = []
 
     /// A key with one reading: "swap 1.21 GB".
@@ -204,10 +204,18 @@ struct DSMetaLine: View, Equatable {
         items.map { $0.spoken }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
+    /// What goes before a value that follows another value of the same item: two spaces, so
+    /// "2.14  1.87  1.62" reads as three numbers; a value that continues the one before it
+    /// ("5.71" then "/ 8.00 GB") keeps a single space. A key and its first value are always
+    /// one space apart.
+    static func joiner(before value: String) -> String {
+        value.hasPrefix("/") ? " " : "  "
+    }
+
     private func valuesText(_ item: DSMetaItem, leadingSpace: Bool) -> Text {
         var text = Text(verbatim: "")
         for (index, value) in item.values.enumerated() {
-            let space = index > 0 || leadingSpace ? " " : ""
+            let space = index > 0 ? Self.joiner(before: value.text) : (leadingSpace ? " " : "")
             text = text + DSType.text(space + value.text, value.strong ? .metaStrong : .meta,
                                       value.strong ? .ink1 : .ink2, in: palette)
         }
@@ -323,7 +331,10 @@ struct DSReadout: View, Equatable {
     var body: some View {
         if let value {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 2 - size.role.style.tracking) {
+                // The number's tracking also tightens the advance after its last digit; undoing
+                // just that leaves the unit's own side bearing (about 1 pt) as the gap, as in
+                // the mockups.
+                HStack(alignment: .firstTextBaseline, spacing: -size.role.style.tracking) {
                     DSType.text(value, size.role, tone.textInk, in: palette).dsSingleLine()
                     if !unit.isEmpty {
                         DSType.text(unit, .heroUnit, .ink2, in: palette).dsSingleLine()
@@ -386,6 +397,23 @@ struct DSStatTile: View, Equatable {
     let tile: DSTile
     @DSTheme() private var palette
 
+    /// Room for a value: the 97 pt pitch less the 13 pt inset after a rule.
+    static let valueRoom: CGFloat = DSGrid.tilePitch - 13
+
+    /// Width of a reading in the tile's type (SF Mono 13 medium digits, SF Mono 10 units);
+    /// nil for a word or a ladder, which are SF Pro. A value never shrinks to fit: a reading
+    /// wider than `valueRoom` needs the last tile of a row (it takes the rest of the row) or a
+    /// shorter format.
+    static func valueWidth(_ value: DSTileValue) -> CGFloat? {
+        guard case .reading(let parts) = value else { return nil }
+        let unit = DSTextRole.unit.style
+        let number = DSTextRole.value.style
+        return parts.reduce(0) { total, part in
+            total + (part.isUnit ? DSMono.width(of: part.text, size: unit.size, weight: unit.weight)
+                                 : DSMono.width(of: part.text, size: number.size, weight: number.weight))
+        }
+    }
+
     private var valueText: Text {
         switch tile.value {
         case .reading(let parts):
@@ -414,9 +442,10 @@ struct DSStatTile: View, Equatable {
                 if case .ladder(let level, _) = tile.value {
                     DSLadderMark(level: level)
                 }
+                // One size for every reading: no scale factor, so a long value never shrinks
+                // below its neighbours (see `valueWidth`).
                 valueText
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             }
             .frame(height: 16)
         }
@@ -434,9 +463,14 @@ struct DSTileRow: View, Equatable {
     var perRow = 4
     @DSTheme() private var palette
 
-    /// The tiles split into rows of at most `perRow`.
+    /// The tiles split into balanced rows of at most `perRow`: as few rows as `perRow`
+    /// allows, filled as evenly as possible, so five tiles are 3 + 2 (not 4 + 1 with one tile
+    /// orphaned on its own row) and six are 3 + 3.
     static func rows(_ tiles: [DSTile], perRow: Int) -> [[DSTile]] {
-        let size = max(1, perRow)
+        guard !tiles.isEmpty else { return [] }
+        let limit = max(1, perRow)
+        let rowCount = (tiles.count + limit - 1) / limit
+        let size = (tiles.count + rowCount - 1) / rowCount
         return stride(from: 0, to: tiles.count, by: size).map { Array(tiles[$0..<min(tiles.count, $0 + size)]) }
     }
 
@@ -446,7 +480,8 @@ struct DSTileRow: View, Equatable {
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .top, spacing: 0) {
-                        ForEach(Array(row.enumerated()), id: \.element.id) { index, tile in
+                        // Identified by position: two tiles may carry the same label.
+                        ForEach(Array(row.enumerated()), id: \.offset) { index, tile in
                             DSStatTile(tile: tile)
                                 .padding(.leading, index == 0 ? 0 : 13)
                                 .frame(minWidth: DSGrid.tilePitch,
@@ -519,12 +554,21 @@ struct DSTabCell: View, Equatable {
         [label, value].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// Characters of the value's fixed field: a percentage gets room for "100%", anything else
+    /// (the device count) two characters, so the label does not move when the value gains a
+    /// digit. A longer value gets its own length.
+    static func valueFieldCharacters(_ value: String) -> Int {
+        max(value.hasSuffix("%") ? 4 : 2, value.count)
+    }
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             DSType.text(label, selected ? .tabLabelSelected : .tabLabel, selected ? .ink1 : .ink2, in: palette)
                 .dsSingleLine()
             if let value {
-                DSType.text(value, .meta, selected ? .ink2 : .ink3, in: palette).dsSingleLine()
+                DSType.text(value, .meta, selected ? .ink2 : .ink3, in: palette)
+                    .dsSingleLine()
+                    .frame(width: DSMono.width(characters: Self.valueFieldCharacters(value), role: .meta), alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity)
@@ -603,24 +647,46 @@ struct DSViewToggle: View {
 
 /// One consumer in a "Top" line.
 struct DSTopItem: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case cpu, memory
+    }
+
     let name: String
     /// The emphasised part of the value, drawn in ink1 ("1.02"); may be empty.
     var number: String = ""
     /// The rest, drawn in ink2 ("G", or a whole value such as "84.3%").
     var unit: String = ""
+    /// Characters of the value's fixed field (the value is right-aligned in it); 0 hugs the value.
+    var field: Int = 0
 
+    /// The name; a line identifies its items by position, since two apps can share a name.
     var id: String { name }
+
+    /// The widest usual value of a kind: "100.0%" for CPU, "1.02G" / "870M" for memory. A
+    /// value of that width or less never moves the items after it.
+    static func fieldCharacters(_ kind: Kind) -> Int {
+        switch kind {
+        case .cpu: return 6
+        case .memory: return 5
+        }
+    }
+
+    /// The field in points, in the meta style the values are drawn in.
+    static func fieldWidth(_ kind: Kind) -> CGFloat {
+        DSMono.width(characters: fieldCharacters(kind), role: .meta)
+    }
 
     /// CPU on the Activity Monitor convention (100 % is one core): "84.3%", all in ink2.
     static func cpu(name: String, percent: Double) -> DSTopItem? {
         guard let value = DSFormat.oneDecimal(percent) else { return nil }
-        return DSTopItem(name: name, unit: value + "%")
+        return DSTopItem(name: name, unit: value + "%", field: fieldCharacters(.cpu))
     }
 
     /// Memory in compact units: "1.02" in ink1 and "G" in ink2.
     static func memory(name: String, bytes: Double) -> DSTopItem? {
         guard let quantity = DSFormat.memory(bytes) else { return nil }
-        return DSTopItem(name: name, number: quantity.number, unit: String(quantity.unit.prefix(1)))
+        return DSTopItem(name: name, number: quantity.number, unit: String(quantity.unit.prefix(1)),
+                         field: fieldCharacters(.memory))
     }
 
     var spoken: String { "\(name) \(number)\(unit)" }
@@ -645,14 +711,17 @@ struct DSTopLine: View, Equatable {
                 DSType.text(DSStrings.top, .tileLabel, .ink3, in: palette)
                     .dsSingleLine()
                     .padding(.trailing, -4)
-                ForEach(items.prefix(3)) { item in
+                ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         DSType.text(item.name, .nameSmall, .ink1, in: palette)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                        // A fixed field, right-aligned: the items after it stay where they are
+                        // when this value gains a digit. A wider value widens the field.
                         (DSType.text(item.number, .meta, .ink1, in: palette)
                             + DSType.text(item.unit, .meta, .ink2, in: palette))
                             .dsSingleLine()
+                            .frame(minWidth: DSMono.width(characters: item.field, role: .meta), alignment: .trailing)
                             .layoutPriority(1)
                     }
                 }

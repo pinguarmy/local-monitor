@@ -22,6 +22,17 @@ enum DSMenuBar {
     static let labelAlpha: CGFloat = 0.75
     /// Baselines of the two 10 pt rows of the two-line variants.
     static let rowBaselines: [CGFloat] = [9.5, 19.5]
+    /// Baseline of the one row left when the other reading is missing: centred in the bar.
+    static let singleRowBaseline: CGFloat = 14.5
+
+    /// Baselines for the rows that are drawn: two rows stacked, one row centred, none.
+    static func baselines(rowCount: Int) -> [CGFloat] {
+        switch rowCount {
+        case 1: return [singleRowBaseline]
+        case 2: return rowBaselines
+        default: return []
+        }
+    }
 
     /// Values of the two-line variants: 9 pt semibold with digits of one width.
     static func valueFont() -> NSFont {
@@ -29,10 +40,21 @@ enum DSMenuBar {
     }
 
     /// Row labels: 6.5 pt semibold capitals; a label that is not plain Latin (Chinese) is
-    /// illegible that small and gets 8 pt medium.
+    /// illegible that small and gets 7.5 pt semibold.
     static func labelFont(for label: String) -> NSFont {
-        let latin = label.unicodeScalars.allSatisfy { $0.isASCII }
-        return latin ? NSFont.systemFont(ofSize: 6.5, weight: .semibold) : NSFont.systemFont(ofSize: 8, weight: .medium)
+        labelFont(forLabels: [label])
+    }
+
+    /// One font for all the labels of an image, so stacked labels never differ in size or
+    /// weight: 6.5 pt semibold when every label is plain Latin ("CPU", "MEM"), else 7.5 pt
+    /// semibold for all of them (zh-Hans: "CPU" over "内存").
+    static func labelFont(forLabels labels: [String]) -> NSFont {
+        NSFont.systemFont(ofSize: labelSize(forLabels: labels), weight: .semibold)
+    }
+
+    /// Point size of `labelFont(forLabels:)`.
+    static func labelSize(forLabels labels: [String]) -> CGFloat {
+        labels.allSatisfy { $0.unicodeScalars.allSatisfy { $0.isASCII } } ? 6.5 : 7.5
     }
 
     private static func makeLine(_ string: String, font: NSFont) -> CTLine {
@@ -197,10 +219,11 @@ struct DSMenuBarCoreBars: Equatable, Sendable {
 
     /// Width for clusters of the given sizes, rounded up to whole points: it depends on the
     /// machine only. 4P + 4E is 34 pt (33.5 of bars and insets).
+    /// No cores: zero width (the caller shows no image).
     static func width(clusters: [Int]) -> CGFloat {
         let sizes = clusters.filter { $0 > 0 }
         let count = sizes.reduce(0, +)
-        guard count > 0 else { return 1 }
+        guard count > 0 else { return 0 }
         let measure = metrics(coreCount: count)
         let content = CGFloat(count) * measure.bar + CGFloat(count - 1) * measure.gap + CGFloat(sizes.count - 1) * clusterGap
         return (content + 1).rounded(.up)
@@ -214,16 +237,42 @@ struct DSMenuBarCoreBars: Equatable, Sendable {
         return 0.5 + CGFloat(before + index) * (measure.bar + measure.gap) + CGFloat(group) * clusterGap
     }
 
+    /// A bar on the pixel grid of a bitmap at `scale`: the leading edge on a whole pixel and a
+    /// whole number of pixels wide. Where the bar is already whole pixels (2.5 pt at 2x) it is
+    /// kept; where the pitch is whole pixels (4 pt at 1x) the bar takes all of it but one pixel
+    /// of gap (3 px bars, 1 px gaps); otherwise it is rounded down, never under one pixel.
+    /// Returned in points.
+    static func pixelBar(x: CGFloat, bar: CGFloat, pitch: CGFloat, scale: CGFloat) -> (x: CGFloat, width: CGFloat) {
+        guard scale.isFinite, scale > 0 else { return (x, bar) }
+        func whole(_ value: CGFloat) -> Bool { abs(value - value.rounded()) < 0.001 }
+        let left = (x * scale + 0.001).rounded(.down)
+        let pixels: CGFloat
+        if whole(bar * scale) {
+            pixels = (bar * scale).rounded()
+        } else if whole(pitch * scale) {
+            pixels = max(1, min((pitch * scale).rounded() - 1, (bar * scale).rounded(.up)))
+        } else {
+            pixels = max(1, (bar * scale).rounded(.down))
+        }
+        return (left / scale, pixels / scale)
+    }
+
     var clusters: [Int] { groups.map { $0.count } }
     var size: CGSize { CGSize(width: Self.width(clusters: clusters), height: DSMenuBar.height) }
 
+    /// Draws on the pixel grid of the context: its scale is read from the context's transform.
     func draw(in context: CGContext) {
         let sizes = clusters
-        let bar = Self.metrics(coreCount: sizes.reduce(0, +)).bar
+        let measure = Self.metrics(coreCount: sizes.reduce(0, +))
+        let device = context.userSpaceToDeviceSpaceTransform
+        let scale = max(1, (device.a * device.a + device.b * device.b).squareRoot().rounded())
         let bottom = Self.top + CGFloat(Self.barHeight)
         for (groupIndex, group) in groups.enumerated() {
             for (index, height) in group.enumerated() {
-                let x = Self.barX(group: groupIndex, index: index, clusters: sizes)
+                let snapped = Self.pixelBar(x: Self.barX(group: groupIndex, index: index, clusters: sizes),
+                                            bar: measure.bar, pitch: measure.bar + measure.gap, scale: scale)
+                let x = snapped.x
+                let bar = snapped.width
                 context.setFillColor(CGColor(gray: 0, alpha: DSMenuBar.trackAlpha))
                 context.fill(CGRect(x: x, y: Self.top, width: bar, height: CGFloat(Self.barHeight - height)))
                 guard height > 0 else { continue }
@@ -237,14 +286,26 @@ struct DSMenuBarCoreBars: Equatable, Sendable {
         let content = self
         return DSMenuBar.image(size: size) { content.draw(in: $0) }
     }
+
+    /// The image, or nil for a machine without cores to show.
+    var displayImage: NSImage? { groups.isEmpty ? nil : image }
 }
 
 // MARK: - CPU + MEM dual line
 
 /// Two rows, "CPU 23%" over "MEM 71%": a small label on the left, the value right-aligned.
 /// The quantised content is the two whole percentages (and the labels of the language).
+/// A reading that is missing removes its whole row (no label without a value); the row left is
+/// centred, and with neither reading there is no image (`displayImage` is nil). The width
+/// stays that of both rows, so the menu bar does not move when a reading comes and goes.
 struct DSMenuBarDualLine: Equatable, Sendable {
-    /// Whole percent 0…100; nil when the reading is missing, and the row then shows its label only.
+    /// One row that is drawn: its label and whole percent.
+    struct Row: Equatable, Sendable {
+        let label: String
+        let value: Int
+    }
+
+    /// Whole percent 0…100; nil when the reading is missing, and its row is then left out.
     let cpu: Int?
     let memory: Int?
     let cpuLabel: String
@@ -273,21 +334,26 @@ struct DSMenuBarDualLine: Equatable, Sendable {
     /// The widest label, a gap and the widest value, rounded up to whole points. It depends on
     /// the language, never on the readings.
     static func width(labels: [String]) -> CGFloat {
-        let label = labels.map { DSMenuBar.textWidth($0, font: DSMenuBar.labelFont(for: $0)) }.max() ?? 0
+        let font = DSMenuBar.labelFont(forLabels: labels)
+        let label = labels.map { DSMenuBar.textWidth($0, font: font) }.max() ?? 0
         return (label + labelGap + valueFieldWidth()).rounded(.up)
     }
 
     var size: CGSize { CGSize(width: Self.width(labels: [cpuLabel, memoryLabel]), height: DSMenuBar.height) }
 
+    /// The rows that are drawn, top to bottom: CPU then memory, each only with its reading.
+    var rows: [Row] {
+        [(cpuLabel, cpu), (memoryLabel, memory)].compactMap { label, value in value.map { Row(label: label, value: $0) } }
+    }
+
     func draw(in context: CGContext) {
         let width = size.width
-        let rows: [(String, Int?)] = [(cpuLabel, cpu), (memoryLabel, memory)]
-        for (index, row) in rows.enumerated() {
-            let baseline = DSMenuBar.rowBaselines[index]
-            DSMenuBar.drawText(row.0, font: DSMenuBar.labelFont(for: row.0), alpha: DSMenuBar.labelAlpha,
+        let font = DSMenuBar.labelFont(forLabels: [cpuLabel, memoryLabel])
+        let drawn = rows
+        for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
+            DSMenuBar.drawText(row.label, font: font, alpha: DSMenuBar.labelAlpha,
                                x: 0, baseline: baseline, anchor: .leading, in: context)
-            guard let value = row.1 else { continue }
-            DSMenuBar.drawText("\(value)%", font: DSMenuBar.valueFont(), alpha: 1,
+            DSMenuBar.drawText("\(row.value)%", font: DSMenuBar.valueFont(), alpha: 1,
                                x: width, baseline: baseline, anchor: .trailing, in: context)
         }
     }
@@ -296,6 +362,9 @@ struct DSMenuBarDualLine: Equatable, Sendable {
         let content = self
         return DSMenuBar.image(size: size) { content.draw(in: $0) }
     }
+
+    /// The image, or nil when neither reading exists (the caller then shows the icon only).
+    var displayImage: NSImage? { rows.isEmpty ? nil : image }
 }
 
 // MARK: - Network two-line
@@ -309,10 +378,18 @@ struct DSMenuBarRate: Equatable, Sendable {
     var text: String { "\(number) \(unit)" }
 }
 
-/// Two rows, "↑ 184 K" over "↓ 2.4 M": an arrow, the number right-aligned in a fixed field and
-/// a unit letter. The quantised content is the two printed rates.
+/// Two rows, "↓ 2.4 M" over "↑ 184 K" (download first, as in the panel's rate read-out and
+/// mirror chart): an arrow, the number right-aligned in a fixed field and a unit letter. The
+/// quantised content is the two printed rates. A rate that was not read removes its row
+/// (no arrow without a number); the row left is centred, and with neither there is no image.
 struct DSMenuBarNetwork: Equatable, Sendable {
-    /// nil when the rate was not read; the row then shows its arrow only.
+    /// One row that is drawn.
+    struct Row: Equatable, Sendable {
+        let isUpload: Bool
+        let rate: DSMenuBarRate
+    }
+
+    /// nil when the rate was not read; its row is then left out.
     let upload: DSMenuBarRate?
     let download: DSMenuBarRate?
 
@@ -359,16 +436,19 @@ struct DSMenuBarNetwork: Equatable, Sendable {
 
     static var size: CGSize { CGSize(width: width(), height: DSMenuBar.height) }
 
+    /// The rows that are drawn, top to bottom: download then upload, each only with its rate.
+    var rows: [Row] {
+        [(false, download), (true, upload)].compactMap { isUpload, rate in rate.map { Row(isUpload: isUpload, rate: $0) } }
+    }
+
     func draw(in context: CGContext) {
         let numberRight = Self.arrow.width + Self.arrowGap + Self.numberFieldWidth()
-        let rows: [(DSMenuBarRate?, Bool)] = [(upload, true), (download, false)]
-        for (index, row) in rows.enumerated() {
-            let baseline = DSMenuBar.rowBaselines[index]
-            Self.drawArrow(up: row.1, centerY: baseline - 3.5, in: context)
-            guard let rate = row.0 else { continue }
-            DSMenuBar.drawText(rate.number, font: DSMenuBar.valueFont(), alpha: 1,
+        let drawn = rows
+        for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
+            Self.drawArrow(up: row.isUpload, centerY: baseline - 3.5, in: context)
+            DSMenuBar.drawText(row.rate.number, font: DSMenuBar.valueFont(), alpha: 1,
                                x: numberRight, baseline: baseline, anchor: .trailing, in: context)
-            DSMenuBar.drawText(rate.unit, font: DSMenuBar.valueFont(), alpha: 1,
+            DSMenuBar.drawText(row.rate.unit, font: DSMenuBar.valueFont(), alpha: 1,
                                x: numberRight + Self.unitGap, baseline: baseline, anchor: .leading, in: context)
         }
     }
@@ -396,4 +476,7 @@ struct DSMenuBarNetwork: Equatable, Sendable {
         let content = self
         return DSMenuBar.image(size: Self.size) { content.draw(in: $0) }
     }
+
+    /// The image, or nil when neither rate was read (the caller then shows the icon only).
+    var displayImage: NSImage? { rows.isEmpty ? nil : image }
 }

@@ -165,10 +165,19 @@ extension DSFormat {
         return rounded == rounded.rounded() ? String(format: "%.0f", rounded) : String(format: "%.1f", rounded)
     }
 
-    /// "+30", "−30", "0": a whole signed axis label.
-    static func signedWhole(_ value: Double) -> String {
-        let whole = Int(value.rounded())
+    /// "+30", "−30", "0": a whole signed axis label; nil for a value that is not finite.
+    /// The conversion happens on a clamped value: `Int(_:)` traps on NaN and on values beyond
+    /// its range, and a page may pass anything.
+    static func signedWholeText(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        let rounded = min(1e15, max(-1e15, value.rounded()))
+        let whole = Int(rounded)
         if whole == 0 { return "0" }
         return (whole > 0 ? "+" : DSStrings.minus) + "\(abs(whole))"
+    }
+
+    /// The same as a plain string: "" for a value that is not finite.
+    static func signedWhole(_ value: Double) -> String {
+        signedWholeText(value) ?? ""
     }
 }

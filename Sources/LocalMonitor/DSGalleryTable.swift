@@ -99,11 +99,11 @@ extension DSGallery {
                     DSViewToggle(labels: [DSStrings.viewList, DSStrings.viewMap], selection: 1, onSelect: { _ in })
                 }
                 DSTreemap(items: items, size: CGSize(width: DSGrid.column, height: 280), hoveredID: "safari")
-                DSGalleryNote("DSTreemap 388 × 280 · eight apps + other · accent tints by rank · pointer over Safari")
+                DSGalleryNote("DSTreemap 388 × 280 · eight apps + other (last, bottom-right) · four tint steps by rank · pointer over Safari")
             }
             DSSection {
                 DSTreemap(items: many, size: CGSize(width: DSGrid.column, height: 170))
-                DSGalleryNote("29 apps without a bucket: labels only where they fit (first word, then nothing)")
+                DSGalleryNote("29 apps without a bucket: whole name, else \"Name…\" (4+ characters), else the rank key, else blank under 12 × 14")
             }
             DSSection {
                 HStack(alignment: .top, spacing: DSGrid.gutter) {
@@ -111,6 +111,18 @@ extension DSGallery {
                     DSTreemap(items: pair, size: CGSize(width: DSGrid.halfColumn, height: 80))
                 }
                 DSGalleryNote("one item fills the map · two large + one small; a NaN and a zero are dropped")
+                HStack(alignment: .top, spacing: DSGrid.gutter) {
+                    DSTreemap(items: [
+                        DSTreemapItem(id: "o", name: DSStrings.treemapOther, bytes: 1.4 * sampleGB, isOther: true),
+                        DSTreemapItem(id: "a", name: "Microsoft Teams", bytes: 1.2 * sampleGB),
+                        DSTreemapItem(id: "b", name: "Google Chrome Helper", bytes: 0.7 * sampleGB),
+                        DSTreemapItem(id: "c", name: "Terminal", bytes: 120 * sampleMB),
+                        DSTreemapItem(id: "d", name: "Finder", bytes: 100 * sampleMB),
+                    ], size: CGSize(width: DSGrid.halfColumn, height: 80))
+                    DSTreemap(items: (1...12).map { DSTreemapItem(id: "k\($0)", name: "Application \($0)", bytes: Double(13 - $0) * 90 * sampleMB) },
+                              size: CGSize(width: DSGrid.halfColumn, height: 80))
+                }
+                DSGalleryNote("the largest is \"Other\": still laid out last · twelve small apps: truncated names and keys")
                 DSTreemap(items: [], size: CGSize(width: DSGrid.column, height: 80))
                 DSGalleryNote("(no items: nothing above this line)")
             }

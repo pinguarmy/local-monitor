@@ -126,6 +126,8 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
     let mini = DSSegments(count: 10, gap: 1, width: 39)
     check((0..<10).allSatisfy { near(mini.cell($0).width, 3) && near(mini.cell($0).x, CGFloat($0) * 4) }, "ds mini gauge cells")
     check(DSSegments.fineCount(width: 188) == 47 && DSSegments.fineCount(width: 388) == 97, "ds disk segment counts")
+    check(DSSegments.fineCount(width: 1e300) == 100_000 && DSSegments.fineCount(width: .infinity) == 0
+          && DSSegments.fineCount(width: 100, cell: .nan) == 0, "ds segment count survives huge and non-finite widths")
     check(DSSegments.fineCount(width: 2) == 0 && DSSegments.fineCount(width: .nan) == 0 && DSSegments.fineCount(width: 3) == 1,
           "ds disk segment count edge cases")
     let disk = DSSegments(count: 47, gap: 1, width: 188)
@@ -143,6 +145,9 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
     let sliver = DSLitSegments.lit(fraction: 0.0052, count: 25)
     check(sliver.full == 0 && near(sliver.partial, 0.13), "ds a sliver over 12% of a cell is drawn")
     check(DSLitSegments.lit(fraction: 0.0356, count: 25) == DSLitSegments(full: 1, partial: 0), "ds 89% of a cell rounds up to a full cell")
+    check(DSLitSegments.lit(fraction: 0.1552, count: 25) == DSLitSegments(full: 4, partial: 0)
+          && DSLitSegments.lit(fraction: 0.0348, count: 25).full == 0 && abs(DSLitSegments.lit(fraction: 0.0348, count: 25).partial - 0.87) < 1e-9,
+          "ds 88% of a cell or more rounds up, just under stays partial")
     check(DSLitSegments.lit(fraction: 0.999, count: 25) == DSLitSegments(full: 25, partial: 0), "ds nearly full is full")
     check(DSLitSegments.lit(fraction: 1.7, count: 25) == DSLitSegments(full: 25, partial: 0), "ds over 100% clamps")
     check(DSLitSegments.lit(fraction: -0.2, count: 25) == DSLitSegments(full: 0, partial: 0), "ds negative clamps to nothing")
@@ -154,14 +159,14 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
     for percent in stride(from: 0.0, through: 100.0, by: 0.5) {
         let lit = DSLitSegments.lit(fraction: percent / 100, count: 25)
         let drawn = Double(lit.full) + lit.partial
-        check(lit.full >= 0 && lit.full <= 25 && (lit.partial == 0 || (lit.partial > 0.12 && lit.partial <= 0.88)),
+        check(lit.full >= 0 && lit.full <= 25 && (lit.partial == 0 || (lit.partial > 0.12 && lit.partial < 0.88)),
               "ds lit cells within rules at \(percent)")
         check(abs(drawn - percent / 4) <= 0.1200001, "ds lit cells track the value at \(percent)")
     }
 
     // Type roles: SF Mono for every number, and the zh-Hans label rules.
     let monoRoles: [DSTextRole] = [.hero, .heroPower, .heroDevice, .heroUnit, .value, .valueLarge, .unit, .tableValue,
-                                   .tableNumber, .tableRank, .meta, .metaStrong, .tick, .legendValue, .keycap]
+                                   .tableNumber, .tableRank, .meta, .metaStrong, .tick, .legendValue, .keycap, .cellKey]
     for role in DSTextRole.allCases {
         for language in AppLanguage.allCases {
             let style = role.style(for: language)

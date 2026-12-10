@@ -98,7 +98,7 @@ enum DSCoreStripLayout: Equatable {
     /// Accent opacity step of a cell, 0 (track only) to 5.
     static func heatStep(percent: Double) -> Int {
         guard percent.isFinite, percent > 0 else { return 0 }
-        return min(5, max(1, Int((percent / 20).rounded(.up))))
+        return min(5, max(1, Int((min(100, percent) / 20).rounded(.up))))
     }
 
     static func heatOpacity(step: Int) -> Double {
@@ -245,10 +245,13 @@ enum DSStackedBar {
     /// Lays values out on a 0…`total` scale across `width`, in order.
     ///
     /// A segment gives up `gap` points of its share to the gap after it; a segment too thin for
-    /// that keeps up to 1.5 pt so it does not vanish, and never grows beyond its share, so
-    /// segments cannot overlap. A value that is missing, not finite or not positive has no
-    /// span. If the values add up to more than `total` (or there is no total) their sum is the
-    /// scale: the bar is then exactly full, never overdrawn.
+    /// that keeps up to 1.5 pt of its share, and at least half a point (one pixel at 2x), so a
+    /// part the legend lists never vanishes. A segment starts at its share's start or `gap`
+    /// after the previous segment's end, whichever is later, so segments never overlap: a
+    /// sliver after a big part pushes the next part half a point on instead of being painted
+    /// over. A value that is missing, not finite or not positive has no span. If the values
+    /// add up to more than `total` (or there is no total) their sum is the scale: the bar is
+    /// then exactly full, never overdrawn.
     static func spans(values: [Double?], total: Double?, width: CGFloat, gap: CGFloat) -> [DSBarSpan?] {
         let clean = values.map { value -> Double in
             guard let value, value.isFinite, value > 0 else { return 0 }
@@ -259,6 +262,7 @@ enum DSStackedBar {
         var scale = sum
         if let total, total.isFinite, total > sum { scale = total }
         var cursor = 0.0
+        var previousEnd: CGFloat? = nil
         var result: [DSBarSpan?] = []
         for value in clean {
             guard value > 0 else {
@@ -268,9 +272,17 @@ enum DSStackedBar {
             let start = CGFloat(cursor / scale) * width
             let share = CGFloat(value / scale) * width
             let drawn = max(share - gap, min(share, 1.5))
-            let x = min(width - DSGrid.pixel, DSGrid.snap(start))
+            var x = DSGrid.snap(start)
+            if let previousEnd { x = max(x, previousEnd + gap) }
             let end = min(width, max(x + DSGrid.pixel, DSGrid.snap(start + drawn)))
+            guard x <= width - DSGrid.pixel, end > x else {
+                // Squeezed out at the very end of the bar: nothing of it can be shown.
+                result.append(nil)
+                cursor += value
+                continue
+            }
             result.append(DSBarSpan(x: x, width: end - x))
+            previousEnd = end
             cursor += value
         }
         return result
@@ -279,8 +291,9 @@ enum DSStackedBar {
 
 enum DSLegendLayout {
     /// Leading edges of legend items of the given widths. Five items spread edge to edge; with
-    /// fewer (a part was not read) the gap is capped so the rest stay together on the left.
-    static func origins(widths: [CGFloat], available: CGFloat, maxGap: CGFloat = 28, minGap: CGFloat = 6) -> [CGFloat] {
+    /// fewer (a part was not read) the gap is capped at 16 pt, the gap of the "Top" line, so
+    /// the rest stay together on the left instead of floating apart.
+    static func origins(widths: [CGFloat], available: CGFloat, maxGap: CGFloat = 16, minGap: CGFloat = 6) -> [CGFloat] {
         guard !widths.isEmpty else { return [] }
         let content = widths.reduce(0, +)
         var gap = maxGap
@@ -372,8 +385,9 @@ struct DSCompositionBar: View, Equatable {
                 guard legend else { return }
                 let top = Self.barHeight + Self.legendGap
                 let baseline = top + 10
-                let labels = parts.map { DSType.text($0.label, .legendLabel, colors.color(.ink2)) }
-                let values = parts.map { DSType.text(DSFormat.gigabytes($0.bytes) ?? "", .legendValue, colors.color(.ink1)) }
+                // Resolved once: each text is measured for the layout and then drawn.
+                let labels = parts.map { context.resolve(DSType.text($0.label, .legendLabel, colors.color(.ink2))) }
+                let values = parts.map { context.resolve(DSType.text(DSFormat.gigabytes($0.bytes) ?? "", .legendValue, colors.color(.ink1))) }
                 let labelWidths = labels.map { context.dsMeasure($0).width }
                 let valueWidths = values.map { context.dsMeasure($0).width }
                 let widths = zip(labelWidths, valueWidths).map { 7 + 5 + $0 + 5 + $1 }
@@ -638,8 +652,10 @@ enum DSTickGaugeLayout {
         return percent < threshold ? .warning : .normal
     }
 
+    /// The value is spoken as it is drawn: clamped to 0…100.
     static func spoken(percent: Double, threshold: Double?) -> String {
-        var parts = [DSStrings.percentSpoken(String(format: "%.0f", percent))]
+        let shown = percent.isFinite ? min(100, max(0, percent)) : 0
+        var parts = [DSStrings.percentSpoken(String(format: "%.0f", shown))]
         if let threshold, threshold.isFinite {
             parts.append(DSStrings.serviceBelowSpoken(String(format: "%.0f", threshold)))
         }
@@ -702,7 +718,7 @@ struct DSTickGauge: View, Equatable {
                     tick.move(to: CGPoint(x: x, y: y - 5))
                     tick.addLine(to: CGPoint(x: x, y: y + 7))
                     context.stroke(tick, with: .color(colors.color(.warn)), lineWidth: 1.5)
-                    let text = DSType.text(DSStrings.serviceBelow(String(format: "%.0f", limit)), .tick, colors.color(.ink3))
+                    let text = context.resolve(DSType.text(DSStrings.serviceBelow(String(format: "%.0f", limit)), .tick, colors.color(.ink3)))
                     let labelX = L.thresholdLabelX(percent: percent, threshold: limit,
                                                    labelWidth: context.dsMeasure(text).width, width: size.width)
                     context.dsDraw(text, x: labelX, baseline: y - 4, anchor: .leading)
@@ -730,6 +746,7 @@ struct DSGaugeReading: Equatable, Identifiable {
     /// 0…100.
     let percent: Double
 
+    /// The key; a row identifies its gauges by position, since two gauges may have no key.
     var id: String { key ?? "" }
 }
 
@@ -818,7 +835,7 @@ struct DSAccessoryRow: View, Equatable {
                 DSType.text(name, .name, .ink1, in: palette)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                ForEach(gauges) { gauge in
+                ForEach(Array(gauges.enumerated()), id: \.offset) { _, gauge in
                     DSMiniGauge(percent: gauge.percent, key: gauge.key)
                 }
             }

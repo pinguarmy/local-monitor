@@ -1,12 +1,21 @@
+import AppKit
 import SwiftUI
 
 // Type styles of the design system. Numbers and units are always SF Mono (the monospaced
 // system design), names and labels SF Pro; no font is bundled.
 
-enum DSFontWeight: Equatable {
+enum DSFontWeight: Hashable {
     case regular, medium, semibold
 
     var fontWeight: Font.Weight {
+        switch self {
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        }
+    }
+
+    var nsWeight: NSFont.Weight {
         switch self {
         case .regular: return .regular
         case .medium: return .medium
@@ -70,6 +79,8 @@ enum DSTextRole: Equatable, CaseIterable {
     case deviceName
     /// Name inside a treemap cell.
     case cellName
+    /// Rank key in a treemap cell too small for its name ("6", "+").
+    case cellKey
     /// Notes and footnotes.
     case caption
     /// Section label ("CPU", "MEMORY").
@@ -109,6 +120,7 @@ enum DSTextRole: Equatable, CaseIterable {
         case .nameSmall: return DSTextStyle(size: 11)
         case .deviceName: return DSTextStyle(size: 13, weight: .semibold)
         case .cellName: return DSTextStyle(size: 11, weight: .medium)
+        case .cellKey: return DSTextStyle(size: 9, mono: true)
         case .caption: return DSTextStyle(size: zh ? 10.5 : 10)
         case .sectionLabel:
             return zh ? DSTextStyle(size: 11, weight: .medium, tracking: 0.22)
@@ -150,5 +162,39 @@ extension Text {
     /// One line that never wraps or shrinks: fixed-width numeric fields rely on it.
     func dsSingleLine() -> some View {
         lineLimit(1).fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// Widths of SF Mono fields. Every character of SF Mono has the same advance, so a field that
+/// must hold the widest value of a reading ("100%", "100.0%") is a number of characters wide;
+/// the advance is measured once per weight from the system font, never hard-coded.
+enum DSMono {
+    /// Advance of one character per point of size, by weight.
+    private static let advancePerPoint: [DSFontWeight: CGFloat] = {
+        var result: [DSFontWeight: CGFloat] = [:]
+        for weight in [DSFontWeight.regular, .medium, .semibold] {
+            let font = NSFont.monospacedSystemFont(ofSize: 100, weight: weight.nsWeight)
+            let width = ("0000000000" as NSString).size(withAttributes: [.font: font]).width / 10
+            result[weight] = width > 0 ? width / 100 : 0.6
+        }
+        return result
+    }()
+
+    /// Width of `characters` characters, rounded up to the half-point grid.
+    static func width(characters: Int, size: CGFloat, weight: DSFontWeight = .regular, tracking: CGFloat = 0) -> CGFloat {
+        guard characters > 0, size.isFinite, size > 0, tracking.isFinite else { return 0 }
+        let advance = (advancePerPoint[weight] ?? 0.6) * size + tracking
+        return (CGFloat(min(characters, 1000)) * max(0, advance) * 2).rounded(.up) / 2
+    }
+
+    /// Width of `characters` characters in a role's style (which must be a mono role).
+    static func width(characters: Int, role: DSTextRole) -> CGFloat {
+        let style = role.style
+        return width(characters: characters, size: style.size, weight: style.weight, tracking: style.tracking)
+    }
+
+    /// Width of a string set in SF Mono: its character count times the advance.
+    static func width(of text: String, size: CGFloat, weight: DSFontWeight = .regular) -> CGFloat {
+        width(characters: text.count, size: size, weight: weight)
     }
 }

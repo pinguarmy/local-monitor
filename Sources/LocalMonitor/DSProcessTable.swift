@@ -88,9 +88,10 @@ struct DSProcessHeaderRow: View {
         return sort.ascending ? DSStrings.sortedAscending : DSStrings.sortedDescending
     }
 
-    /// `chevronHangs`: the label stays right-aligned over its numbers and the chevron hangs
-    /// into the free space after the column. The CPU column is too narrow to hold both, and
-    /// its neighbour's label leaves that space; Memory keeps label and chevron inside.
+    /// Label and chevron are right-aligned together to the column's trailing edge, so the
+    /// chevron sits next to the label it belongs to ("CPU %" + chevron is about 44 pt of the
+    /// 46 pt column). `chevronHangs` (off everywhere) keeps the older form, the chevron hung
+    /// past the column's edge; a hung chevron sat as close to the next label as to its own.
     private func sortable(_ text: String, _ key: DSProcessSortKey, width: CGFloat, chevronHangs: Bool = false) -> some View {
         Button {
             onSort(key)
@@ -117,7 +118,7 @@ struct DSProcessHeaderRow: View {
             label(DSStrings.columnRank).frame(width: DSProcessColumns.rank + DSProcessColumns.disclosure, alignment: .leading)
             label(DSStrings.columnApp).frame(maxWidth: .infinity, alignment: .leading)
             label(DSStrings.columnProcesses).frame(width: DSProcessColumns.processes, alignment: .trailing)
-            sortable(DSStrings.columnCPU, .cpu, width: DSProcessColumns.cpu, chevronHangs: true)
+            sortable(DSStrings.columnCPU, .cpu, width: DSProcessColumns.cpu)
             sortable(DSStrings.columnMemory, .memory, width: DSProcessColumns.memory)
             Color.clear.frame(width: DSProcessColumns.bar, height: 1)
         }
@@ -128,8 +129,38 @@ struct DSProcessHeaderRow: View {
     }
 }
 
+/// Where a row's fixed columns are, from its trailing edge (the name takes what is left).
+enum DSProcessRowLayout {
+    /// Leading edge of the name: after the rank and disclosure columns.
+    static let nameLeading: CGFloat = DSProcessColumns.rank + DSProcessColumns.disclosure
+    /// Width of the columns after the name: processes, CPU, memory and the bar.
+    static let trailingColumns: CGFloat = DSProcessColumns.processes + DSProcessColumns.cpu + DSProcessColumns.memory
+        + DSProcessColumns.bar
+    /// Space between the end of a truncated name and the process count.
+    static let nameGap: CGFloat = 6
+
+    /// Right edges of the process, CPU and memory fields and the bar's leading edge, for a row
+    /// `width` wide.
+    static func processRight(width: CGFloat) -> CGFloat {
+        width - DSProcessColumns.bar - DSProcessColumns.memory - DSProcessColumns.cpu
+    }
+    static func cpuRight(width: CGFloat) -> CGFloat { width - DSProcessColumns.bar - DSProcessColumns.memory }
+    static func memoryRight(width: CGFloat) -> CGFloat { width - DSProcessColumns.bar }
+    static func barLeading(width: CGFloat) -> CGFloat { width - DSProcessColumns.bar + DSProcessColumns.barInset }
+
+    /// The disclosure chevron's box: 6 × 9 pointing right, 9 × 6 pointing down, centred on the row.
+    static func chevronRect(expanded: Bool, midY: CGFloat) -> CGRect {
+        expanded ? CGRect(x: nameLeading - DSProcessColumns.disclosure, y: midY - 3, width: 9, height: 6)
+                 : CGRect(x: nameLeading - DSProcessColumns.disclosure, y: midY - 4.5, width: 6, height: 9)
+    }
+}
+
 /// One row of the table: an app (20 pt), a process group with tree guides (17 pt) or the
 /// "Other apps" bucket (22 pt). `hovered` draws the hover fill; an expanded app keeps it.
+///
+/// The name is the row's only text view; the fixed-width columns (rank, disclosure, process
+/// count, CPU, memory, bar) are drawn by one Canvas, since a row whose numbers change on
+/// every sample is laid out again on every sample.
 struct DSProcessRowView: View, Equatable {
     let row: DSProcessRow
     var hovered = false
@@ -160,80 +191,112 @@ struct DSProcessRowView: View, Equatable {
         }
     }
 
-    private var cpuText: Text? {
+    private static func cpuText(_ row: DSProcessRow, child: Bool, colors: DSPalette) -> Text? {
         guard let cpu = row.cpuPercent, let value = DSFormat.oneDecimal(cpu) else { return nil }
-        if isChild { return DSType.text(value, .unit, .ink3, in: palette) }
+        if child { return DSType.text(value, .unit, colors.color(.ink3)) }
         if row.isHot {
-            return DSType.text(value, .tableNumber, .ink1, in: palette).fontWeight(.medium)
+            return DSType.text(value, .tableNumber, colors.color(.ink1)).fontWeight(.medium)
         }
-        return DSType.text(value, .tableNumber, .ink2, in: palette)
+        return DSType.text(value, .tableNumber, colors.color(.ink2))
     }
 
-    private var memoryText: Text? {
+    private static func memoryText(_ row: DSProcessRow, child: Bool, colors: DSPalette) -> Text? {
         guard let bytes = row.memoryBytes, let memory = DSFormat.memory(bytes) else { return nil }
-        let number = isChild
-            ? DSType.text(memory.number, .tableNumber, .ink2, in: palette)
-            : DSType.text(memory.number, .tableValue, .ink1, in: palette)
-        return number + DSType.text(" " + memory.unit, .unit, .ink2, in: palette)
+        let number = child
+            ? DSType.text(memory.number, .tableNumber, colors.color(.ink2))
+            : DSType.text(memory.number, .tableValue, colors.color(.ink1))
+        return number + DSType.text(" " + memory.unit, .unit, colors.color(.ink2))
+    }
+
+    private static func drawColumns(_ context: inout GraphicsContext, size: CGSize, row: DSProcessRow, rank: String,
+                                    colors: DSPalette) {
+        typealias L = DSProcessRowLayout
+        let midY = size.height / 2
+        let child = row.kind == .group || row.kind == .groupMore
+        if !rank.isEmpty {
+            context.draw(DSType.text(rank, .tableRank, colors.color(.ink3)), at: CGPoint(x: 0, y: midY), anchor: .leading)
+        }
+        if child {
+            let guide = DSTreeGuide(isLast: row.isLastChild)
+                .path(in: CGRect(x: DSProcessColumns.rank, y: 0, width: DSProcessColumns.disclosure, height: size.height))
+            context.stroke(guide, with: .color(colors.ink3.color(opacity: 0.7)), lineWidth: 1)
+        } else if row.kind == .app, row.isExpandable {
+            let rect = L.chevronRect(expanded: row.isExpanded, midY: midY)
+            context.stroke(DSChevron(direction: row.isExpanded ? .down : .right).path(in: rect),
+                           with: .color(colors.color(.ink3)),
+                           style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+        }
+        if let count = row.processCount {
+            context.draw(DSType.text("\(count)", .tableNumber, colors.color(.ink2)),
+                         at: CGPoint(x: L.processRight(width: size.width), y: midY), anchor: .trailing)
+        }
+        if let cpu = cpuText(row, child: child, colors: colors) {
+            context.draw(cpu, at: CGPoint(x: L.cpuRight(width: size.width), y: midY), anchor: .trailing)
+        }
+        if let memory = memoryText(row, child: child, colors: colors) {
+            context.draw(memory, at: CGPoint(x: L.memoryRight(width: size.width), y: midY), anchor: .trailing)
+        }
+        if let fraction = row.barFraction {
+            let bar = CGRect(x: L.barLeading(width: size.width), y: midY - DSProcessColumns.barHeight / 2,
+                             width: DSProcessColumns.barWidth, height: DSProcessColumns.barHeight)
+            context.fill(Path(roundedRect: bar, cornerRadius: 1), with: .color(colors.track.color))
+            let fill = DSProcessColumns.barFill(fraction: fraction)
+            if fill > 0 {
+                context.fill(Path(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: fill, height: bar.height), cornerRadius: 1),
+                             with: .color(colors.color(row.kind == .app ? .accent : .ink3)))
+            }
+        }
     }
 
     var body: some View {
-        // Cells are ZStacks, not Groups: an empty Group has no frame, and an absent reading
-        // must leave its column empty, not hand the width to the name.
-        HStack(alignment: .center, spacing: 0) {
-            DSType.text(rankText, .tableRank, .ink3, in: palette)
-                .dsSingleLine()
-                .frame(width: DSProcessColumns.rank, alignment: .leading)
-            ZStack {
-                if isChild {
-                    DSTreeGuide(isLast: row.isLastChild)
-                        .stroke(palette.ink3.color(opacity: 0.7), lineWidth: 1)
-                        .frame(width: DSProcessColumns.disclosure, height: DSProcessRow.height(row.kind))
-                } else if row.kind == .app, row.isExpandable {
-                    DSChevronMark(direction: row.isExpanded ? .down : .right)
+        let colors = palette
+        let content = row
+        let rank = rankText
+        nameText
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.leading, DSProcessRowLayout.nameLeading)
+            .padding(.trailing, DSProcessRowLayout.nameGap + DSProcessRowLayout.trailingColumns)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: DSProcessRow.height(row.kind))
+            .overlay {
+                Canvas { context, size in
+                    Self.drawColumns(&context, size: size, row: content, rank: rank, colors: colors)
                 }
             }
-            .frame(width: DSProcessColumns.disclosure, alignment: .leading)
-            nameText
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.trailing, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            ZStack {
-                if let count = row.processCount {
-                    DSType.text("\(count)", .tableNumber, .ink2, in: palette).dsSingleLine()
+            .background {
+                if hovered || (row.kind == .app && row.isExpanded) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(palette.color(.hover))
+                        .padding(.horizontal, -DSProcessColumns.hoverBleed)
                 }
             }
-            .frame(width: DSProcessColumns.processes, alignment: .trailing)
-            ZStack {
-                if let cpuText { cpuText.dsSingleLine() }
-            }
-            .frame(width: DSProcessColumns.cpu, alignment: .trailing)
-            ZStack {
-                if let memoryText { memoryText.dsSingleLine() }
-            }
-            .frame(width: DSProcessColumns.memory, alignment: .trailing)
-            ZStack {
-                if row.barFraction != nil {
-                    DSRowBar(fraction: row.barFraction, ink: row.kind == .app ? .accent : .ink3)
-                }
-            }
-            .padding(.leading, DSProcessColumns.barInset)
-            .frame(width: DSProcessColumns.bar, alignment: .leading)
+            // The whole row answers the pointer, gaps between its columns included (a page may
+            // attach its own tap and hover to a row).
+            .contentShape(Rectangle())
+            .transaction { $0.animation = nil }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: row.spoken))
+            .accessibilityAddTraits(row.isExpandable ? .isButton : [])
+    }
+}
+
+/// Which row a point of the table's row block is over. The rows are stacked without gaps;
+/// the "Other apps" row follows a 1 pt rule with 3 pt above it.
+enum DSProcessTableLayout {
+    static let otherGap: CGFloat = 4
+
+    static func row(at y: CGFloat, rows: [DSProcessRow], other: DSProcessRow?) -> DSProcessRow? {
+        guard y.isFinite, y >= 0 else { return nil }
+        var top: CGFloat = 0
+        for row in rows {
+            let height = DSProcessRow.height(row.kind)
+            if y < top + height { return row }
+            top += height
         }
-        .frame(height: DSProcessRow.height(row.kind))
-        .background {
-            if hovered || (row.kind == .app && row.isExpanded) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(palette.color(.hover))
-                    .padding(.horizontal, -DSProcessColumns.hoverBleed)
-            }
-        }
-        .contentShape(Rectangle())
-        .transaction { $0.animation = nil }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: row.spoken))
-        .accessibilityAddTraits(row.isExpandable ? .isButton : [])
+        guard let other else { return nil }
+        top += otherGap
+        return y >= top && y < top + DSProcessRow.height(.other) ? other : nil
     }
 }
 
@@ -257,22 +320,46 @@ struct DSProcessTable: View {
     private func rowView(_ row: DSProcessRow) -> some View {
         DSProcessRowView(row: row, hovered: hoveredID == row.id)
             .equatable()
-            .onTapGesture {
+            .accessibilityAction {
                 if let id = row.toggleID { onToggle(id) }
             }
-            .onHover { inside in onRowHover(row.id, inside) }
+    }
+
+    /// Hover and clicks are handled once for the block of rows, from the pointer's position
+    /// (`DSProcessTableLayout.row(at:)`), instead of by a gesture and a hover handler on
+    /// every row.
+    private func pointerMoved(to y: CGFloat?) {
+        let id = y.flatMap { DSProcessTableLayout.row(at: $0, rows: content.rows, other: content.other)?.id }
+        guard id != hoveredID else { return }
+        if let old = hoveredID { onRowHover(old, false) }
+        if let id { onRowHover(id, true) }
     }
 
     var body: some View {
         if !content.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 DSProcessHeaderRow(sort: sort, onSort: onSort)
-                ForEach(content.rows) { row in
-                    rowView(row)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(content.rows) { row in
+                        rowView(row)
+                    }
+                    if let other = content.other {
+                        DSRule().padding(.top, DSProcessTableLayout.otherGap - 1)
+                        rowView(other)
+                    }
                 }
-                if let other = content.other {
-                    DSRule().padding(.top, 3)
-                    rowView(other)
+                .contentShape(Rectangle())
+                .onContinuousHover(coordinateSpace: CoordinateSpace.local) { phase in
+                    switch phase {
+                    case .active(let point): pointerMoved(to: point.y)
+                    case .ended: pointerMoved(to: nil)
+                    }
+                }
+                .onTapGesture(coordinateSpace: CoordinateSpace.local) { point in
+                    if let row = DSProcessTableLayout.row(at: point.y, rows: content.rows, other: content.other),
+                       let id = row.toggleID {
+                        onToggle(id)
+                    }
                 }
                 if let footnote = content.footnote {
                     DSCaption(text: footnote).padding(.top, 5)

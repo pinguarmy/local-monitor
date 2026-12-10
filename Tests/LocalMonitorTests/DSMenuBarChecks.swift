@@ -13,6 +13,8 @@ private struct BitmapFacts {
     /// Inked pixels in the upper half of the image.
     let upperInked: Int
     let coloured: Int
+    /// Every alpha value that occurs: a drawing on the pixel grid has no edge shades.
+    let alphas: Set<UInt8>
 
     init?(_ image: CGImage?) {
         guard let image, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
@@ -21,9 +23,11 @@ private struct BitmapFacts {
         var inkedPixels = 0
         var upperPixels = 0
         var colouredPixels = 0
+        var seen = Set<UInt8>()
         for y in 0..<image.height {
             for x in 0..<image.width {
                 let offset = y * image.bytesPerRow + x * 4
+                seen.insert(bytes[offset + 3])
                 if bytes[offset + 3] > 0 {
                     inkedPixels += 1
                     // Row 0 of a bitmap's memory is the top row of the picture.
@@ -35,6 +39,7 @@ private struct BitmapFacts {
         inked = inkedPixels
         upperInked = upperPixels
         coloured = colouredPixels
+        alphas = seen
     }
 }
 
@@ -68,7 +73,7 @@ func runDSMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(Bars.height(percent: 0) == 0 && Bars.height(percent: 0.4) == 1 && Bars.height(percent: 100) == 13 && Bars.height(percent: 150) == 13, "ds core bar heights 0…13")
     check(Bars.height(percent: 50) == 7 && Bars.height(percent: 62) == 8 && Bars.height(percent: .nan) == 0 && Bars.height(percent: -5) == 0, "ds core bar height rounding")
     check(Bars.width(clusters: [4, 4]) == 34 && Bars.width(clusters: [8]) == 32 && Bars.width(clusters: [8, 4]) == 50, "ds core bars width for 8 and 12 cores")
-    check(Bars.width(clusters: [12, 4]) == 42 && Bars.width(clusters: []) == 1 && Bars.width(clusters: [0, 4]) == Bars.width(clusters: [4]), "ds core bars width: thin bars beyond 12 cores")
+    check(Bars.width(clusters: [12, 4]) == 42 && Bars.width(clusters: []) == 0 && Bars.width(clusters: [0, 4]) == Bars.width(clusters: [4]), "ds core bars width: thin bars beyond 12 cores")
     check(Bars.metrics(coreCount: 12).bar == 2.5 && Bars.metrics(coreCount: 13).bar == 1.5, "ds core bar metrics switch after 12 cores")
     check(near(Bars.barX(group: 0, index: 0, clusters: [4, 4]), 0.5) && near(Bars.barX(group: 1, index: 0, clusters: [4, 4]), 18.5), "ds core bars: P/E gap")
     check(Bars.barX(group: 1, index: 3, clusters: [4, 4]) + 2.5 <= Bars.width(clusters: [4, 4]), "ds last core bar is inside the image")
@@ -79,6 +84,23 @@ func runDSMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(Bars(performance: [62, 48], efficiency: [9]) != Bars(performance: [70, 48], efficiency: [9]), "ds core bars: a whole point is a new image")
     check(Bars(performance: [], efficiency: [1, 2]).groups.count == 1 && Bars(performance: [], efficiency: [], other: [1, .nan]).groups == [[1, 0]], "ds core bars drop empty clusters, keep every core")
     check(Bars(performance: [1, 99], efficiency: [50]).size == Bars(performance: [80, 3], efficiency: [0]).size, "ds core bars width ignores the loads")
+    check(Bars(performance: [], efficiency: []).displayImage == nil && m2.displayImage != nil, "ds no cores: no image")
+    // On the pixel grid: 3 px bars and 1 px gaps at 1x, 2.5 pt bars kept at 2x, thin bars never under a pixel.
+    let at1x = Bars.pixelBar(x: 0.5, bar: 2.5, pitch: 4, scale: 1)
+    let next1x = Bars.pixelBar(x: 4.5, bar: 2.5, pitch: 4, scale: 1)
+    check(at1x.x == 0 && at1x.width == 3 && next1x.x == 4 && next1x.width == 3, "ds core bars at 1x: 3 px bars, 1 px gaps")
+    let at2x = Bars.pixelBar(x: 0.5, bar: 2.5, pitch: 4, scale: 2)
+    check(at2x.x == 0.5 && at2x.width == 2.5, "ds core bars at 2x keep 2.5 pt")
+    let thin = Bars.pixelBar(x: 3, bar: 1.5, pitch: 2.5, scale: 1)
+    check(thin.x == 3 && thin.width == 1 && Bars.pixelBar(x: 18.5, bar: 2.5, pitch: 4, scale: 1).x == 18, "ds thin core bars at 1x are one pixel")
+    check(Bars.pixelBar(x: 1.25, bar: 2.5, pitch: 4, scale: 3).x * 3 == (1.25 * 3).rounded(.down), "ds core bars snap at 3x")
+    for scale in [CGFloat(1), 2] {
+        if let facts = BitmapFacts(DSMenuBar.render(size: m2.size, scale: scale) { m2.draw(in: $0) }) {
+            check(facts.alphas.isSubset(of: [0, 63, 64, 255]), "ds core bars at \(Int(scale))x have no half-covered pixels (\(facts.alphas.sorted()))")
+        } else {
+            check(false, "ds core bars render at \(Int(scale))x")
+        }
+    }
 
     // Dual line.
     typealias Dual = DSMenuBarDualLine
@@ -96,11 +118,21 @@ func runDSMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(near(DSMenuBar.textWidth("111%", font: valueFont), DSMenuBar.textWidth("888%", font: valueFont)), "ds value digits are all one width")
     let labelWidth = max(DSMenuBar.textWidth("CPU", font: DSMenuBar.labelFont(for: "CPU")), DSMenuBar.textWidth("MEM", font: DSMenuBar.labelFont(for: "MEM")))
     check(labelWidth + Dual.labelGap + Dual.valueFieldWidth() <= dual.size.width, "ds dual line label and value never touch")
-    check(DSMenuBar.labelFont(for: "MEM").pointSize == 6.5 && DSMenuBar.labelFont(for: "内存").pointSize == 8, "ds label font: Latin 6.5 pt, Chinese 8 pt")
+    check(DSMenuBar.labelFont(for: "MEM").pointSize == 6.5 && DSMenuBar.labelFont(for: "内存").pointSize == 7.5, "ds label font: Latin 6.5 pt, Chinese 7.5 pt")
+    check(DSMenuBar.labelFont(forLabels: ["CPU", "内存"]).pointSize == 7.5 && DSMenuBar.labelFont(forLabels: ["CPU", "MEM"]).pointSize == 6.5
+          && DSMenuBar.labelSize(forLabels: ["CPU", "内存"]) == 7.5, "ds stacked labels share one size")
+    // A missing reading removes its row; the row left is centred; nothing left, no image.
+    check(DSMenuBar.baselines(rowCount: 2) == [9.5, 19.5] && DSMenuBar.baselines(rowCount: 1) == [14.5] && DSMenuBar.baselines(rowCount: 0).isEmpty,
+          "ds menu bar row baselines: two rows, one centred")
+    check(dual.rows == [Dual.Row(label: "CPU", value: 23), Dual.Row(label: "MEM", value: 71)], "ds dual line rows")
+    check(Dual(cpuPercent: 50, memoryPercent: nil).rows == [Dual.Row(label: "CPU", value: 50)]
+          && Dual(cpuPercent: nil, memoryPercent: 40).rows == [Dual.Row(label: "MEM", value: 40)], "ds dual line drops a row without its reading")
+    check(Dual(cpuPercent: nil, memoryPercent: nil).rows.isEmpty && Dual(cpuPercent: nil, memoryPercent: nil).displayImage == nil
+          && dual.displayImage != nil, "ds dual line without readings has no image")
     L10n.language = .simplifiedChinese
     let zhDual = Dual(cpuPercent: 23, memoryPercent: 71)
     check(zhDual.memoryLabel == "内存" && zhDual != dual, "ds zh dual line label is part of the content")
-    check(DSMenuBar.textWidth("内存", font: DSMenuBar.labelFont(for: "内存")) + Dual.labelGap + Dual.valueFieldWidth() <= zhDual.size.width, "ds zh dual line fits its width")
+    check(DSMenuBar.textWidth("内存", font: DSMenuBar.labelFont(forLabels: [zhDual.cpuLabel, zhDual.memoryLabel])) + Dual.labelGap + Dual.valueFieldWidth() <= zhDual.size.width, "ds zh dual line fits its width")
     L10n.language = .english
 
     // Network.
@@ -128,6 +160,11 @@ func runDSMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(Net(uploadBytesPerSecond: 184 * kb, downloadBytesPerSecond: 2.4 * mb) != Net(uploadBytesPerSecond: 185 * kb, downloadBytesPerSecond: 2.4 * mb),
           "ds network: a printed digit is a new image")
     check(Net(uploadBytesPerSecond: nil, downloadBytesPerSecond: 5).upload == nil, "ds network keeps a missing rate missing")
+    check(Net(uploadBytesPerSecond: 184 * kb, downloadBytesPerSecond: 2.4 * mb).rows.map { $0.isUpload } == [false, true],
+          "ds network: download on the first row, as in the panel")
+    check(Net(uploadBytesPerSecond: nil, downloadBytesPerSecond: 5 * kb).rows.map { $0.rate.text } == ["5.0 K"]
+          && Net(uploadBytesPerSecond: 5 * kb, downloadBytesPerSecond: nil).rows.map { $0.isUpload } == [true], "ds network drops a row without its rate")
+    check(Net(uploadBytesPerSecond: nil, downloadBytesPerSecond: nil).displayImage == nil, "ds network without rates has no image")
 
     // Bitmaps: 22 pt tall at the requested scale, alpha only.
     let spark = Spark(samples: [5, 12, 9, 22, 18])
@@ -154,13 +191,14 @@ func runDSMenuBarChecks(_ check: (Bool, String) -> Void) {
     } else {
         check(false, "ds empty sparkline renders")
     }
-    // Orientation: the top row of the dual line is the upper half of the bitmap.
-    let topOnly = Dual(cpuPercent: 50, memoryPercent: nil)
-    let bottomOnly = Dual(cpuPercent: nil, memoryPercent: 50)
-    if let top = BitmapFacts(DSMenuBar.render(size: topOnly.size, scale: 1) { topOnly.draw(in: $0) }),
-       let bottom = BitmapFacts(DSMenuBar.render(size: bottomOnly.size, scale: 1) { bottomOnly.draw(in: $0) }) {
-        check(top.upperInked > top.inked - top.upperInked, "ds the CPU row is the upper row (drawing is not upside down)")
-        check(bottom.upperInked < bottom.inked - bottom.upperInked, "ds the memory row is the lower row")
+    // Orientation: the sparkline's baseline (y 17) is in the lower half of the bitmap.
+    if let facts = BitmapFacts(DSMenuBar.render(size: Spark.size, scale: 1) { emptySpark.draw(in: $0) }) {
+        check(facts.upperInked == 0, "ds the drawing is not upside down")
+    }
+    // A single row is centred: ink in both halves, little of it far from the middle.
+    let single = Dual(cpuPercent: 50, memoryPercent: nil)
+    if let facts = BitmapFacts(DSMenuBar.render(size: single.size, scale: 1) { single.draw(in: $0) }) {
+        check(facts.upperInked > 0 && facts.inked - facts.upperInked > 0, "ds a single dual-line row sits across the middle")
     } else {
         check(false, "ds dual line renders with a missing value")
     }

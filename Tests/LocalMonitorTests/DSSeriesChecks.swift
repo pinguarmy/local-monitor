@@ -76,6 +76,11 @@ func runDSSeriesChecks(_ check: (Bool, String) -> Void) {
     check(DSFormat.signedWatts(0.04) == "0.0" && DSFormat.signedWatts(-0.04) == "0.0" && DSFormat.signedWatts(.infinity) == nil, "ds signed watts never print minus zero")
     check(DSFormat.wholeWatts(67) == "67" && DSFormat.wholeWatts(67.5) == "67.5" && DSFormat.wholeWatts(96.04) == "96" && DSFormat.wholeWatts(-1) == nil, "ds adapter rating")
     check(DSFormat.signedWhole(30) == "+30" && DSFormat.signedWhole(-30) == "\u{2212}30" && DSFormat.signedWhole(0) == "0", "ds signed axis labels")
+    check(DSFormat.signedWholeText(.nan) == nil && DSFormat.signedWholeText(.infinity) == nil && DSFormat.signedWhole(.nan) == ""
+          && DSFormat.signedWholeText(1e300) != nil && DSFormat.signedWholeText(-1e300)?.hasPrefix("\u{2212}") == true,
+          "ds signed whole survives NaN and huge values")
+    check(DSFormat.percent(-0.4) == "0%" && DSFormat.percent(-0.0) == "0%" && DSFormat.percent(0.4) == "0%" && DSFormat.percent(-0.6) == "-1%",
+          "ds percent never prints minus zero")
     check(DSSeriesUnit.percent.text(61) == "61%" && DSSeriesUnit.memory.text(5.71 * gb) == "5.71 GB", "ds unit text percent and memory")
     check(DSSeriesUnit.rate.text(184 * kb) == "184 KB/s" && DSSeriesUnit.watts.text(18.6) == "+18.6 W" && DSSeriesUnit.percent.text(.nan) == nil, "ds unit text rate and watts")
 
@@ -131,6 +136,41 @@ func runDSSeriesChecks(_ check: (Bool, String) -> Void) {
     let one = DSChartReading(index: 38, samplesAgo: 21, values: [2.41 * mb, nil])
     check(Hover.readout(one, interval: 2, unit: .rate, prefixes: ["↓", "↑"]) == "\u{2212}0:42 · ↓ 2.41 MB/s", "ds hover read-out leaves a gap out")
     check(Hover.reading(index: 9, series: [[1, 2]]).values == [nil], "ds hover reading outside the window has no value")
+    check(Hover.timeText(samplesAgo: 1, interval: .infinity) == "" && Hover.timeText(samplesAgo: 1, interval: .nan) == ""
+          && Hover.timeText(samplesAgo: Int.max, interval: 1e300).hasPrefix("\u{2212}"), "ds hover time survives a non-finite or huge interval")
+    check(Hover.readout(reading, interval: .infinity, unit: .percent) == "61%", "ds a read-out without a time leaves it out")
+    // The header grammar: time as a key, one strong value (the first series), marks as keys.
+    check(Hover.readoutItems(both, interval: 2, unit: .rate, prefixes: ["↓", "↑"])
+          == [.note("\u{2212}0:42"), .reading("↓", "2.41 MB/s", strong: true), .reading("↑", "184 KB/s")],
+          "ds hover read-out items: time key, strong download, plain upload")
+    check(Hover.readoutItems(reading, interval: 2, unit: .percent) == [.note("\u{2212}0:42"), .reading(nil, "61%", strong: true)],
+          "ds hover read-out items for one series")
+    check(Hover.readoutItems(one, interval: 2, unit: .rate, prefixes: ["↓", "↑"]).count == 2, "ds hover read-out items leave a gap out")
+    // The hovered position is fixed to the pointer: when a sample arrives, the reading at the
+    // same slot is the sample now under the pointer, and the crosshair does not move.
+    check(Hover.slot(x: layout.step * 30.4, layout: layout) == 30 && Hover.slot(x: -5, layout: layout) == 0
+          && Hover.slot(x: 999, layout: layout) == 59 && Hover.slot(x: .nan, layout: layout) == nil, "ds hover slot under the pointer")
+    let ramp: [Double?] = (0..<60).map { Double($0) }
+    let ticked: [Double?] = (1..<61).map { Double($0) }
+    check(Hover.reading(slot: 30, layout: layout, series: [ramp])?.values == [30]
+          && Hover.reading(slot: 30, layout: layout, series: [ticked])?.values == [31], "ds a full window: the slot reads the sample now there")
+    let young: [Double?] = (0..<20).map { Double($0) }
+    let older: [Double?] = (0..<21).map { Double($0) }
+    if let before = Hover.reading(slot: 50, layout: layout, series: [young]), let after = Hover.reading(slot: 50, layout: layout, series: [older]) {
+        check(before.slot == 50 && after.slot == 50 && before.values == [10] && after.values == [11]
+              && DSCrosshairMark.lineX(index: before.index, count: 20, layout: layout) == DSCrosshairMark.lineX(index: after.index, count: 21, layout: layout),
+              "ds a filling window: the crosshair stays under the pointer")
+    } else {
+        check(false, "ds a filling window has a reading at slot 50")
+    }
+    check(Hover.reading(slot: 5, layout: layout, series: [young]).map { $0.index } == 0, "ds a slot before the first sample snaps to the oldest")
+    check(Hover.reading(slot: 5, layout: layout, series: [[nil, nil]]) == nil && Hover.reading(slot: 60, layout: layout, series: [ramp]) == nil
+          && Hover.reading(slot: -1, layout: layout, series: [ramp]) == nil, "ds no reading without samples or off the plot")
+    check(Hover.slot(index: 10, count: 20, layout: layout) == 50 && Hover.slot(index: 10, count: 60, layout: layout) == 10, "ds slot of a sample index")
+    let overlay = DSChartCrosshair.scope(samples: older, hoveredSlot: 50, onHover: { _ in })
+    let legacy = DSChartCrosshair.scope(samples: older, hovered: 11, onHover: { _ in })
+    check(overlay.reading?.values == [11] && legacy.hoveredSlot == 50 && DSChartCrosshair.scope(samples: older, onHover: { _ in }).reading == nil,
+          "ds crosshair rebuilds its reading; the index form forwards to a slot")
 
     runDSScopeChecks(check)
 }

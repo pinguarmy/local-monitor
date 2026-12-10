@@ -141,6 +141,15 @@ enum DSPowerFlowGeometry {
     static let single = CGRect(x: 174, y: 16, width: 214, height: 26)
     static let arrow = CGSize(width: 6, height: 7)
     static let inset: CGFloat = 10
+    /// Stroke width of the wires.
+    static let wireWidth: CGFloat = 1.25
+
+    /// Tip of an arrow that points back at the wire or node edge at `from` (a discharging
+    /// battery): on the outer edge of that wire, so the arrowhead closes the corner instead of
+    /// stopping short of it.
+    static func reversedTipX(from: CGFloat) -> CGFloat {
+        from + wireWidth / 2
+    }
 }
 
 /// Adapter → junction → system and battery, with the reading in every box; on battery a single
@@ -215,7 +224,7 @@ struct DSPowerFlow: View, Equatable {
 
     private static func draw(_ context: inout GraphicsContext, form: DSPowerFlowForm, colors: DSPalette) {
         typealias G = DSPowerFlowGeometry
-        let wire = StrokeStyle(lineWidth: 1.25, lineCap: .butt, lineJoin: .miter)
+        let wire = StrokeStyle(lineWidth: G.wireWidth, lineCap: .butt, lineJoin: .miter)
         let sourceY = G.source.midY
         switch form {
         case .none, .tiles:
@@ -250,7 +259,7 @@ struct DSPowerFlow: View, Equatable {
             trunk.addLine(to: CGPoint(x: G.junctionX, y: sourceY))
             trunk.move(to: CGPoint(x: G.junctionX, y: sourceY))
             trunk.addLine(to: CGPoint(x: G.junctionX, y: G.upper.midY))
-            context.stroke(trunk, with: .color(accent), style: StrokeStyle(lineWidth: 1.25, lineCap: .square, lineJoin: .miter))
+            context.stroke(trunk, with: .color(accent), style: StrokeStyle(lineWidth: G.wireWidth, lineCap: .square, lineJoin: .miter))
             drawBranch(&context, from: G.junctionX, tip: CGPoint(x: G.upper.minX - 1, y: G.upper.midY),
                        branch: .charging, colors: colors, style: wire)
             let state = DSPowerBranch.of(batteryWatts: battery.watts)
@@ -260,7 +269,7 @@ struct DSPowerFlow: View, Equatable {
             drop.move(to: CGPoint(x: G.junctionX, y: sourceY))
             drop.addLine(to: CGPoint(x: G.junctionX, y: G.lower.midY))
             context.stroke(drop, with: .color(dropColor),
-                           style: StrokeStyle(lineWidth: 1.25, lineCap: .square, lineJoin: .miter, dash: state == .idle ? [1, 3] : []))
+                           style: StrokeStyle(lineWidth: G.wireWidth, lineCap: .square, lineJoin: .miter, dash: state == .idle ? [1, 3] : []))
             drawBranch(&context, from: G.junctionX, tip: CGPoint(x: G.lower.minX - 1, y: G.lower.midY),
                        branch: state, colors: colors, style: wire)
             context.fill(Path(ellipseIn: CGRect(x: G.junctionX - 2, y: sourceY - 2, width: 4, height: 4)), with: .color(accent))
@@ -281,7 +290,7 @@ struct DSPowerFlow: View, Equatable {
             context.stroke(line, with: .color(colors.color(.accent)), style: style)
             context.fill(arrowhead(tip: tip, pointsRight: true), with: .color(colors.color(.accent)))
         case .discharging:
-            let leftTip = CGPoint(x: from + 5, y: tip.y)
+            let leftTip = CGPoint(x: DSPowerFlowGeometry.reversedTipX(from: from), y: tip.y)
             line.move(to: CGPoint(x: leftTip.x + arrow.width - 1, y: tip.y))
             line.addLine(to: CGPoint(x: tip.x + 1, y: tip.y))
             context.stroke(line, with: .color(colors.color(.ink2)), style: style)

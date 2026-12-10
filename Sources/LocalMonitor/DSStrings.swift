@@ -160,10 +160,11 @@ enum DSFormat {
         return String(format: value < 99.995 ? "%.2f" : "%.1f", value)
     }
 
-    /// "62%": a whole percentage of anything.
+    /// "62%": a whole percentage of anything. A value that rounds to zero prints "0%", never
+    /// "-0%" (a CPU sample of -0.0 or -0.4 must not read "minus zero").
     static func percent(_ value: Double) -> String? {
         guard value.isFinite else { return nil }
-        return String(format: "%.0f%%", value)
+        return String(format: "%.0f%%", value.rounded() == 0 ? 0 : value)
     }
 
     /// "38.6": one decimal, the unit is in the column header.

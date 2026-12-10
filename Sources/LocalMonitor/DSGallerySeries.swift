@@ -163,7 +163,7 @@ extension DSGallery {
         let reading = DSChartHover.reading(index: hovered, series: [cpu])
         let cpuLabel = tr("CPU usage", "CPU 使用率")
         return DSSection(showsRule: false) {
-            DSSectionHeader("CPU", meta: [.reading(nil, DSChartHover.readout(reading, interval: 2, unit: .percent), strong: true)])
+            DSSectionHeader("CPU", meta: DSChartHover.readoutItems(reading, interval: 2, unit: .percent))
             DSGalleryScopeRow(value: "23", unit: "%", samples: cpu, hovered: hovered, label: cpuLabel)
             DSGalleryNote("DSScopeTrace .system 296 × 62 · 60 samples · pointer on sample 38: DSChartCrosshair + header read-out")
             DSGalleryScopeRow(value: "23", unit: "%", samples: sparse(cpu), label: cpuLabel)
@@ -203,9 +203,7 @@ extension DSGallery {
         let aligned = DSChartHover.reading(index: hovered, series: [down, up])
         let quiet: [Double?] = up.map { sample -> Double? in sample.map { $0 / 60 } }
         return DSSection {
-            DSSectionHeader(tr("Network", "网络"), meta: [
-                .reading(nil, DSChartHover.readout(aligned, interval: 2, unit: .rate, prefixes: ["↓", "↑"]), strong: true),
-            ])
+            DSSectionHeader(tr("Network", "网络"), meta: DSChartHover.readoutItems(aligned, interval: 2, unit: .rate, prefixes: ["↓", "↑"]))
             DSGalleryNetworkRow(download: down, upload: up, hovered: hovered)
             DSGalleryNote("DSRateReadout 104 × 46 + DSMirrorChart 276 × 46 · each half on its own nice ceiling")
             DSGalleryNetworkRow(download: sparse(down), upload: sparse(quiet))
@@ -247,10 +245,9 @@ extension DSGallery {
         let scaled: [Double?] = battery.map { sample -> Double? in sample.map { $0 * 3.1 } }
         let flat: [Double?] = [Double?](repeating: -6.4, count: 20) + [Double?](repeating: 0, count: 4)
         return DSSection {
-            DSSectionHeader(tr("Battery power", "电池功率"), meta: [
-                .note(tr("2 min · W", "2 分钟 · W")),
-                .reading(nil, DSChartHover.readout(reading, interval: 5, unit: .watts), strong: true),
-            ])
+            // 60 samples on a 2 min axis: 2 s per sample, the interval the read-out is given.
+            DSSectionHeader(tr("Battery power", "电池功率"), meta: [.note(tr("2 min · W", "2 分钟 · W"))]
+                            + DSChartHover.readoutItems(reading, interval: 2, unit: .watts))
             DSSignedHistory(samples: battery)
                 .overlay { DSChartCrosshair.signed(samples: battery, hovered: hovered, onHover: { _ in }) }
             HStack {

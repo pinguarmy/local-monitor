@@ -134,8 +134,10 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
 
     typealias Labels = DSTreemapLabels
     typealias Plan = DSTreemapLabelPlan
-    func plan(_ width: CGFloat, _ height: CGFloat, name: CGFloat = 50, first: CGFloat? = nil, size: CGFloat = 40, share: CGFloat = 30) -> Plan {
-        Labels.plan(cell: CGSize(width: width, height: height), nameWidth: name, firstWordWidth: first, sizeWidth: size, shareWidth: share)
+    func plan(_ width: CGFloat, _ height: CGFloat, name: CGFloat = 50, first: CGFloat? = nil, key: CGFloat? = nil,
+              size: CGFloat = 40, share: CGFloat = 30) -> Plan {
+        Labels.plan(cell: CGSize(width: width, height: height), nameWidth: name, truncatedWidth: first, keyWidth: key,
+                    sizeWidth: size, shareWidth: share)
     }
     check(plan(100, 60) == Plan(name: .full, showsSize: true, showsShare: true), "ds a large cell shows name, size and share")
     check(plan(100, 57) == Plan(name: .full, showsSize: true, showsShare: false), "ds the share needs 58 pt of height")
@@ -150,6 +152,28 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
     check(plan(12, 60, name: 0) == .nothing && plan(0, 0) == .nothing, "ds no room: no labels")
     check(plan(100, 60, size: CGFloat.infinity, share: CGFloat.infinity) == Plan(name: .full, showsSize: false, showsShare: false),
           "ds an unformattable size is not drawn")
+    check(plan(70, 60, name: 120, first: 40) == Plan(name: .truncated, showsSize: true, showsShare: true)
+          && Labels.plan(cell: CGSize(width: 70, height: 60), nameWidth: 120, firstWordWidth: 40, sizeWidth: 40, shareWidth: 30)
+            == Plan(name: .truncated, showsSize: true, showsShare: true), "ds the older plan form forwards")
+    check(plan(48, 68, name: 45, key: 5.4) == .keyOnly && plan(12, 14, name: 30, key: 5.4) == .keyOnly
+          && plan(30, 19, name: 10, key: 5.4) == .keyOnly, "ds a cell without room for a name shows its rank key")
+    check(plan(11, 30, name: 30, key: 5.4) == .nothing && plan(30, 13, name: 30, key: 5.4) == .nothing
+          && plan(12, 14, name: 30, key: 10.8) == .nothing, "ds a cell under 12 x 14 pt, or narrower than its key, stays blank")
+    check(plan(100, 60, key: 5.4).name == .full, "ds a name that fits wins over the key")
+    check(Labels.keyX(cellWidth: 48, keyWidth: 5.4) == 6 && Labels.keyX(cellWidth: 12, keyWidth: 6) == 3, "ds the key sits at the padding or centred")
+    check(Labels.keys(isOther: [false, false, true, false]) == ["1", "2", "+", "3"] && Labels.keys(isOther: []).isEmpty,
+          "ds treemap keys follow the attribution bar")
+    // A fixed 6 pt per character (the ellipsis too) stands in for the measured width.
+    let mono: (String) -> CGFloat = { CGFloat($0.count) * 6 }
+    check(Labels.truncated("Visual Studio Code", room: 60, width: mono) == "Visual St…", "ds a long name is truncated to what fits")
+    check(Labels.truncated("Visual Studio Code", room: 50, width: mono) == "Visual…", "ds a truncated name drops the trailing space")
+    check(Labels.truncated("Visual Studio Code", room: 29, width: mono) == nil && Labels.truncated("Visual Studio Code", room: 30, width: mono) == "Visu…",
+          "ds a truncated name keeps at least four characters")
+    check(Labels.truncated("Terminal", room: 100, width: mono) == nil && Labels.truncated("微信", room: 5, width: mono) == nil
+          && Labels.truncated("Xcode", room: 0, width: mono) == nil && Labels.truncated("", room: 10, width: mono) == nil,
+          "ds a name that fits, a short name or no room is not truncated")
+    check(Labels.truncated("Docker Desktop", room: 1000, width: { $0.hasSuffix("…") ? 0 : 2000 }) == "Docker Deskto…",
+          "ds the longest prefix that fits is kept")
     check(Labels.firstWord(of: "Google Chrome") == "Google" && Labels.firstWord(of: "Xcode") == nil, "ds first word of a name")
     check(Labels.firstWord(of: "  Final Cut  Pro") == "Final" && Labels.firstWord(of: "") == nil && Labels.firstWord(of: "微信") == nil,
           "ds first word ignores extra spaces")
@@ -161,7 +185,7 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
           "ds treemap rank buckets are 1, 2-3, 4-6, rest")
     for dark in [false, true] {
         let steps = (0..<4).map { Style.tintOpacity(bucket: $0, dark: dark) }
-        check(zip(steps, steps.dropFirst()).allSatisfy { $0 > $1 } && steps[0] <= 0.4 && steps[3] >= 0.1, "ds tints fade with rank (dark \(dark))")
+        check(zip(steps, steps.dropFirst()).allSatisfy { $0 > $1 } && steps[0] <= 0.5 && steps[3] >= 0.08, "ds tints fade with rank (dark \(dark))")
         check(Style.tintOpacity(bucket: 9, dark: dark) == steps[3] && Style.tintOpacity(bucket: -2, dark: dark) == steps[0], "ds tint lookup is clamped")
     }
     // Labels are ink1 on a tint: that pair must keep AA contrast for small text in every
@@ -172,6 +196,13 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
             check(palette.ink1.contrast(against: Style.cellColor(rank: rank, palette: palette)) >= 4.5, "ds label contrast on tint of rank \(rank) \(name)")
         }
         check(palette.ink1.contrast(against: Style.cellColor(rank: nil, palette: palette)) >= 4.5, "ds label contrast on the other cell \(name)")
+        for rank in [Optional(0), 1, 3, 6, nil] {
+            let key = palette.rgb(Style.keyInk(rank: rank, palette: palette))
+            check(key.contrast(against: Style.cellColor(rank: rank, palette: palette)) >= 4.5, "ds rank key contrast on tint \(String(describing: rank)) \(name)")
+        }
+        // Neighbouring buckets must read as different tints, not one pastel block.
+        let tints = [0, 1, 3, 6].map { Style.cellColor(rank: $0, palette: palette) }
+        check(zip(tints, tints.dropFirst()).allSatisfy { $0.contrast(against: $1) >= 1.09 }, "ds treemap tint steps are apart \(name)")
         check(Style.cellColor(rank: 0, palette: palette) != Style.cellColor(rank: 1, palette: palette)
               && Style.cellColor(rank: 6, palette: palette) != Style.cellColor(rank: nil, palette: palette)
               && Style.cellColor(rank: 6, palette: palette) != palette.surface, "ds treemap tints are distinct \(name)")
@@ -190,6 +221,25 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
     let itemCells = DSTreemap.cells(items, size: size)
     check(itemCells.map { items[$0.index].id } == ["a", "b", "o"], "ds treemap items: largest first, unreadable dropped")
     check(near(itemCells[0].rect, CGRect(x: 0, y: 0, width: 200, height: 100)), "ds half of the bytes take half of the map")
+    // The remainder bucket goes last, bottom-right, whatever its size.
+    let ranked = [
+        DSTreemapItem(id: "a", name: "A", bytes: 4 * gigabyte),
+        DSTreemapItem(id: "o", name: "Other", bytes: 2 * gigabyte, isOther: true),
+        DSTreemapItem(id: "b", name: "B", bytes: 1.5 * gigabyte),
+        DSTreemapItem(id: "c", name: "C", bytes: 1 * gigabyte),
+        DSTreemapItem(id: "d", name: "D", bytes: 0.5 * gigabyte),
+    ]
+    let rankedSize = CGSize(width: 388, height: 300)
+    let rankedCells = DSTreemap.cells(ranked, size: rankedSize)
+    check(rankedCells.map { ranked[$0.index].id } == ["a", "b", "c", "d", "o"], "ds treemap lays the other apps out last")
+    if let other = rankedCells.last {
+        check(abs(other.rect.maxX - rankedSize.width) < 0.001 && abs(other.rect.maxY - rankedSize.height) < 0.001,
+              "ds the other apps sit bottom-right")
+    }
+    check(isSound(rankedCells, in: CGRect(origin: .zero, size: rankedSize)), "ds treemap with the other apps last is sound")
+    check(Layout.squarify(values: [1, 5, 2], in: CGRect(x: 0, y: 0, width: 10, height: 10), last: [1]).map { $0.index } == [2, 0, 1]
+          && Layout.squarify(values: [1, 5, 2], in: CGRect(x: 0, y: 0, width: 10, height: 10), last: [7]).map { $0.index } == [1, 2, 0],
+          "ds pinned values go last, unknown indices are ignored")
     check(DSTreemap.id(at: CGPoint(x: 10, y: 10), items: items, size: size) == "a"
           && DSTreemap.id(at: CGPoint(x: 399, y: 99), items: items, size: size) == "o"
           && DSTreemap.id(at: CGPoint(x: 401, y: 10), items: items, size: size) == nil, "ds treemap reports the item under the pointer")

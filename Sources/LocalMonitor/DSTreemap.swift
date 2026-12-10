@@ -20,13 +20,22 @@ enum DSTreemapLayout {
     /// (they have no area to show). The cells tile `rect` exactly: the last cell of a row and
     /// the last row take what is left, so rounding never leaves a sliver or an overlap.
     static func squarify(values: [Double], in bounds: CGRect) -> [DSTreemapCell] {
+        squarify(values: values, in: bounds, last: [])
+    }
+
+    /// The same, with the values at the indices in `last` laid out after all the others (in
+    /// input order), whatever their size: the remainder bucket goes to the tail of the map,
+    /// bottom-right, as it is last in the attribution bar and the table. The last cell laid
+    /// out always reaches the map's bottom-right corner.
+    static func squarify(values: [Double], in bounds: CGRect, last: Set<Int>) -> [DSTreemapCell] {
         // A rectangle given with a negative size is the same area with its origin moved.
         let rect = bounds.standardized
         guard rect.width > 0, rect.height > 0, rect.width.isFinite, rect.height.isFinite,
               rect.minX.isFinite, rect.minY.isFinite else { return [] }
-        let items = values.enumerated()
-            .filter { $0.element.isFinite && $0.element > 0 }
+        let valid = values.enumerated().filter { $0.element.isFinite && $0.element > 0 }
+        let items = valid.filter { !last.contains($0.offset) }
             .sorted { $0.element != $1.element ? $0.element > $1.element : $0.offset < $1.offset }
+            + valid.filter { last.contains($0.offset) }
         let total = items.reduce(0.0) { $0 + $1.element }
         guard total > 0, total.isFinite else { return [] }
         let scale = Double(rect.width) * Double(rect.height) / total
@@ -111,7 +120,16 @@ enum DSTreemapLayout {
 /// Which labels a cell shows.
 struct DSTreemapLabelPlan: Equatable {
     enum Name: Equatable {
-        case full, firstWord, none
+        /// The whole name.
+        case full
+        /// The longest prefix that fits, with "…" (at least four characters).
+        case truncated
+        /// No name fits: the app's rank key ("6", "+") alone, as in the attribution bar.
+        case key
+        case none
+
+        /// The older name of `.truncated` (the fallback used to be the first word).
+        static var firstWord: Name { .truncated }
     }
 
     let name: Name
@@ -121,6 +139,7 @@ struct DSTreemapLabelPlan: Equatable {
     let showsShare: Bool
 
     static let nothing = DSTreemapLabelPlan(name: .none, showsSize: false, showsShare: false)
+    static let keyOnly = DSTreemapLabelPlan(name: .key, showsSize: false, showsShare: false)
 }
 
 enum DSTreemapLabels {
@@ -128,38 +147,109 @@ enum DSTreemapLabels {
     static let padding: CGFloat = 6
     static let nameBaseline: CGFloat = 15
     static let sizeBaseline: CGFloat = 28
+    /// Baseline of the rank key in a cell too small for a name.
+    static let keyBaseline: CGFloat = 13
     /// A cell lower than this shows no name; lower than `sizeMinHeight`, no size.
     static let nameMinHeight: CGFloat = 20
     static let sizeMinHeight: CGFloat = 34
     static let shareMinHeight: CGFloat = 58
     static let shareMinWidth: CGFloat = 60
+    /// Smallest cell that still shows its rank key; anything smaller stays blank.
+    static let keyMinWidth: CGFloat = 12
+    static let keyMinHeight: CGFloat = 14
+    /// A truncated name keeps at least this many characters, or it is not shown.
+    static let truncationMinCharacters = 4
 
     /// Labels are drawn only where they fit whole: a clipped name in a small cell is noise.
-    /// The name falls back to its first word, then to nothing; the size needs the name above
-    /// it and the share needs both, plus a cell large enough to keep them apart.
-    /// Widths are the measured text widths; `firstWordWidth` is nil for a one-word name.
-    static func plan(cell: CGSize, nameWidth: CGFloat, firstWordWidth: CGFloat?, sizeWidth: CGFloat,
-                     shareWidth: CGFloat) -> DSTreemapLabelPlan {
+    /// The name falls back to a truncated name ("Visual Stu…"), then to the rank key, then to
+    /// nothing; the size needs a name above it and the share needs both, plus a cell large
+    /// enough to keep them apart. Widths are the measured text widths; `truncatedWidth` is nil
+    /// when no truncation keeps four characters, `keyWidth` nil when the cell has no key.
+    static func plan(cell: CGSize, nameWidth: CGFloat, truncatedWidth: CGFloat?, keyWidth: CGFloat?,
+                     sizeWidth: CGFloat, shareWidth: CGFloat) -> DSTreemapLabelPlan {
         let room = cell.width - 2 * padding
-        guard room > 0, cell.height >= nameMinHeight else { return .nothing }
-        let name: DSTreemapLabelPlan.Name
-        if nameWidth <= room {
-            name = .full
-        } else if let firstWordWidth, firstWordWidth <= room {
-            name = .firstWord
-        } else {
-            return .nothing
+        if room > 0, cell.height >= nameMinHeight {
+            var name: DSTreemapLabelPlan.Name?
+            if nameWidth <= room {
+                name = .full
+            } else if let truncatedWidth, truncatedWidth <= room {
+                name = .truncated
+            }
+            if let name {
+                let showsSize = cell.height >= sizeMinHeight && sizeWidth <= room
+                let showsShare = showsSize && cell.height >= shareMinHeight && cell.width >= shareMinWidth
+                    && shareWidth <= room
+                return DSTreemapLabelPlan(name: name, showsSize: showsSize, showsShare: showsShare)
+            }
         }
-        let showsSize = cell.height >= sizeMinHeight && sizeWidth <= room
-        let showsShare = showsSize && cell.height >= shareMinHeight && cell.width >= shareMinWidth && shareWidth <= room
-        return DSTreemapLabelPlan(name: name, showsSize: showsSize, showsShare: showsShare)
+        if let keyWidth, keyFits(cell: cell, keyWidth: keyWidth) { return .keyOnly }
+        return .nothing
     }
 
-    /// The first word of a name, when the name has more than one.
+    /// The earlier form, with the first word as the fallback; forwards to the plan above.
+    static func plan(cell: CGSize, nameWidth: CGFloat, firstWordWidth: CGFloat?, sizeWidth: CGFloat,
+                     shareWidth: CGFloat) -> DSTreemapLabelPlan {
+        plan(cell: cell, nameWidth: nameWidth, truncatedWidth: firstWordWidth, keyWidth: nil,
+             sizeWidth: sizeWidth, shareWidth: shareWidth)
+    }
+
+    /// Whether a rank key `keyWidth` wide fits a cell: the cell is at least 12 × 14 pt and the
+    /// key keeps 2 pt from both side edges.
+    static func keyFits(cell: CGSize, keyWidth: CGFloat) -> Bool {
+        cell.width >= keyMinWidth && cell.height >= keyMinHeight && keyWidth + 4 <= cell.width
+    }
+
+    /// Left edge of the key in a cell `width` wide: at the label padding, or centred when the
+    /// cell is narrower than padding + key + padding.
+    static func keyX(cellWidth: CGFloat, keyWidth: CGFloat) -> CGFloat {
+        min(padding, max(0, (cellWidth - keyWidth) / 2))
+    }
+
+    /// The longest prefix of `name` that fits `room` with "…" after it, measured by `width`;
+    /// nil when fewer than four characters would fit (a stub such as "Vi…" says nothing), when
+    /// the whole name fits, or when the name is too short to truncate. Trailing spaces of the
+    /// prefix are dropped ("Visual…", not "Visual …").
+    static func truncated(_ name: String, room: CGFloat, minimumCharacters: Int = truncationMinCharacters,
+                          width: (String) -> CGFloat) -> String? {
+        let characters = Array(name)
+        guard room > 0, characters.count > minimumCharacters, width(name) > room else { return nil }
+        func candidate(_ count: Int) -> String? {
+            var prefix = String(characters.prefix(count))
+            while prefix.last == " " { prefix.removeLast() }
+            guard prefix.count >= minimumCharacters else { return nil }
+            return prefix + "…"
+        }
+        guard let shortest = candidate(minimumCharacters), width(shortest) <= room else { return nil }
+        var low = minimumCharacters
+        var high = characters.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if let text = candidate(middle), width(text) <= room {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return candidate(low) ?? shortest
+    }
+
+    /// The first word of a name, when the name has more than one. No longer used by the map
+    /// (a first word misnames apps such as "Visual Studio Code"); kept for callers.
     static func firstWord(of name: String) -> String? {
         let words = name.split(separator: " ", omittingEmptySubsequences: true)
         guard words.count > 1, let first = words.first else { return nil }
         return String(first)
+    }
+
+    /// The rank keys of items, as in the attribution bar: "1", "2", … by position among the
+    /// items that are not the remainder bucket, "+" for the bucket.
+    static func keys(isOther: [Bool]) -> [String] {
+        var rank = 0
+        return isOther.map { other in
+            if other { return "+" }
+            rank += 1
+            return "\(rank)"
+        }
     }
 }
 
@@ -175,8 +265,10 @@ enum DSTreemapStyle {
 
     /// Opacity of the accent tint of a bucket. Tints, never the saturated accent: the labels
     /// on them are text and must keep their contrast.
+    /// The steps are about 1.1:1 (light) and 1.2:1 (dark) apart in contrast, so neighbouring
+    /// buckets read as different tints; ink1 keeps at least 4.5:1 on the strongest.
     static func tintOpacity(bucket: Int, dark: Bool) -> Double {
-        let steps: [Double] = dark ? [0.38, 0.30, 0.22, 0.15] : [0.30, 0.23, 0.17, 0.12]
+        let steps: [Double] = dark ? [0.46, 0.33, 0.22, 0.13] : [0.36, 0.25, 0.16, 0.09]
         return steps[min(steps.count - 1, max(0, bucket))]
     }
 
@@ -204,6 +296,13 @@ enum DSTreemapStyle {
     }
 }
 
+extension DSTreemapStyle {
+    /// Ink of a cell's rank key: ink2 where it keeps 4.5:1 on the cell's tint, else ink1.
+    static func keyInk(rank: Int?, palette: DSPalette) -> DSInk {
+        palette.ink2.contrast(against: cellColor(rank: rank, palette: palette)) >= 4.5 ? .ink2 : .ink1
+    }
+}
+
 /// One area of the treemap.
 struct DSTreemapItem: Equatable, Identifiable {
     let id: String
@@ -215,19 +314,23 @@ struct DSTreemapItem: Equatable, Identifiable {
 }
 
 /// The treemap "By app": one cell per app with an area proportional to its footprint, accent
-/// tints by rank, the other apps in an ink3 tint, 1 pt gaps and 2 pt corners. A cell shows its
-/// name, size and share only where they fit. The whole map is the sum of the items it is given
-/// (not RAM: footprints include compressed and swapped pages). `hoveredID` outlines a cell.
-/// With nothing to show nothing is drawn.
+/// tints by rank, the other apps in an ink3 tint (always last: bottom-right), 1 pt gaps and
+/// 2 pt corners. A cell shows its name, size and share only where they fit, else a truncated
+/// name, else its rank key. The whole map is the sum of the items it is given (not RAM:
+/// footprints include compressed and swapped pages). `hoveredID` outlines a cell; the outline
+/// is a separate small view, so moving the pointer does not redraw the map. Pass the apps in
+/// the table's order: the keys are their positions, as in the attribution bar. With nothing
+/// to show nothing is drawn.
 struct DSTreemap: View, Equatable {
     let items: [DSTreemapItem]
     var size = CGSize(width: DSGrid.column, height: 300)
     var hoveredID: String? = nil
-    @DSTheme() private var palette
 
-    /// Cells for the items in a map of `size`, in drawing order (largest first).
+    /// Cells for the items in a map of `size`, in drawing order (largest first, the "other
+    /// apps" bucket last).
     static func cells(_ items: [DSTreemapItem], size: CGSize) -> [DSTreemapCell] {
-        DSTreemapLayout.squarify(values: items.map { $0.bytes }, in: CGRect(origin: .zero, size: size))
+        let others = Set(items.indices.filter { items[$0].isOther })
+        return DSTreemapLayout.squarify(values: items.map { $0.bytes }, in: CGRect(origin: .zero, size: size), last: others)
     }
 
     /// The id of the item under a point of a map of `size`.
@@ -259,51 +362,116 @@ struct DSTreemap: View, Equatable {
     var body: some View {
         let cells = Self.cells(items, size: size)
         if !cells.isEmpty {
-            let colors = palette
-            let entries = items
-            let hovered = hoveredID
-            Canvas { context, _ in
-                let total = cells.reduce(0.0) { $0 + $1.value }
-                var rank = 0
-                var outline: Path?
-                for cell in cells {
-                    let item = entries[cell.index]
-                    let rect = DSTreemapLayout.paintRect(cell.rect)
-                    let cellRank: Int? = item.isOther ? nil : rank
-                    if !item.isOther { rank += 1 }
-                    guard rect.width > 0, rect.height > 0 else { continue }
-                    let shape = Path.dsRounded(rect, radius: 2)
-                    context.fill(shape, with: .color(DSTreemapStyle.cellPaint(rank: cellRank, palette: colors)))
-                    if item.id == hovered { outline = Path.dsRounded(rect.insetBy(dx: 0.75, dy: 0.75), radius: 1.5) }
-                    Self.drawLabels(&context, item: item, rect: rect, total: total, value: cell.value, colors: colors)
-                }
-                if let outline {
-                    context.stroke(outline, with: .color(colors.color(.ink1)), lineWidth: 1.5)
-                }
+            let outline = hoveredID.flatMap { id in
+                cells.first { items[$0.index].id == id }.map { DSTreemapLayout.paintRect($0.rect) }
             }
-            .frame(width: size.width, height: size.height)
-            .dsInstrument(label: DSStrings.attributionLabel, value: Self.spoken(items))
+            DSTreemapCells(items: items, cells: cells)
+                .equatable()
+                .overlay {
+                    if let outline { DSTreemapOutline(rect: outline).equatable() }
+                }
+                .frame(width: size.width, height: size.height)
+                .dsInstrument(label: DSStrings.attributionLabel, value: Self.spoken(items))
+        }
+    }
+}
+
+/// The hover outline of one treemap cell: 1.5 pt ink1 inside the painted rectangle.
+struct DSTreemapOutline: View, Equatable {
+    let rect: CGRect
+    @DSTheme() private var palette
+
+    var body: some View {
+        let colors = palette
+        let box = rect
+        Canvas { context, _ in
+            context.stroke(Path.dsRounded(box.insetBy(dx: 0.75, dy: 0.75), radius: 1.5),
+                           with: .color(colors.color(.ink1)), lineWidth: 1.5)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The painted cells and their labels, in one Canvas. Equal items draw nothing new.
+struct DSTreemapCells: View, Equatable {
+    let items: [DSTreemapItem]
+    let cells: [DSTreemapCell]
+    @DSTheme() private var palette
+
+    var body: some View {
+        let colors = palette
+        let entries = items
+        let laid = cells
+        Canvas { context, _ in
+            let total = laid.reduce(0.0) { $0 + $1.value }
+            let keys = DSTreemapLabels.keys(isOther: entries.map { $0.isOther })
+            var rank = 0
+            for cell in laid {
+                let item = entries[cell.index]
+                let rect = DSTreemapLayout.paintRect(cell.rect)
+                let cellRank: Int? = item.isOther ? nil : rank
+                if !item.isOther { rank += 1 }
+                guard rect.width > 0, rect.height > 0 else { continue }
+                context.fill(Path.dsRounded(rect, radius: 2), with: .color(DSTreemapStyle.cellPaint(rank: cellRank, palette: colors)))
+                Self.drawLabels(&context, item: item, key: keys[cell.index], rank: cellRank, rect: rect,
+                                total: total, value: cell.value, colors: colors)
+            }
         }
     }
 
-    private static func drawLabels(_ context: inout GraphicsContext, item: DSTreemapItem, rect: CGRect,
-                                   total: Double, value: Double, colors: DSPalette) {
+    /// Each text is resolved once and measured only when the cell is tall enough to show it.
+    private static func drawLabels(_ context: inout GraphicsContext, item: DSTreemapItem, key: String, rank: Int?,
+                                   rect: CGRect, total: Double, value: Double, colors: DSPalette) {
         typealias L = DSTreemapLabels
-        guard rect.height >= L.nameMinHeight, rect.width > 2 * L.padding + 8 else { return }
+        guard rect.width >= L.keyMinWidth, rect.height >= L.keyMinHeight else { return }
         let ink = colors.color(.ink1)
-        let name = DSType.text(item.name, .cellName, ink)
-        let firstWord = L.firstWord(of: item.name).map { DSType.text($0, .cellName, ink) }
-        let size = DSFormat.memory(value).map { DSType.text($0.spaced, .unit, ink) }
-        let share = Self.share(value, of: total).map { DSType.text($0, .unit, ink) }
-        let plan = L.plan(cell: rect.size,
-                          nameWidth: context.dsMeasure(name).width,
-                          firstWordWidth: firstWord.map { context.dsMeasure($0).width },
+        let room = rect.width - 2 * L.padding
+        var name: GraphicsContext.ResolvedText?
+        var nameWidth = CGFloat.infinity
+        var truncated: GraphicsContext.ResolvedText?
+        var truncatedWidth: CGFloat?
+        if room > 0, rect.height >= L.nameMinHeight {
+            let resolved = context.resolve(DSType.text(item.name, .cellName, ink))
+            name = resolved
+            nameWidth = context.dsMeasure(resolved).width
+            if nameWidth > room {
+                let short = L.truncated(item.name, room: room) { context.dsMeasure(DSType.text($0, .cellName, ink)).width }
+                if let short {
+                    let resolvedShort = context.resolve(DSType.text(short, .cellName, ink))
+                    truncated = resolvedShort
+                    truncatedWidth = context.dsMeasure(resolvedShort).width
+                }
+            }
+        }
+        var size: GraphicsContext.ResolvedText?
+        var share: GraphicsContext.ResolvedText?
+        if name != nil, rect.height >= L.sizeMinHeight, let text = DSFormat.memory(value) {
+            size = context.resolve(DSType.text(text.spaced, .unit, ink))
+            if rect.height >= L.shareMinHeight, rect.width >= L.shareMinWidth, let text = DSTreemap.share(value, of: total) {
+                share = context.resolve(DSType.text(text, .unit, ink))
+            }
+        }
+        var keyText: GraphicsContext.ResolvedText?
+        var keyWidth: CGFloat?
+        if nameWidth > room, truncated == nil {
+            let resolved = context.resolve(DSType.text(key, .cellKey, colors.color(DSTreemapStyle.keyInk(rank: rank, palette: colors))))
+            keyText = resolved
+            keyWidth = context.dsMeasure(resolved).width
+        }
+        let plan = L.plan(cell: rect.size, nameWidth: nameWidth, truncatedWidth: truncatedWidth, keyWidth: keyWidth,
                           sizeWidth: size.map { context.dsMeasure($0).width } ?? .infinity,
                           shareWidth: share.map { context.dsMeasure($0).width } ?? .infinity)
         let x = rect.minX + L.padding
         switch plan.name {
-        case .full: context.dsDraw(name, x: x, baseline: rect.minY + L.nameBaseline)
-        case .firstWord: if let firstWord { context.dsDraw(firstWord, x: x, baseline: rect.minY + L.nameBaseline) }
+        case .full: if let name { context.dsDraw(name, x: x, baseline: rect.minY + L.nameBaseline) }
+        case .truncated: if let truncated { context.dsDraw(truncated, x: x, baseline: rect.minY + L.nameBaseline) }
+        case .key:
+            if let keyText, let keyWidth {
+                context.dsDraw(keyText, x: rect.minX + L.keyX(cellWidth: rect.width, keyWidth: keyWidth),
+                               baseline: rect.minY + L.keyBaseline)
+            }
+            return
         case .none: return
         }
         if plan.showsSize, let size {
