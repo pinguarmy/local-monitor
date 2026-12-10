@@ -111,10 +111,7 @@ public final class DeviceMonitor: @unchecked Sendable {
     ///
     /// When the monitor is not running the result is `unavailable` with no issue.
     public func read(timeout: TimeInterval = 5, staleFallback: Bool = true) async -> DeviceSnapshot {
-        lock.lock()
-        let current = session
-        lock.unlock()
-        guard let current else {
+        guard let current = currentSession() else {
             if gate.isQuarantined {
                 return DeviceSnapshot(status: .unavailable, frameworkLoaded: gate.frameworkLoaded,
                                       message: DeviceMessage.notificationCleanupFailed,
@@ -124,6 +121,11 @@ public final class DeviceMonitor: @unchecked Sendable {
                                   message: DeviceMessage.monitorNotRunning)
         }
         return await current.read(timeout: timeout, staleFallback: staleFallback)
+    }
+
+    private func currentSession() -> DeviceNotificationSession? {
+        lock.lock(); defer { lock.unlock() }
+        return session
     }
 
     deinit { session?.requestStop() }
