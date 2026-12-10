@@ -25,7 +25,8 @@ private struct SectionReader {
 private struct Section {
     let flag: String
     let key: String
-    /// Whether --all includes it.
+    /// Whether --all includes it. Only stable sections that use public interfaces and say
+    /// nothing about what the user runs or owns; the rest must be named.
     var inAll = true
     /// Whether --watch may repeat it.
     var watchable = true
@@ -46,7 +47,7 @@ private let sections: [Section] = [
             return SectionResult(value: snapshot, exitStatus: snapshot.availability == .unknown ? 3 : nil)
         })
     },
-    Section(flag: "--accessories", key: "accessories", help: """
+    Section(flag: "--accessories", key: "accessories", inAll: false, help: """
         --accessories: batteries of wireless accessories (earbuds and their case, keyboard,
                    mouse, trackpad): kind, charge and charging state. Names and identifiers
                    are never read. Experimental: uses an undocumented system function.
@@ -67,10 +68,11 @@ private let sections: [Section] = [
         let info = HostInfoReader.read()
         return SectionReader(read: { SectionResult(value: info) })
     },
-    Section(flag: "--processes", key: "processes", help: """
+    Section(flag: "--processes", key: "processes", inAll: false, help: """
         --processes [N]: the current user's processes grouped per app, the N groups with the
                    largest memory footprint (default 15, at most 1000) and totals. Processes
-                   of other users cannot be read and are only counted.
+                   of other users cannot be read and are only counted. The output names the
+                   apps and programs you are running: check it before sharing it.
         """) { options in
         let reader = ProcessReader()
         return SectionReader(baseline: { _ = reader.read(limit: 0, membersPerGroup: 0) }, read: {
@@ -95,7 +97,7 @@ private let sections: [Section] = [
             return SectionResult(value: snapshot, exitStatus: snapshot.status == .unavailable || snapshot.status == .timedOut ? 4 : nil)
         })
     },
-    Section(flag: "--sensors", key: "sensors", help: """
+    Section(flag: "--sensors", key: "sensors", inAll: false, help: """
         --sensors: temperatures in °C of the processor (hottest sampled die sensor), the SSD
                    and the battery, on Apple Silicon. Experimental: uses undocumented
                    system functions (not the SMC) and reports "unavailable" without them.
@@ -111,6 +113,10 @@ private let sections: [Section] = [
 private struct Options {
     /// Keys of the requested sections.
     var requested: Set<String> = []
+    /// Keys of the sections whose exit status counts: those named by their own flag, and the
+    /// default battery section. A section that only --all brought in never fails the run,
+    /// as --all never did.
+    var named: Set<String> = []
     var help = false
     /// Groups listed by --processes.
     var processLimit = 15
@@ -142,6 +148,7 @@ private struct Options {
             default:
                 guard let section = sections.first(where: { $0.flag == argument }) else { return nil }
                 options.requested.insert(section.key)
+                options.named.insert(section.key)
                 if section.key == "processes", let value = optionalValue() {
                     guard let limit = Int(value), (1...1000).contains(limit) else { return nil }
                     options.processLimit = limit
@@ -150,7 +157,10 @@ private struct Options {
             index += 1
         }
         // The battery snapshot is the default section, as it always was.
-        if options.requested.isEmpty { options.requested.insert("battery") }
+        if options.requested.isEmpty {
+            options.requested.insert("battery")
+            options.named.insert("battery")
+        }
         // A device query can take seconds and opens a device session: not something to repeat in a loop.
         if options.watchInterval != nil, sections.contains(where: { !$0.watchable && options.requested.contains($0.key) }) { return nil }
         return options
@@ -172,7 +182,9 @@ struct MonitorCLI {
         Sections can be combined. One section prints that snapshot; several print one object
         with one key per section: the flag without its dashes.
         \(sections.map { $0.help }.joined(separator: "\n"))
-        --all: every section except --devices; does not query mobile devices.
+        --all: --battery, --system, --host and --wifi. The process list, accessories,
+                   sensors and mobile devices are read only when named, and can be combined
+                   with --all. A section that only --all brings in never sets the exit status.
         --watch [seconds]: print one compact JSON object per line (NDJSON) every `seconds`
                    (default 2, 0.2 to 3600) until interrupted. The first line has no rates or
                    CPU percentages; they start with the second. Not available with --devices.
@@ -180,14 +192,20 @@ struct MonitorCLI {
         that rates and CPU percentages are present.
         No charging controls, root access, SMC writes, history database or telemetry.
         Unknown values are omitted. Dates use ISO 8601.
-        Exit: 0 snapshot/no device, 1 encoding error, 2 invalid arguments,
+        Exit: 0 snapshot/no device, 1 encoding or output error, 2 invalid arguments,
               3 battery availability unknown, 4 device interface unavailable/timeout,
-              5 process list unavailable. When several apply, the lowest is returned.
+              5 process list unavailable; 3 to 5 only for a section named by its flag
+              (or the default battery section). When several apply, the lowest is returned.
               Every other section exits 0: a value that is absent is an answer, not an error.
         """
     }
 
     static func main() async {
+        // A parent that ignores SIGPIPE passes that on: a write to a closed pipe would then
+        // fail with EPIPE, and FileHandle turns that into an uncaught exception, a crash
+        // report and status 134. With the default disposition the tool ends the way every
+        // command-line tool does when its reader goes away (`--watch | head` stops quietly).
+        signal(SIGPIPE, SIG_DFL)
         guard let options = Options.parse(Array(CommandLine.arguments.dropFirst())) else {
             FileHandle.standardError.write(Data("Unsupported arguments. Use --help.\n".utf8))
             exit(2)
@@ -204,7 +222,7 @@ struct MonitorCLI {
                 var line = 0
                 while true {
                     let results = await collect(active)
-                    FileHandle.standardOutput.write(try encode(results, compact: true))
+                    try FileHandle.standardOutput.write(contentsOf: try encode(results, compact: true))
                     // Lines stay on a fixed schedule; a slow read does not shift the following ones.
                     line += 1
                     let pause = start + Double(line) * interval - ProcessInfo.processInfo.systemUptime
@@ -218,8 +236,9 @@ struct MonitorCLI {
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
             let results = await collect(active)
-            FileHandle.standardOutput.write(try encode(results, compact: false))
-            if let status = results.compactMap({ $0.result.exitStatus }).min() { exit(status) }
+            // Throws instead of raising an exception when standard output is closed.
+            try FileHandle.standardOutput.write(contentsOf: try encode(results, compact: false))
+            if let status = results.filter({ options.named.contains($0.key) }).compactMap({ $0.result.exitStatus }).min() { exit(status) }
         } catch {
             FileHandle.standardError.write(Data("Could not produce monitoring snapshot: \(error.localizedDescription)\n".utf8))
             exit(1)

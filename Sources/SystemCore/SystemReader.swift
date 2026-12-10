@@ -2,7 +2,8 @@ import Foundation
 import Darwin
 
 /// A synchronous, read-only collector. Own one instance on the parent's serial sampling queue.
-/// There is no timer, background work, process enumeration, shell command or hardware write.
+/// There is no timer, background work, shell command or hardware write, and this reader
+/// enumerates no processes (the separate `ProcessReader` does, only when it is used).
 /// The class is deliberately not Sendable: read/reset must not be called concurrently.
 ///
 /// What never changes while the Mac is up (core counts and kinds, RAM size, page size, sysctl

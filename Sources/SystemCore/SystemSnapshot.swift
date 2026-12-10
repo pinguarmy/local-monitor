@@ -251,6 +251,9 @@ public struct DiskStats: Codable, Sendable {
 /// Finder shows are reported; network shares and hidden system volumes are not.
 public struct VolumeStats: Codable, Sendable, Equatable, Identifiable {
     /// The volume's name: the last component of its mount point, or the root volume's own name.
+    /// Text the user chose (a renamed startup disk, an external drive) or a mounted disk
+    /// image's name, as Finder shows it: the one piece of free text in a system snapshot, so
+    /// anything that shares a snapshot should say that volume names are in it.
     public let name: String
     /// File-system type as the kernel names it: apfs, hfs, exfat, msdos, ...
     public let fileSystem: String
