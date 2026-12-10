@@ -261,9 +261,13 @@ private func runTabStripLightChecks(_ check: (Bool, String) -> Void) {
     check(pumpMainRunLoop(timeout: 3) { monitor.tabValues.values.cpuPercent == 30 },
           "a second light read a second later gives CPU %")
     monitor.select(.system)
+    let started = reads.get()
     monitor.select(.devices)
-    let before = reads.get()
+    // A read queued just before the close is skipped (`SerialLightLoadReader.isLive`); one
+    // already running may finish, so the count is taken once the close has been seen.
+    _ = pumpMainRunLoop(timeout: 1) { reads.get() > started }
     monitor.stop()
+    let before = reads.get()
     _ = pumpMainRunLoop(timeout: 1.3) { false }
     check(reads.get() == before && monitor.tabValues.values.cpuPercent == nil && monitor.tabValues.values.memoryPercent == nil,
           "nothing is read for the strip once the panel closes, and its values go")

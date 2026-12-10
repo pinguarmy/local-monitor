@@ -29,8 +29,24 @@ private final class SerialSystemReader: @unchecked Sendable {
 private final class SerialLightLoadReader: @unchecked Sendable {
     private let injected: (() -> SystemLoadSample)?
     private lazy var reader = SystemLoadReader()
+    private let lock = NSLock()
+    private var liveSession = -1
 
     init(read: (() -> SystemLoadSample)?) { injected = read }
+
+    /// The strip session whose reads may still run; -1 once the strip stops. A read queued
+    /// just before the panel closed is skipped instead of reading after the close.
+    func setLiveSession(_ session: Int) {
+        lock.lock()
+        liveSession = session
+        lock.unlock()
+    }
+
+    func isLive(_ session: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return liveSession == session
+    }
 
     func read(resetting: Bool) -> SystemLoadSample {
         if let injected { return injected() }
@@ -651,6 +667,7 @@ final class MonitorModel: ObservableObject {
         guard active != lightActive else { return }
         lightActive = active
         lightSession += 1
+        lightReader.setLiveSession(active ? lightSession : -1)
         lightLoad = nil
         guard active else { return }
         readLightLoad(resetting: true)
@@ -668,6 +685,7 @@ final class MonitorModel: ObservableObject {
         guard lightActive else { return }
         let session = lightSession
         queue.async { [lightReader, weak self] in
+            guard lightReader.isLive(session) else { return }
             let sample = lightReader.read(resetting: resetting)
             Task { @MainActor [weak self] in
                 guard let self, self.lightActive, self.lightSession == session else { return }
