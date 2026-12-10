@@ -120,7 +120,10 @@ private func runCarriedDeltaChecks(_ check: (Bool, String) -> Void) {
     check(page.disk?.read != nil && page.disk?.write != nil, "the disk read/write row stays on a restarted session")
     let memory = MemoryPageModel.make(snapshot: baseline, history: store.history, processes: nil, carried: carried)
     let uncarried = MemoryPageModel.make(snapshot: baseline, history: store.history, processes: nil)
-    check((memory.header?.activity.count ?? 0) == (uncarried.header?.activity.count ?? 0) + 2,
+    let carriedKeys = memory.header?.activity.map { $0.key } ?? []
+    let bareKeys = uncarried.header?.activity.map { $0.key } ?? []
+    check(carriedKeys.contains(L10n.swapKey) && carriedKeys.contains(L10n.pagesKey)
+            && !bareKeys.contains(L10n.swapKey) && !bareKeys.contains(L10n.pagesKey),
           "the Memory activity line (swap and pages) stays on a restarted session")
 
     // The warm-up sample replaces every carried value.
