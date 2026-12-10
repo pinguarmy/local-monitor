@@ -102,6 +102,11 @@ full_checks() {
     done
     "$app" --smoke-test --language "$language" --preview-page memory --preview-fixture --memory-view map \
       --render-preview "$previews/memory-map-sample-$language.png"
+    # The whole Devices page (every section of the fixture), and with names hidden.
+    "$app" --smoke-test --language "$language" --preview-page devices --preview-fixture --preview-full-height \
+      --render-preview "$previews/devices-full-sample-$language.png"
+    "$app" --smoke-test --language "$language" --preview-page devices --preview-fixture --preview-full-height --hide-names \
+      --render-preview "$previews/devices-full-hidden-names-$language.png"
   done
   # Live renders: the panel samples first, and visits Power or Devices for their own reads.
   for page in memory power devices; do

@@ -77,10 +77,11 @@ private func runPeripheralCatalogChecks(_ check: (Bool, String) -> Void) {
 @MainActor
 private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
     let accessories = AccessoryReading.make(PreviewFixtures.accessories)
-    let peripherals = PreviewFixtures.peripherals
     for language in AppLanguage.allCases {
         L10n.language = language
         let tag = language.rawValue
+        // Built in the language of the check: the fixture names built-in devices in it.
+        let peripherals = PreviewFixtures.peripherals
         let page = DevicesPageModel.make(snapshot: PreviewFixtures.devices, showsProgress: false, accessories: accessories,
                                          peripherals: peripherals, showsAllBluetooth: true)
         check(page.visibleSections == [.phone, .bluetooth, .usb, .displays, .audio, .controllers],
