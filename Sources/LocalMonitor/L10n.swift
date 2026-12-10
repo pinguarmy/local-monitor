@@ -179,9 +179,9 @@ enum L10n {
     static var readKey: String { tr(en: "read", zh: "读") }
     static var writeKey: String { tr(en: "write", zh: "写") }
     static var thermalTile: String { tr(en: "Thermal", zh: "热状态") }
-    static var socTemperatureTile: String { tr(en: "SoC", zh: "芯片温度") }
+    static var socTemperatureTile: String { tr(en: "SoC", zh: "芯片") }
     static var ssdTemperatureTile: String { "SSD" }
-    static var socAndSSDTile: String { tr(en: "SoC · SSD", zh: "芯片 · 硬盘") }
+    static var socAndSSDTile: String { tr(en: "SoC · SSD", zh: "芯片 · SSD") }
     static var lowPowerTile: String { tr(en: "Low Power", zh: "低功耗") }
     static var uptimeTile: String { tr(en: "Uptime", zh: "运行时间") }
     static func thermalLevel(_ state: ThermalState) -> String {
@@ -206,6 +206,11 @@ enum L10n {
         tr(en: "of \(total) · \(percent)", zh: "共 \(total) · \(percent)")
     }
     static var swapKey: String { tr(en: "swap", zh: "交换") }
+    /// The key of a group of activity rates ("swap in 0.4/s out 1.2/s"). In Chinese the rates'
+    /// own keys already say it ("换入 0.4/s 换出 1.2/s"), so the group has none.
+    static func activityGroupKey(_ key: String) -> String? { language == .english ? key : nil }
+    static var compressKey: String { tr(en: "compress", zh: "压缩") }
+    static func gpuMemoryInUse(_ amount: String) -> String { tr(en: "\(amount) in use", zh: "已用 \(amount)") }
     static var compressionKey: String { tr(en: "compression", zh: "压缩比") }
     static var pagesKey: String { tr(en: "pages", zh: "分页") }
     static var swapInKey: String { tr(en: "in", zh: "换入") }
@@ -213,7 +218,7 @@ enum L10n {
     static var pageInKey: String { tr(en: "in", zh: "页入") }
     static var pageOutKey: String { tr(en: "out", zh: "页出") }
     static var byKindSection: String { tr(en: "By kind", zh: "按类型") }
-    static var byKindNote: String { tr(en: "what the kernel says", zh: "内核统计") }
+    static var byKindNote: String { tr(en: "GB · what the kernel says", zh: "GB · 内核统计") }
     static var byAppSection: String { tr(en: "By app", zh: "按应用") }
     /// The table's bucket when it holds helpers, daemons or command-line tools, not only apps.
     /// The bucket row of apps and processes together. Short in English: the row adds

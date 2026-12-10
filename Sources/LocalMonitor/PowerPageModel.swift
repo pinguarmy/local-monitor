@@ -70,7 +70,11 @@ enum PowerPageModel {
         let onBattery = battery.powerSource == "Battery Power"
         if let percent = battery.percentage {
             let clamped = min(100, max(0, percent))
-            var meta: [DSMetaItem] = [DSMetaItem(values: [.init(text: BatteryPresentation.status(battery), strong: true)])]
+            // Charging leads with the accent bolt, as in the mockup; every other state is plain text.
+            let status = BatteryPresentation.status(battery)
+            var meta: [DSMetaItem] = [battery.isCharging == true
+                ? .symbolReading("bolt.fill", status, strong: true)
+                : DSMetaItem(values: [.init(text: status, strong: true)])]
             if battery.isCharging == true, let minutes = battery.timeToFullChargeMinutes.flatMap(MonitorFormat.hoursMinutes) {
                 meta.append(.reading(nil, L10n.toFull(minutes)))
             } else if onBattery, let minutes = battery.timeToEmptyMinutes.flatMap(MonitorFormat.hoursMinutes) {

@@ -10,17 +10,36 @@ import BatteryCore
 // MARK: - Mappings (pure)
 
 extension HostSummary {
-    /// The header chip's name and the line the chip copies: chip, cores, installed memory and
-    /// the macOS version from `operatingSystemVersion` ("Apple M2 · 4P+4E · 8 GB · macOS
-    /// 27.0.1"). Nothing personal: no computer, host or user name, no serial number, no
-    /// hardware identifier, no build string.
+    /// The header chip's name and the line the chip copies (FINAL-SPEC O3): chip, cores,
+    /// installed memory, the macOS version from `operatingSystemVersion` with its build, and
+    /// the model id ("Apple M2 · 4P+4E · 8 GB · macOS 27.0.1 (26A434) · Mac14,2"). The build
+    /// and the model id name a kind of Mac and a release, shared by every Mac of that model; each
+    /// is kept only when it has that shape (`modelID`, `buildID`). Nothing personal: no
+    /// computer, host or user name, no serial number, no hardware UUID.
     static func make(_ info: HostInfo, os: OperatingSystemVersion) -> HostSummary {
+        let version = MachineFacts.osVersionText(os)
+        let build = buildID(info.osBuild)
         let facts = MachineFacts(performanceCores: info.performanceCoreCount, efficiencyCores: info.efficiencyCoreCount,
                                  logicalCores: info.logicalCoreCount, memoryBytes: info.memoryBytes,
                                  chipName: MachineFacts.appleChipName(info.chipName),
-                                 osVersion: MachineFacts.osVersionText(os))
-        let copy = PanelChromeModel.copySummary(facts: facts, host: nil)
+                                 osVersion: version.map { version in build.map { "\(version) (\($0))" } ?? version })
+        let copy = [PanelChromeModel.copySummary(facts: facts, host: nil), modelID(info.modelIdentifier)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return HostSummary(chipName: facts.chipName, copyText: copy.isEmpty ? nil : copy)
+    }
+
+    /// "Mac14,2", "MacBookPro18,3": letters then two numbers. Anything else is dropped.
+    static func modelID(_ text: String?) -> String? {
+        guard let text, text.range(of: #"^[A-Za-z]{2,24}[0-9]{1,3},[0-9]{1,3}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return text
+    }
+
+    /// "26A434", "24B2083", "23F79a": a macOS build. Anything else is dropped.
+    static func buildID(_ text: String?) -> String? {
+        guard let text, text.range(of: #"^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?$"#, options: .regularExpression) != nil
+        else { return nil }
+        return text
     }
 }
 

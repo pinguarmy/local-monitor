@@ -86,8 +86,8 @@ enum PanelChromeModel {
     }
 
     /// What clicking the chip copies: the host's own summary when there is one, else the chip
-    /// and "macOS 27.0.1" ("Apple M2 · 4P+4E · 8 GB · macOS 27.0.1"). Nothing personal and no
-    /// build string. `osVersion` replaces the version text in the checks.
+    /// and "macOS 27.0.1" ("Apple M2 · 4P+4E · 8 GB · macOS 27.0.1"). Nothing personal.
+    /// `osVersion` replaces the version text in the checks.
     static func copySummary(facts: MachineFacts, host: HostSummary?, osVersion: String? = nil) -> String {
         if let text = host?.copyText, !text.isEmpty { return text }
         let os = (osVersion ?? facts.osVersion).map { "macOS " + $0 }

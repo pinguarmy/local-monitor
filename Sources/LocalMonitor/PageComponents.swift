@@ -141,18 +141,19 @@ struct PageStatement: View, Equatable {
     private func stepText(_ step: String) -> some View {
         if let parts = KeycapText.split(step) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if !parts.before.isEmpty { DSType.text(parts.before, .name, .ink1, in: palette).dsSingleLine() }
+                if !parts.before.isEmpty { DSType.text(parts.before, .name, .ink2, in: palette).dsSingleLine() }
                 DSType.text(parts.key, .keycap, .ink2, in: palette)
                     .dsSingleLine()
                     .padding(.horizontal, 5)
                     .frame(height: 16)
                     .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(palette.color(.rule), lineWidth: 1))
-                if !parts.after.isEmpty { DSType.text(parts.after, .name, .ink1, in: palette).dsSingleLine() }
+                if !parts.after.isEmpty { DSType.text(parts.after, .name, .ink2, in: palette).dsSingleLine() }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: step))
         } else {
-            DSType.text(step, .name, .ink1, in: palette).fixedSize(horizontal: false, vertical: true)
+            // Steps in ink2 under the ink1 title, as in the mockup.
+            DSType.text(step, .name, .ink2, in: palette).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

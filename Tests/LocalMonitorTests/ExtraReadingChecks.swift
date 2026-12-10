@@ -34,13 +34,25 @@ private let os27 = OperatingSystemVersion(majorVersion: 27, minorVersion: 0, pat
 private func runHostMappingChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .english
     let summary = HostSummary.make(PreviewFixtures.host, os: os27)
-    check(summary.chipName == "Apple M2" && summary.copyText == "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1",
-          "host: chip, cores, RAM and the macOS version from operatingSystemVersion")
+    let full = "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1 (26A434) · Mac14,2"
+    check(summary.chipName == "Apple M2" && summary.copyText == full,
+          "host: chip, cores, RAM, the macOS version with its build, and the model id (FINAL-SPEC O3)")
     let copy = summary.copyText ?? ""
-    check(!copy.contains("Mac14,2") && !copy.contains("26A434") && !copy.contains("Version") && !copy.contains("Build")
-            && !copy.contains("("), "host: no model identifier, no build, no Version … (Build …) string")
+    check(!copy.contains("Version") && !copy.contains("Build"), "host: no Version … (Build …) string")
     check(HostSummary.make(PreviewFixtures.host, os: OperatingSystemVersion(majorVersion: 15, minorVersion: 1, patchVersion: 0))
-            .copyText?.hasSuffix("macOS 15.1") == true, "host: a .0 patch level is left out")
+            .copyText?.hasSuffix("macOS 15.1 (26A434) · Mac14,2") == true, "host: a .0 patch level is left out")
+    // Only a model id and a build of the usual shape are copied: never a name, serial or UUID
+    // that a reader might return in their place.
+    check(HostSummary.modelID("MacBookPro18,3") == "MacBookPro18,3" && HostSummary.modelID("VirtualMac2,1") == "VirtualMac2,1"
+            && HostSummary.modelID("C02ABC123DEF") == nil && HostSummary.modelID("Jane's MacBook Pro") == nil
+            && HostSummary.modelID("Mac14,2 ") == nil && HostSummary.modelID(nil) == nil, "host: model id shape")
+    check(HostSummary.buildID("24B2083") == "24B2083" && HostSummary.buildID("23F79a") == "23F79a"
+            && HostSummary.buildID("8D3C1E2A-0000") == nil && HostSummary.buildID("Build 26A434") == nil
+            && HostSummary.buildID("") == nil, "host: build shape")
+    let odd = HostInfo(chipName: "Apple M2", modelIdentifier: "Someone's Mac", logicalCoreCount: 8, memoryBytes: 8 << 30,
+                       osBuild: "not a build")
+    check(HostSummary.make(odd, os: os27).copyText == "Apple M2 · \(L10n.coreCount(8)) · 8 GB · macOS 27.0.1",
+          "host: an identifier of another shape is left out")
     let intel = HostInfo(chipName: "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz", logicalCoreCount: 12, memoryBytes: 16 << 30)
     L10n.language = .simplifiedChinese
     let intelSummary = HostSummary.make(intel, os: os27)
@@ -49,7 +61,7 @@ private func runHostMappingChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .english
     check(HostSummary.make(HostInfo(), os: OperatingSystemVersion(majorVersion: 0, minorVersion: 0, patchVersion: 0))
             == HostSummary(chipName: nil, copyText: nil), "host: nothing read → no chip name, no copy text")
-    check(PanelChromeModel.copySummary(facts: MachineFacts(), host: summary) == "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1"
+    check(PanelChromeModel.copySummary(facts: MachineFacts(), host: summary) == full
             && PanelChromeModel.chip(facts: MachineFacts(performanceCores: 4, efficiencyCores: 4, memoryBytes: 8 << 30),
                                      host: summary) == "Apple M2 · 4P+4E · 8 GB", "host: the chip and its copy text")
     // This Mac, through the real reader: nothing personal in what the chip copies.
@@ -309,7 +321,7 @@ private func runHelperNameChecks(_ check: (Bool, String) -> Void) {
 private func runExtraFixtureChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .english
     let extras = PreviewFixtures.extras
-    check(extras.host?.copyText == "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1" && extras.wifi != nil && extras.temperatures != nil
+    check(extras.host?.copyText == "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1 (26A434) · Mac14,2" && extras.wifi != nil && extras.temperatures != nil
             && extras.systemPower?.systemWatts == 14.2 && extras.accessories?.count == 3,
           "the fixture fills every part B seam")
     check(SystemPowerReading.make(PreviewFixtures.battery.systemPower, now: PreviewFixtures.battery.timestamp)?.systemWatts

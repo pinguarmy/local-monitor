@@ -73,7 +73,7 @@ struct HostSummary: Equatable {
     /// "Apple M2" (FINAL-SPEC O3 header chip).
     var chipName: String?
     /// The one-line summary the header chip copies when clicked (chip, cores, RAM, macOS
-    /// version); nil: the chip copies the summary built from `MachineFacts`.
+    /// version and build, model id); nil: the chip copies the summary built from `MachineFacts`.
     var copyText: String?
 }
 

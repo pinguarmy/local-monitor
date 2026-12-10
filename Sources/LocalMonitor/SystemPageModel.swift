@@ -272,7 +272,9 @@ enum SystemPageModel {
         guard let gpu else { return nil }
         let name = gpu.name.flatMap { $0.isEmpty ? nil : $0 }
         let cores = gpu.coreCount.map { L10n.gpuCores($0) }
-        let caption = [name, cores].compactMap { $0 }.joined(separator: " · ")
+        // "1.21 GB in use": the memory the GPU holds, absent when the driver does not say.
+        let memory = gpu.memoryInUseBytes.flatMap { DSFormat.memory(Double($0)) }.map { L10n.gpuMemoryInUse($0.spaced) }
+        let caption = [name, cores, memory].compactMap { $0 }.joined(separator: " · ")
         let value = gpu.utilizationPercent.flatMap(gpuPercent)
         guard value != nil || !caption.isEmpty else { return nil }
         return SystemPage.GPU(value: value, samples: history.gpuUtilizationPercent.values,
