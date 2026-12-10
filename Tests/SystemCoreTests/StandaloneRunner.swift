@@ -1,6 +1,6 @@
 // Compile with -D SYSTEM_STANDALONE -parse-as-library alongside the other files in this folder.
 // --live also reads the real machine: three system reads with one 2-second interval and a
-// reset, and three process sweeps.
+// reset, three process sweeps, and one reading of each newer reader (see the end of verifyLive).
 #if SYSTEM_STANDALONE
 import Foundation
 import Darwin
@@ -67,6 +67,10 @@ struct StandaloneRunner {
             ("compact JSON line", system.testCompactJSONIsOneStableLine),
             ("menu bar load sample", system.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
             ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal),
+            ("host text sanitising", HostInfoTests().testTextKeepsDisplayStringsAndRejectsGarbage),
+            ("host version and model tokens", HostInfoTests().testTokensAcceptOnlyCodeCharacters),
+            ("host boot time", HostInfoTests().testBootDateRejectsZeroFutureAndMalformedValues),
+            ("host facts JSON", HostInfoTests().testHostInfoRoundTripsAndOmitsUnknowns),
             ("process identity and grouping", processes.testIdentityGroupsHelpersUnderTheOutermostApp),
             ("process identity carries no path", processes.testIdentityNeverCarriesThePath),
             ("first process sweep", processes.testFirstSweepReportsMemoryOnly),
@@ -198,6 +202,7 @@ struct StandaloneRunner {
         print("LIVE first_read_ms=\(firstCost * 1000) second_read_ms=\(secondCost * 1000) process_sweep_ms=\(sweepCost * 1000)")
         print(String(decoding: data, as: UTF8.self))
         print("PASS live baseline, interval, reset and JSON validation")
+        try HostInfoTests.verifyLive()
     }
 }
 #endif

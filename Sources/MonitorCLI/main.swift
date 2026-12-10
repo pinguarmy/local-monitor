@@ -51,6 +51,14 @@ private let sections: [Section] = [
         let reader = SystemReader()
         return SectionReader(baseline: { _ = reader.read() }, read: { SectionResult(value: reader.read()) })
     },
+    Section(flag: "--host", key: "host", help: """
+        --host: chip, model identifier, core counts, memory, macOS version and build, kernel
+                   release, GPU cores and boot time. No computer, host or user name.
+        """) { _ in
+        // Nothing in it changes while the Mac is up: read once, repeated on every line.
+        let info = HostInfoReader.read()
+        return SectionReader(read: { SectionResult(value: info) })
+    },
     Section(flag: "--processes", key: "processes", help: """
         --processes [N]: the current user's processes grouped per app, the N groups with the
                    largest memory footprint (default 15, at most 1000) and totals. Processes
