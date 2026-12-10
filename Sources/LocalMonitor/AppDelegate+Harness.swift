@@ -12,7 +12,8 @@ import DeviceCore
 /// (`--language` is read by `AppLanguage.launchDefault()`),
 /// --preview-fixture (render built-in representative data instead of live data),
 /// --menu-bar-metric battery|cpu|memory|iconOnly (this run only, never persisted),
-/// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift).
+/// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
+/// --render-gallery <directory> (design-system component sheets, see DSGallery.swift).
 struct HarnessOptions {
     let arguments: [String]
 
@@ -42,6 +43,10 @@ extension AppDelegate {
         let options = HarnessOptions()
         if let seconds = options.benchSeconds {
             runBench(seconds: seconds, options: options)
+            return
+        }
+        if let directory = options.galleryDirectory {
+            renderGallery(to: directory, options: options)
             return
         }
         if options.deviceLayoutTest {
