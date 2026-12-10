@@ -26,6 +26,12 @@ enum MenuBarMetric: String, CaseIterable {
 
     var label: String { L10n.menuBarMetric(self) }
 
+    /// Which background reader a style needs while the panel is closed. Core bars and network
+    /// use the full `SystemReader`, the only public reader of per-core ticks and interface
+    /// counters: each of its reads also covers the GPU registry entry, memory, the disk I/O
+    /// drivers and, every 10 s, the volume list (about 1.1-1.4 ms a read on an M2, against
+    /// 0.05 ms for the load reader of the CPU and memory styles). Nothing of that extra is
+    /// shown or kept. A narrow per-core and per-interface reader belongs in SystemCore.
     var reader: Reader {
         switch self {
         case .cpu, .memory, .cpuGraph, .cpuMemory: return .load

@@ -9,7 +9,11 @@ struct SystemPage: Equatable {
         /// "23" next to "%"; nil before the first usable read.
         var value: String?
         var load: DSMetaItem?
+        /// What the scope draws (`ChartTime.display`), and when each sample was taken.
         var samples: [Double?]
+        var times: [Date]
+        /// The per-core toggle's history label: the window the heat strip spans ("2 min").
+        var historyLabel: String
         var performance: [Double]
         var efficiency: [Double]
         var other: [Double]
@@ -31,6 +35,7 @@ struct SystemPage: Equatable {
         var meta: [DSMetaItem]
         var download: [Double?]
         var upload: [Double?]
+        var times: [Date]
         var downloadNow: Double?
         var uploadNow: Double?
     }
@@ -84,8 +89,9 @@ enum SystemPageModel {
 
     // MARK: CPU
 
+    /// `interval` is the sampling interval the history is recorded at now.
     static func cpu(_ cpu: CPUStats?, displayed: DeltaValues, history: SystemHistory,
-                    processes: ProcessSnapshot?) -> SystemPage.CPU? {
+                    processes: ProcessSnapshot?, interval: TimeInterval = SamplingPolicy.systemSampleInterval) -> SystemPage.CPU? {
         guard let cpu else { return nil }
         let cores = (cpu.cores ?? []).sorted { $0.index < $1.index }
         func now(_ kind: CPUCoreKind) -> [Double] {
@@ -106,14 +112,17 @@ enum SystemPageModel {
         let top = processes.map { snapshot in
             snapshot.groups.compactMap { group -> (String, Double)? in
                 guard let cpu = group.cpuPercent, cpu.isFinite, cpu > 0 else { return nil }
-                return (group.name, cpu)
+                return (MemoryPageModel.displayName(group.name, isApp: MemoryPageModel.isApp(group.id)), cpu)
             }
             .sorted { $0.1 > $1.1 }
             .prefix(3)
             .compactMap { DSTopItem.cpu(name: $0.0, percent: $0.1) }
         } ?? []
+        let times = history.cpuUsagePercent.timestamps
+        let window = ChartTime.windowSeconds(times: times, capacity: history.cpuUsagePercent.capacity, interval: interval)
         return SystemPage.CPU(value: displayed.cpuUsagePercent.flatMap(MonitorFormat.wholeNumber),
-                              load: load, samples: history.cpuUsagePercent.values,
+                              load: load, samples: ChartTime.display(history.cpuUsagePercent.values), times: times,
+                              historyLabel: MonitorFormat.window(seconds: window) ?? L10n.coresHistory,
                               performance: now(.performance), efficiency: now(.efficiency), other: now(.unknown),
                               heatPerformance: heat(.performance), heatEfficiency: heat(.efficiency), heatOther: heat(.unknown),
                               top: top)
@@ -154,7 +163,8 @@ enum SystemPageModel {
         guard let memory else { return nil }
         let top = processes.map { snapshot in
             snapshot.groups.sorted { $0.footprintBytes > $1.footprintBytes }.prefix(3)
-                .compactMap { DSTopItem.memory(name: $0.name, bytes: Double($0.footprintBytes)) }
+                .compactMap { DSTopItem.memory(name: MemoryPageModel.displayName($0.name, isApp: MemoryPageModel.isApp($0.id)),
+                                               bytes: Double($0.footprintBytes)) }
         } ?? []
         return SystemPage.Memory(meta: [pressureItem(memory.pressure), usedOfTotal(memory)].compactMap { $0 },
                                  composition: composition(memory), top: top)
@@ -183,9 +193,10 @@ enum SystemPageModel {
            let up = DSFormat.memory(Double(network.sentBytes)) {
             meta.append(DSMetaItem(key: L10n.totalKey, values: [.init(text: "↓ " + down.spaced), .init(text: "↑ " + up.spaced)]))
         }
-        return SystemPage.Network(meta: meta,
-                                  download: history.networkDownloadBytesPerSecond.values,
-                                  upload: history.networkUploadBytesPerSecond.values,
+        let shown = ChartTime.displayMirror(download: history.networkDownloadBytesPerSecond.values,
+                                            upload: history.networkUploadBytesPerSecond.values)
+        return SystemPage.Network(meta: meta, download: shown.download, upload: shown.upload,
+                                  times: history.networkDownloadBytesPerSecond.timestamps,
                                   downloadNow: displayed.downloadBytesPerSecond,
                                   uploadNow: displayed.uploadBytesPerSecond)
     }
@@ -208,10 +219,18 @@ enum SystemPageModel {
         let name = gpu.name.flatMap { $0.isEmpty ? nil : $0 }
         let cores = gpu.coreCount.map { L10n.gpuCores($0) }
         let caption = [name, cores].compactMap { $0 }.joined(separator: " · ")
-        let value = gpu.utilizationPercent.flatMap { DSFormat.percent($0) }
+        let value = gpu.utilizationPercent.flatMap(gpuPercent)
         guard value != nil || !caption.isEmpty else { return nil }
         return SystemPage.GPU(value: value, samples: history.gpuUtilizationPercent.values,
                               showsMatrix: gpu.utilizationPercent != nil, caption: caption.isEmpty ? nil : caption)
+    }
+
+    /// "12%"; a load above 0 that would round to 0 reads "<1%", so the value never says 0
+    /// while the dot matrix lights a dot for it.
+    static func gpuPercent(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        if value > 0 && value < 0.5 { return "<1%" }
+        return DSFormat.percent(value)
     }
 
     static func disk(_ snapshot: SystemSnapshot) -> SystemPage.Disk? {
@@ -249,22 +268,44 @@ enum SystemPageModel {
         }
     }
 
+    /// The tiles fit one row: at most `maxTiles` (Thermal 97 | 97 | 97 | rest). Low Power is
+    /// shown only when it is on (a state is shown when it is abnormal); then, if both
+    /// temperatures were read, they share one "SoC · SSD" tile so Uptime keeps its place.
+    static let maxTiles = 4
+
     static func tiles(_ snapshot: SystemSnapshot, temperatures: TemperatureReadings?) -> [DSTile] {
         var tiles: [DSTile] = []
         if let level = thermalLevel(snapshot.thermalState) {
             tiles.append(DSTile(label: L10n.thermalTile, value: .ladder(.thermal(level: level),
                                                                        word: L10n.thermalLevel(snapshot.thermalState))))
         }
-        if let soc = temperatures?.socCelsius.flatMap(MonitorFormat.oneDecimal) {
-            tiles.append(DSTile(label: L10n.socTemperatureTile, value: .number(soc, unit: "°C")))
+        let soc = temperatures?.socCelsius.flatMap { $0.isFinite ? $0 : nil }
+        let ssd = temperatures?.ssdCelsius.flatMap { $0.isFinite ? $0 : nil }
+        let lowPower = snapshot.isLowPowerModeEnabled
+        if lowPower, let soc, let ssd,
+           let socText = MonitorFormat.wholeNumber(soc), let ssdText = MonitorFormat.wholeNumber(ssd) {
+            tiles.append(DSTile(label: L10n.socAndSSDTile, value: .number("\(socText) · \(ssdText)", unit: "°C")))
+        } else {
+            if let text = soc.flatMap(MonitorFormat.oneDecimal) {
+                tiles.append(DSTile(label: L10n.socTemperatureTile, value: .number(text, unit: "°C")))
+            }
+            if let text = ssd.flatMap(MonitorFormat.oneDecimal) {
+                tiles.append(DSTile(label: L10n.ssdTemperatureTile, value: .number(text, unit: "°C")))
+            }
         }
-        if let ssd = temperatures?.ssdCelsius.flatMap(MonitorFormat.oneDecimal) {
-            tiles.append(DSTile(label: L10n.ssdTemperatureTile, value: .number(ssd, unit: "°C")))
+        if lowPower {
+            tiles.append(DSTile(label: L10n.lowPowerTile, value: .word(L10n.onOff(true))))
         }
-        tiles.append(DSTile(label: L10n.lowPowerTile, value: .word(L10n.onOff(snapshot.isLowPowerModeEnabled))))
-        if let uptime = MonitorFormat.uptimeParts(snapshot.uptimeSeconds) {
+        if let uptime = MonitorFormat.uptimeParts(sinceBoot(snapshot)) {
             tiles.append(DSTile(label: L10n.uptimeTile, value: .reading(uptime)))
         }
         return tiles
+    }
+
+    /// Time since boot including sleep, as `uptime` says it. `uptimeSeconds` stops while the
+    /// Mac sleeps, so it stands in only when the continuous clock was not read.
+    static func sinceBoot(_ snapshot: SystemSnapshot) -> Double {
+        if let seconds = snapshot.secondsSinceBoot, seconds.isFinite, seconds >= 0 { return seconds }
+        return snapshot.uptimeSeconds
     }
 }

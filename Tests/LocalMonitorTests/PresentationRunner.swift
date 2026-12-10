@@ -36,6 +36,7 @@ struct PresentationRunner {
         runSystemReadScheduleChecks(check)
         runLoadSamplerEarlyReadChecks(check)
         runHarnessRuleChecks(check)
+        runPanelReviewChecks(check)
         runDesignSystemChecks(check)
         print("UI presentation/model: \(assertions) assertions, \(failures) failures")
         exit(failures == 0 ? 0 : 1)

@@ -64,9 +64,10 @@ private struct CPUSectionView: View {
     var body: some View {
         DSSection(showsRule: false) {
             HoverSectionHeader(L10n.cpuSection, meta: cpu.load.map { [$0] } ?? [], chart: .cpu, hover: hover,
-                               readout: { DSChartHover.readout($0, interval: SamplingPolicy.systemSampleInterval, unit: .percent) }) {
+                               reading: { [cpu] slot in Self.crosshair(cpu, slot: slot).reading },
+                               readout: { [cpu] in ChartTime.readoutItems($0, times: cpu.times, unit: .percent) }) {
                 if cpu.hasCores && cpu.hasHeat {
-                    DSViewToggle(labels: [L10n.coresNow, L10n.coresHistory], selection: state.showsCoreHistory ? 1 : 0) {
+                    DSViewToggle(labels: [L10n.coresNow, cpu.historyLabel], selection: state.showsCoreHistory ? 1 : 0) {
                         state.setCoreHistory($0 == 1)
                     }
                 }
@@ -79,8 +80,8 @@ private struct CPUSectionView: View {
                 DSScopeTrace(samples: cpu.samples, label: L10n.cpuUsageChart)
                     .equatable()
                     .overlay {
-                        HoverOverlay(chart: .cpu, hover: hover) { hovered, onHover in
-                            DSChartCrosshair.scope(samples: cpu.samples, hovered: hovered, onHover: onHover)
+                        HoverOverlay(chart: .cpu, hover: hover) { [cpu] slot, onHover in
+                            Self.crosshair(cpu, slot: slot, onHover: onHover)
                         }
                     }
             }
@@ -105,6 +106,11 @@ private struct CPUSectionView: View {
             }
         }
     }
+
+    static func crosshair(_ cpu: SystemPage.CPU, slot: Int?,
+                          onHover: @escaping (DSChartReading?) -> Void = { _ in }) -> DSChartCrosshair {
+        DSChartCrosshair.scope(samples: cpu.samples, hoveredSlot: slot, onHover: onHover)
+    }
 }
 
 @MainActor
@@ -116,8 +122,10 @@ private struct NetworkSectionView: View {
     var body: some View {
         DSSection {
             HoverSectionHeader(L10n.networkSection, meta: network.meta, chart: .network, hover: hover,
-                               readout: { DSChartHover.readout($0, interval: SamplingPolicy.systemSampleInterval, unit: .rate,
-                                                               prefixes: ["↓", "↑"]) })
+                               reading: { [network] slot in Self.crosshair(network, slot: slot).reading },
+                               readout: { [network] in
+                                   ChartTime.readoutItems($0, times: network.times, unit: .rate, prefixes: ["↓", "↑"])
+                               })
             HStack(alignment: .top, spacing: 8) {
                 DSRateReadout(download: network.downloadNow, upload: network.uploadNow)
                     .equatable()
@@ -125,13 +133,17 @@ private struct NetworkSectionView: View {
                 DSMirrorChart(download: network.download, upload: network.upload)
                     .equatable()
                     .overlay {
-                        HoverOverlay(chart: .network, hover: hover) { hovered, onHover in
-                            DSChartCrosshair.mirror(download: network.download, upload: network.upload,
-                                                    hovered: hovered, onHover: onHover)
+                        HoverOverlay(chart: .network, hover: hover) { [network] slot, onHover in
+                            Self.crosshair(network, slot: slot, onHover: onHover)
                         }
                     }
             }
         }
+    }
+
+    static func crosshair(_ network: SystemPage.Network, slot: Int?,
+                          onHover: @escaping (DSChartReading?) -> Void = { _ in }) -> DSChartCrosshair {
+        DSChartCrosshair.mirror(download: network.download, upload: network.upload, hoveredSlot: slot, onHover: onHover)
     }
 
     private var copyText: String? {

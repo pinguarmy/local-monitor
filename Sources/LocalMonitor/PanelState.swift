@@ -45,22 +45,24 @@ final class PanelUIState: ObservableObject {
     }
 }
 
-/// The sample under the pointer on each chart. A chart's section header swaps its meta for
-/// the read-out of that sample while the pointer is on it.
+/// The plot position under the pointer on each chart. A chart's section header swaps its meta
+/// for the read-out of the sample at that position, rebuilt from the chart's current samples
+/// on every render: a resting pointer follows each new sample (the window shifts under it)
+/// instead of keeping the value it first saw.
 @MainActor
 final class ChartHoverState: ObservableObject {
     enum Chart: Hashable {
         case cpu, memory, network, batteryPower
     }
 
-    @Published private(set) var readings: [Chart: DSChartReading] = [:]
+    @Published private(set) var slots: [Chart: Int] = [:]
 
-    func set(_ chart: Chart, _ reading: DSChartReading?) {
-        guard readings[chart] != reading else { return }
-        readings[chart] = reading
+    func set(_ chart: Chart, slot: Int?) {
+        guard slots[chart] != slot else { return }
+        slots[chart] = slot
     }
 
-    func reading(_ chart: Chart) -> DSChartReading? { readings[chart] }
+    func slot(_ chart: Chart) -> Int? { slots[chart] }
 }
 
 /// The System tab's per-core block: segmented bars now, or the heat strip of the window.
@@ -73,8 +75,30 @@ final class SystemPageState: ObservableObject {
     }
 }
 
+/// The app row under the pointer and the row selected with the keyboard or a treemap click.
+/// A small object of its own: a hover change re-renders the rows, the attribution bar and the
+/// treemap that observe it, not the page that builds the table.
+@MainActor
+final class MemoryHighlightState: ObservableObject {
+    @Published private(set) var hoveredID: String?
+    @Published private(set) var selectedID: String?
+
+    func setHovered(_ id: String?) {
+        if id != hoveredID { hoveredID = id }
+    }
+
+    func select(_ id: String?) {
+        if id != selectedID { selectedID = id }
+    }
+
+    /// The row drawn highlighted: the hovered one, else the selected one.
+    var activeID: String? { hoveredID ?? selectedID }
+}
+
 /// The Memory tab's table and treemap: sort, expansion, keyboard selection, the list | map
-/// toggle and the frozen order while the pointer is over the table.
+/// toggle and the frozen order while the pointer is over the table. It also keeps the last
+/// app list and table it built (not published), so a sample of the system store, which does
+/// not change the process list, does not rebuild them.
 @MainActor
 final class MemoryPageState: ObservableObject {
     enum ViewMode: Int {
@@ -85,13 +109,44 @@ final class MemoryPageState: ObservableObject {
     nonisolated static let freezeLimit: TimeInterval = 6
     @Published private(set) var list = DSProcessListState()
     @Published private(set) var mode = ViewMode.list
-    @Published private(set) var hoveredID: String?
-    @Published private(set) var selectedID: String?
+    let highlight = MemoryHighlightState()
     private var release: DispatchWorkItem?
     private let freezeLimit: TimeInterval
+    private var appsCache: (store: ObjectIdentifier, revision: Int, apps: [DSProcessApp])?
+    private var tableCache: (store: ObjectIdentifier, revision: Int, list: DSProcessListState, content: DSProcessTableContent)?
+    /// How many times the app list and the table were built (the checks count them).
+    private(set) var appBuilds = 0
+    private(set) var tableBuilds = 0
 
     init(freezeLimit: TimeInterval = MemoryPageState.freezeLimit) {
         self.freezeLimit = freezeLimit
+    }
+
+    var hoveredID: String? { highlight.hoveredID }
+    var selectedID: String? { highlight.selectedID }
+
+    /// The rows of the store's current process snapshot, built once per snapshot.
+    func apps(from store: ProcessStore) -> [DSProcessApp] {
+        let key = ObjectIdentifier(store)
+        if let cache = appsCache, cache.store == key, cache.revision == store.revision { return cache.apps }
+        let apps = store.snapshot.map(MemoryPageModel.apps) ?? []
+        appsCache = (store: key, revision: store.revision, apps: apps)
+        appBuilds += 1
+        return apps
+    }
+
+    /// The table of the store's current snapshot in the current sort and expansion, built once
+    /// per snapshot and list state.
+    func table(from store: ProcessStore) -> DSProcessTableContent {
+        let key = ObjectIdentifier(store)
+        if let cache = tableCache, cache.store == key, cache.revision == store.revision, cache.list == list {
+            return cache.content
+        }
+        let content = MemoryPageModel.table(apps: apps(from: store), state: list,
+                                            unreadableCount: store.snapshot?.unreadableProcessCount ?? 0)
+        tableCache = (store: key, revision: store.revision, list: list, content: content)
+        tableBuilds += 1
+        return content
     }
 
     func setMode(_ mode: ViewMode) {
@@ -107,7 +162,7 @@ final class MemoryPageState: ObservableObject {
     }
 
     func setHovered(_ id: String?) {
-        if id != hoveredID { hoveredID = id }
+        highlight.setHovered(id)
     }
 
     /// The pointer entered or left the table. Entering freezes the order for at most
@@ -136,7 +191,7 @@ final class MemoryPageState: ObservableObject {
 
     /// Selects an app (a treemap cell that was clicked).
     func select(_ id: String) {
-        if id != selectedID { selectedID = id }
+        highlight.select(id)
     }
 
     /// ↑ / ↓: moves the selection through the visible app rows.
@@ -145,7 +200,7 @@ final class MemoryPageState: ObservableObject {
         guard !ids.isEmpty else { return }
         let current = selectedID.flatMap { ids.firstIndex(of: $0) }
         let next = current.map { min(ids.count - 1, max(0, $0 + step)) } ?? (step > 0 ? 0 : ids.count - 1)
-        selectedID = ids[next]
+        highlight.select(ids[next])
     }
 
     /// → expands the selected app, ← collapses it.

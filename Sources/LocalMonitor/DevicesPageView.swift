@@ -72,7 +72,7 @@ private struct DeviceBlockView: View, Equatable {
                             .equatable()
                             .copyOnClick("\(device.title) \(percent)%", ui)
                     }
-                    if let state = device.state {
+                    if device.state != nil || device.watts != nil {
                         HStack(spacing: 4) {
                             if device.isCharging {
                                 Image(systemName: "bolt.fill")
@@ -80,7 +80,7 @@ private struct DeviceBlockView: View, Equatable {
                                     .foregroundColor(palette.color(.accent))
                                     .accessibilityHidden(true)
                             }
-                            DSType.text(state, .legendLabel, .ink2, in: palette).dsSingleLine()
+                            stateText(device).dsSingleLine()
                         }
                     }
                 }
@@ -94,5 +94,17 @@ private struct DeviceBlockView: View, Equatable {
         }
         .opacity(device.staleNote == nil ? 1 : 0.55)
         .accessibilityElement(children: .contain)
+    }
+
+    /// The state in words (SF Pro), then the charging power as a number (SF Mono).
+    private func stateText(_ device: DevicesPage.Device) -> Text {
+        let words = device.state.map { DSType.text($0, .legendLabel, .ink2, in: palette) }
+        let watts = device.watts.map { DSType.text($0, .meta, .ink2, in: palette) }
+        switch (words, watts) {
+        case let (words?, watts?): return words + DSType.text(" · ", .legendLabel, .ink2, in: palette) + watts
+        case let (words?, nil): return words
+        case let (nil, watts?): return watts
+        case (nil, nil): return Text(verbatim: "")
+        }
     }
 }

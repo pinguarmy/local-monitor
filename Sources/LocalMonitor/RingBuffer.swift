@@ -71,6 +71,9 @@ extension RingBuffer where Element == MetricSample {
     /// The values oldest first, as the design-system charts take them (nil = gap).
     var values: [Double?] { map { $0.value } }
 
+    /// When each sample was taken, oldest first, aligned with `values`.
+    var timestamps: [Date] { map { $0.timestamp } }
+
     /// Appends `value` as measured: a value that is missing or not finite becomes a gap.
     mutating func record(_ value: Double?, at time: Date) {
         append(MetricSample(timestamp: time, value: value.flatMap { $0.isFinite ? $0 : nil }))

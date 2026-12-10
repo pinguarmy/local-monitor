@@ -46,11 +46,14 @@ struct PowerPageView: View {
             if let history = page.history {
                 DSSection {
                     HoverSectionHeader(L10n.batteryPowerSection, meta: history.meta, chart: .batteryPower, hover: hover,
-                                       readout: { DSChartHover.readout($0, interval: interval, unit: .watts) })
+                                       reading: { [history] slot in
+                                           DSChartCrosshair.signed(samples: history.samples, hoveredSlot: slot, onHover: { _ in }).reading
+                                       },
+                                       readout: { [history] in ChartTime.readoutItems($0, times: history.times, unit: .watts) })
                     DSSignedHistory(samples: history.samples, axis: history.axis).equatable()
                         .overlay {
-                            HoverOverlay(chart: .batteryPower, hover: hover) { hovered, onHover in
-                                DSChartCrosshair.signed(samples: history.samples, hovered: hovered, onHover: onHover)
+                            HoverOverlay(chart: .batteryPower, hover: hover) { [history] slot, onHover in
+                                DSChartCrosshair.signed(samples: history.samples, hoveredSlot: slot, onHover: onHover)
                             }
                         }
                     DSSignedLegend().equatable().padding(.top, 4)

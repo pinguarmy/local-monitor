@@ -12,6 +12,7 @@ import DeviceCore
 /// power), --language en|zh-Hans (`--language` is read by `AppLanguage.launchDefault()`),
 /// --appearance light|dark (of the rendered preview; light by default),
 /// --preview-fixture (render built-in representative data instead of live data),
+/// --memory-view list|map (the Memory tab's "By app" view in the rendered preview),
 /// --menu-bar-metric battery|cpu|cpuGraph|cores|memory|cpuMemory|network|iconOnly (this run
 /// only, never persisted),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
@@ -34,6 +35,14 @@ struct HarnessOptions {
     var previewDark: Bool { value(after: "--appearance") == "dark" }
     /// `--render-preview` uses `PreviewFixtures` instead of live battery, device and system data.
     var previewFixture: Bool { arguments.contains("--preview-fixture") }
+    /// `--memory-view map` renders the Memory tab with the treemap instead of the table.
+    var memoryView: MemoryPageState.ViewMode? {
+        switch value(after: "--memory-view") {
+        case "map": return .map
+        case "list": return .list
+        default: return nil
+        }
+    }
     /// Overrides the stored menu bar choice for this run; unknown values are ignored.
     var menuBarMetric: MenuBarMetric? { value(after: "--menu-bar-metric").flatMap { MenuBarMetric(rawValue: $0) } }
 
@@ -232,7 +241,7 @@ extension AppDelegate {
                                           initialSystem: PreviewFixtures.system, initialHistory: PreviewFixtures.history,
                                           initialProcesses: PreviewFixtures.processes,
                                           initialPowerHistory: PreviewFixtures.powerHistory, extras: PreviewFixtures.extras,
-                                          usesDeviceMonitor: false)
+                                          usesDeviceMonitor: false, previewSampling: true)
             previewMonitor.battery = previewBattery
             previewMonitor.page = page ?? .system
         } else if page != nil || devices != nil {
@@ -241,7 +250,8 @@ extension AppDelegate {
                                           initialHistory: monitor.systemStore.history,
                                           initialProcesses: monitor.processStore.snapshot,
                                           initialPowerHistory: monitor.powerStore.history,
-                                          extras: monitor.extrasStore.readings, usesDeviceMonitor: false)
+                                          extras: monitor.extrasStore.readings, usesDeviceMonitor: false,
+                                          previewSampling: monitor.isSampling)
             // For the Power tab's value: the preview model is never visible, so it starts no battery timer.
             previewMonitor.battery = model
             previewMonitor.page = page ?? .devices
@@ -249,9 +259,11 @@ extension AppDelegate {
             previewBattery = model
             previewMonitor = monitor
         }
+        let pages = PanelPageStates()
+        if let mode = HarnessOptions().memoryView { pages.memory.setMode(mode) }
         let view = NSHostingView(rootView: MonitorPanel(battery: previewBattery, monitor: previewMonitor,
                                                         launchAtLogin: launchAtLogin, menuBar: menuBar, ui: PanelUIState(),
-                                                        pages: PanelPageStates(), togglePin: {}, quit: {})
+                                                        pages: pages, togglePin: {}, quit: {})
             .environment(\.colorScheme, dark ? .dark : .light)
             .background(Color(nsColor: .windowBackgroundColor)))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

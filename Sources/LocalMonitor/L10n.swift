@@ -52,6 +52,9 @@ enum L10n {
     // MARK: App and panel chrome
 
     static var appName: String { tr(en: "Local Monitor", zh: "本机监控") }
+    /// The product name in the panel header: "Local Monitor" in every language, as the
+    /// mockups show it. The spoken sentences keep the localised `appName`.
+    static let productName = "Local Monitor"
     static var panelBadge: String { tr(en: "local · read-only", zh: "本地 · 只读") }
     static var refresh: String { tr(en: "Refresh", zh: "刷新") }
     static var pin: String { tr(en: "Pin", zh: "固定") }
@@ -178,6 +181,7 @@ enum L10n {
     static var thermalTile: String { tr(en: "Thermal", zh: "热状态") }
     static var socTemperatureTile: String { tr(en: "SoC", zh: "芯片温度") }
     static var ssdTemperatureTile: String { "SSD" }
+    static var socAndSSDTile: String { tr(en: "SoC · SSD", zh: "芯片 · 硬盘") }
     static var lowPowerTile: String { tr(en: "Low Power", zh: "低功耗") }
     static var uptimeTile: String { tr(en: "Uptime", zh: "运行时间") }
     static func thermalLevel(_ state: ThermalState) -> String {
@@ -204,11 +208,15 @@ enum L10n {
     static var swapKey: String { tr(en: "swap", zh: "交换") }
     static var compressionKey: String { tr(en: "compression", zh: "压缩比") }
     static var pagesKey: String { tr(en: "pages", zh: "分页") }
-    static var inKey: String { tr(en: "in", zh: "入") }
-    static var outKey: String { tr(en: "out", zh: "出") }
+    static var swapInKey: String { tr(en: "in", zh: "换入") }
+    static var swapOutKey: String { tr(en: "out", zh: "换出") }
+    static var pageInKey: String { tr(en: "in", zh: "页入") }
+    static var pageOutKey: String { tr(en: "out", zh: "页出") }
     static var byKindSection: String { tr(en: "By kind", zh: "按类型") }
     static var byKindNote: String { tr(en: "what the kernel says", zh: "内核统计") }
     static var byAppSection: String { tr(en: "By app", zh: "按应用") }
+    /// The table's bucket when it holds helpers, daemons or command-line tools, not only apps.
+    static var otherProcesses: String { tr(en: "Other processes", zh: "其他进程") }
     static var footprintKey: String { tr(en: "footprint", zh: "占用合计") }
     static var copyName: String { tr(en: "Copy Name", zh: "拷贝名称") }
     static var copyPIDs: String { tr(en: "Copy PIDs", zh: "拷贝进程号") }
@@ -225,17 +233,20 @@ enum L10n {
     static func toFull(_ time: String) -> String { tr(en: "\(time) to full", zh: "\(time) 后充满") }
     static func timeLeft(_ time: String) -> String { tr(en: "\(time) left", zh: "剩余 \(time)") }
     static func windowMinutes(_ minutes: Int) -> String { tr(en: "\(minutes) min", zh: "\(minutes) 分钟") }
+    static func windowHours(_ hours: Int) -> String { tr(en: "\(hours) h", zh: "\(hours) 小时") }
+    static func timeAgo(_ window: String) -> String { "\(DSStrings.minus)\(window)" }
     static func minutesAgo(_ minutes: String) -> String {
         tr(en: "\(DSStrings.minus)\(minutes) min", zh: "\(DSStrings.minus)\(minutes) 分钟")
     }
     static func lastMinutes(_ minutes: Int) -> String { tr(en: "last \(minutes) minutes", zh: "最近 \(minutes) 分钟") }
+    static func lastWindow(_ window: String) -> String { tr(en: "last \(window)", zh: "最近 \(window)") }
     static var nowKey: String { tr(en: "now", zh: "当前") }
     static var capacityRatioKey: String { tr(en: "capacity ratio", zh: "容量比") }
     static var conditionKey: String { tr(en: "condition", zh: "状态") }
     static var cyclesTile: String { tr(en: "Cycles", zh: "循环次数") }
     static var fullChargeTile: String { tr(en: "Full charge", zh: "满充容量") }
     static var designTile: String { tr(en: "Design", zh: "设计容量") }
-    static var reportedMaxTile: String { tr(en: "Reported max", zh: "系统最大") }
+    static var reportedMaxTile: String { tr(en: "Reported max", zh: "最大容量") }
     static var temperatureTile: String { tr(en: "Temperature", zh: "温度") }
     static var voltageTile: String { tr(en: "Voltage", zh: "电压") }
     static var currentTile: String { tr(en: "Current", zh: "电流") }
@@ -299,7 +310,8 @@ enum L10n {
         tr(en: "The interface is available, but no device was detected.", zh: "接口可用，但当前没有检测到设备。")
     }
     static var noDeviceDetail: String {
-        tr(en: "No iPhone or iPad is connected.", zh: "没有检测到已连接的 iPhone 或 iPad。")
+        tr(en: "Connect an iPhone or iPad with a data cable. Devices visible only over Wi-Fi are skipped.",
+           zh: "请用数据线连接 iPhone 或 iPad；仅通过 Wi-Fi 可见的设备不会显示。")
     }
     static var unavailableDetail: String {
         tr(en: "This Mac doesn't provide the interface for reading connected devices.",
@@ -329,7 +341,7 @@ enum L10n {
         }
     }
     static var stepConnectCable: String {
-        tr(en: "Connect the iPhone or iPad with a USB data cable (wireless isn't supported).",
+        tr(en: "Connect the iPhone or iPad with a USB data cable (wireless isn’t supported).",
            zh: "用 USB 数据线连接 iPhone / iPad（不支持无线连接）。")
     }
     static var stepUnlockAndTrustYourself: String {

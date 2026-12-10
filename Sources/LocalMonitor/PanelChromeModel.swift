@@ -23,8 +23,15 @@ struct PanelTabValues: Equatable {
 
 /// Pure rules of the panel chrome: header chip, live state, tab strip and footer.
 enum PanelChromeModel {
+    ///
+    /// `systemLive` and `devicesLive` say whether those reads are running now. A store keeps its
+    /// last snapshot after its tab stops being sampled; that value is not current, so its tab
+    /// shows none (FINAL-SPEC O7) instead of an hours-old CPU % next to a live battery value.
     static func tabValues(system: SystemSnapshot?, carried: DeltaValues, battery: BatterySnapshot?,
-                          devices: DeviceSnapshot?) -> PanelTabValues {
+                          devices: DeviceSnapshot?, systemLive: Bool = true, devicesLive: Bool = true) -> PanelTabValues {
+        let system = systemLive ? system : nil
+        let carried = systemLive ? carried : .none
+        let devices = devicesLive ? devices : nil
         let displayed = SnapshotContinuity.displayed(system, carried: carried)
         let memory = system?.memory.flatMap { memory -> Double? in
             memory.totalBytes > 0 ? Double(memory.usedBytes) / Double(memory.totalBytes) * 100 : nil
@@ -55,20 +62,24 @@ enum PanelChromeModel {
         return facts.logicalCores.map { L10n.coreCount($0) }
     }
 
-    /// The header chip: "Apple M2 · 4P+4E · 8 GB". Parts that were not read are left out.
+    /// The header chip: "Apple M2 · 4P+4E · 8 GB". Parts that were not read are left out. The
+    /// chip name comes from the host summary when there is one, else from the one sysctl
+    /// `MachineFacts` reads.
     static func chip(facts: MachineFacts, host: HostSummary?) -> String? {
-        let parts = [host?.chipName.flatMap { $0.isEmpty ? nil : $0 },
+        let name = host?.chipName.flatMap { $0.isEmpty ? nil : $0 } ?? facts.chipName.flatMap { $0.isEmpty ? nil : $0 }
+        let parts = [name,
                      coreSummary(facts),
                      facts.memoryBytes.map { MonitorFormat.installedMemory($0) }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// What clicking the chip copies: the host's own summary when there is one, else the chip
-    /// with the macOS version.
-    static func copySummary(facts: MachineFacts, host: HostSummary?,
-                            osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString) -> String {
+    /// What clicking the chip copies: the host's own summary when there is one, else the chip,
+    /// "macOS 27.0.1 (25A123)" and the model identifier. `osVersion` replaces the version and
+    /// build text in the checks.
+    static func copySummary(facts: MachineFacts, host: HostSummary?, osVersion: String? = nil) -> String {
         if let text = host?.copyText, !text.isEmpty { return text }
-        return ([chip(facts: facts, host: host)].compactMap { $0 } + ["macOS " + osVersion]).joined(separator: " · ")
+        let os = (osVersion ?? facts.osSummary).map { "macOS " + $0 }
+        return [chip(facts: facts, host: host), os, facts.modelIdentifier].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The reads behind the visible tab, as the header says them; nil when nothing reads on a

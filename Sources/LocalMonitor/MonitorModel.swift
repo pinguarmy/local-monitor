@@ -101,6 +101,11 @@ final class MonitorModel: ObservableObject {
     private var generation = 0
     private(set) var systemReadCount = 0
     private(set) var deviceReadCount = 0
+    /// System sampling sessions started (each resets the reader's baselines and starts the
+    /// history's next segment after a gap); a switch between System and Memory starts none.
+    private(set) var systemSessionCount = 0
+    /// A preview's model is never visible: its tab values show whatever it was seeded with.
+    private let isPreview: Bool
 
     /// `initial…` values seed preview renders without starting any reads. `systemRead`,
     /// `processRead` and `devices` replace the readers in tests; the first two are called on
@@ -110,7 +115,7 @@ final class MonitorModel: ObservableObject {
          initialHistory: SystemHistory? = nil, initialProcesses: ProcessSnapshot? = nil,
          initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
-         devices: DeviceSource? = nil, usesDeviceMonitor: Bool = true) {
+         devices: DeviceSource? = nil, usesDeviceMonitor: Bool = true, previewSampling: Bool? = nil) {
         reader = SerialSystemReader(read: systemRead)
         systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
@@ -120,6 +125,10 @@ final class MonitorModel: ObservableObject {
         tabValues = TabValuesStore()
         processes = ProcessSampler(store: processStore, read: processRead)
         devicesSource = devices ?? (usesDeviceMonitor ? DeviceMonitor() : nil)
+        // `previewSampling` marks a preview: its header shows that state ("live · 2 s" for a
+        // fixture) although the model never reads.
+        isPreview = previewSampling != nil
+        if let previewSampling { systemStore.setSampling(previewSampling) }
         updateTabValues()
     }
 
@@ -147,7 +156,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func pageChanged() {
-        configureSampling()
+        configureSampling(pageChange: true)
     }
 
     /// Selects a tab (strip, ⌘1…⌘4, the System tab's memory line).
@@ -157,26 +166,43 @@ final class MonitorModel: ObservableObject {
         pageChanged()
     }
 
-    private func configureSampling() {
+    private func configureSampling(pageChange: Bool = false) {
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         // Assigning an unchanged value would still re-evaluate the panel chrome.
         if lowPower != self.lowPower { self.lowPower = lowPower }
-        configureSystemSampling()
+        configureSystemSampling(pageChange: pageChange)
         configureBatteryTimer()
         configureDevices()
+        // A tab that stopped being sampled drops its value from the strip.
+        updateTabValues()
     }
 
     // MARK: System and processes
 
-    private func configureSystemSampling() {
+    /// Starts, stops or keeps the system sampling session. A switch between System and Memory
+    /// keeps it: both tabs read the same reader at the same interval, so the timer, the
+    /// baselines and the history segment carry on, and only the process cadence follows the
+    /// tab (every tick on Memory, every third on System). Restarting there would reset the
+    /// baselines, add a gap and a sample without rates to every trace, and take the early
+    /// reads again, on every ⌘1 / ⌘2.
+    private func configureSystemSampling(pageChange: Bool = false) {
+        let next = SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page,
+                                                 isSleeping: sleeping, lowPower: lowPower)
+        if pageChange, let next, next == systemInterval, timer != nil {
+            if SamplingPolicy.processTickDivisor(page: page) != nil {
+                if !processes.isActive { processes.read() }
+            } else {
+                processes.stop()
+            }
+            return
+        }
         timer?.invalidate()
         timer = nil
         cancelOneShotReads()
         generation += 1
         lastReadAt = nil
         tickCount = 0
-        let interval = SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page,
-            isSleeping: sleeping, lowPower: lowPower)
+        let interval = next
         systemInterval = interval
         systemStore.setSampling(interval != nil)
         guard let interval else {
@@ -184,6 +210,7 @@ final class MonitorModel: ObservableObject {
             processes.stop()
             return
         }
+        systemSessionCount += 1
         // Enqueued before the next read. A read already in flight finishes first on the same
         // serial queue; its result carries the old generation and is discarded. The early
         // reads are scheduled when the session's first snapshot is back (`scheduleEarlyReads`).
@@ -330,7 +357,7 @@ final class MonitorModel: ObservableObject {
     }
 
     private func batteryPublished(_ snapshot: BatterySnapshot) {
-        if batteryTimer != nil { powerStore.record(snapshot) }
+        if let batteryTimer { powerStore.record(snapshot, minimumSpacing: batteryTimer.timeInterval / 2) }
         updateTabValues(battery: snapshot)
     }
 
@@ -431,7 +458,8 @@ final class MonitorModel: ObservableObject {
     private func updateTabValues(battery snapshot: BatterySnapshot? = nil) {
         tabValues.update(PanelChromeModel.tabValues(
             system: systemStore.snapshot, carried: systemStore.carried,
-            battery: snapshot ?? battery?.snapshot, devices: deviceStore.snapshot))
+            battery: snapshot ?? battery?.snapshot, devices: deviceStore.snapshot,
+            systemLive: isPreview || systemInterval != nil, devicesLive: isPreview || devicesMonitored))
     }
 
     func stop() { updateVisibility(false) }

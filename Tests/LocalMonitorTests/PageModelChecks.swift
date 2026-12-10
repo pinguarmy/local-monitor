@@ -278,7 +278,9 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
     check(SystemPageModel.pressureLevel(.critical) == 3, "pressure levels")
 
     // Disk: the startup volume first, at most three, the rest counted.
-    func volume(_ name: String, root: Bool = false, total: UInt64 = 100 * gib, available: UInt64 = 40 * gib) -> VolumeStats {
+    // Decimal gigabytes, as Finder states volume sizes.
+    func volume(_ name: String, root: Bool = false, total: UInt64 = 100_000_000_000,
+                available: UInt64 = 40_000_000_000) -> VolumeStats {
         VolumeStats(name: name, fileSystem: "apfs", totalBytes: total, freeBytes: available, availableBytes: available,
                     isRoot: root, isRemovable: !root)
     }
@@ -287,7 +289,7 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
                           network: many.network, thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: 60,
                           limitations: [],
                           volumes: [volume("Backup"), volume("Macintosh HD", root: true), volume("Card"), volume("Stick"),
-                                    volume("Full", available: 200 * gib)])
+                                    volume("Full", available: 200_000_000_000)])
     let disk = SystemPageModel.disk(many)
     check(disk?.volumes.map { $0.name } == ["Macintosh HD", "Backup", "Card"] && disk?.moreVolumes == 2,
           "root volume first, three shown, the rest counted")
@@ -312,8 +314,8 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
 
     // Tiles: thermal, temperatures, low power, uptime; unknown and invalid values hidden.
     let tiles = SystemPageModel.tiles(PreviewFixtures.system, temperatures: PreviewFixtures.extras.temperatures)
-    check(tiles.map { $0.label } == [L10n.thermalTile, L10n.socTemperatureTile, L10n.ssdTemperatureTile, L10n.lowPowerTile,
-                                     L10n.uptimeTile], "fixture: five tiles in order")
+    check(tiles.map { $0.label } == [L10n.thermalTile, L10n.socTemperatureTile, L10n.ssdTemperatureTile, L10n.uptimeTile],
+          "fixture: four tiles in one row; Low Power is off and has no tile")
     let bareTiles = SystemPageModel.tiles(SystemSnapshot(timestamp: Date(), cpu: nil, gpu: nil, memory: nil, disk: nil,
                                                          network: nil, thermalState: .unknown, isLowPowerModeEnabled: true,
                                                          uptimeSeconds: .nan, limitations: []), temperatures: nil)
@@ -342,7 +344,7 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
             && fixture.cpu?.top.count == 3, "fixture CPU with cores, heat map and top processes")
     check(fixture.memory?.composition != nil && fixture.memory?.top.count == 3 && fixture.memory?.meta.count == 2,
           "fixture memory")
-    check(fixture.network != nil && fixture.gpu?.showsMatrix == true && fixture.disk?.read != nil && fixture.tiles.count == 5,
+    check(fixture.network != nil && fixture.gpu?.showsMatrix == true && fixture.disk?.read != nil && fixture.tiles.count == 4,
           "fixture network, GPU, disk and tiles")
 }
 
@@ -443,13 +445,12 @@ private func runPanelStateChecks(_ check: (Bool, String) -> Void) {
     let hover = ChartHoverState()
     var hoverChanges = 0
     let observer = hover.objectWillChange.sink { hoverChanges += 1 }
-    let reading = DSChartReading(index: 3, samplesAgo: 2, values: [12])
-    hover.set(.cpu, reading)
-    hover.set(.cpu, reading)
-    check(hover.reading(.cpu) == reading && hover.reading(.network) == nil && hoverChanges == 1,
-          "a hover read-out per chart, published only on change")
-    hover.set(.cpu, nil)
-    check(hover.reading(.cpu) == nil, "leaving the chart clears its read-out")
+    hover.set(.cpu, slot: 41)
+    hover.set(.cpu, slot: 41)
+    check(hover.slot(.cpu) == 41 && hover.slot(.network) == nil && hoverChanges == 1,
+          "a hovered plot position per chart, published only on change")
+    hover.set(.cpu, slot: nil)
+    check(hover.slot(.cpu) == nil, "leaving the chart clears it")
     observer.cancel()
 
     // Frozen order: frozen while the pointer is over the table, released on exit or after the limit.

@@ -68,7 +68,8 @@ enum PreviewFixtures {
                                 activity: MemoryActivity(pageInsPerSecond: 12, pageOutsPerSecond: 0, swapInsPerSecond: 0.4,
                                                          swapOutsPerSecond: 0, compressionsPerSecond: 40,
                                                          decompressionsPerSecond: 25, intervalSeconds: 2)),
-            disk: DiskStats(totalBytes: 245 * gib, freeBytes: 63 * gib, availableBytes: 63 * gib),
+            // Volume sizes in decimal gigabytes, as Finder states them: "182 / 245 GB".
+            disk: DiskStats(totalBytes: 245_000_000_000, freeBytes: 63_000_000_000, availableBytes: 63_000_000_000),
             network: NetworkStats(receivedBytes: 1884 * mib, sentBytes: 236 * mib, downloadBytesPerSecond: 2_527_000,
                                   uploadBytesPerSecond: 188_000, intervalSeconds: 2,
                                   interfaces: [NetworkInterfaceStats(name: "en0", kind: .wifi, receivedBytes: 1884 * mib,
@@ -76,8 +77,10 @@ enum PreviewFixtures {
                                                                      uploadBytesPerSecond: 188_000)]),
             thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: 3 * 86_400 + 4 * 3600 + 12 * 60,
             limitations: [],
-            volumes: [VolumeStats(name: "Macintosh HD", fileSystem: "apfs", totalBytes: 245 * gib, freeBytes: 63 * gib,
-                                  availableBytes: 63 * gib, isRoot: true, isRemovable: false)],
+            // Awake 3 d 04 h, booted 5 d 02 h ago: the tile shows the time since boot.
+            secondsSinceBoot: 5 * 86_400 + 2 * 3600 + 47 * 60,
+            volumes: [VolumeStats(name: "Macintosh HD", fileSystem: "apfs", totalBytes: 245_000_000_000,
+                                  freeBytes: 63_000_000_000, availableBytes: 63_000_000_000, isRoot: true, isRemovable: false)],
             diskIO: DiskIOStats(readBytes: 40 * gib, writtenBytes: 12 * gib, readBytesPerSecond: 13_000_000,
                                 writeBytesPerSecond: 3_250_000, intervalSeconds: 2))
     }

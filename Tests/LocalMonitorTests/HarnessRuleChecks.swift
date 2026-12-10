@@ -19,6 +19,10 @@ func runHarnessRuleChecks(_ check: (Bool, String) -> Void) {
 
     check(HarnessOptions(arguments: ["app", "--hover-test", "20"]).hoverTestSeconds == 20
             && HarnessOptions(arguments: ["app", "--hover-test", "900"]).hoverTestSeconds == 120, "hover test window, capped")
+    check(HarnessOptions(arguments: ["app", "--memory-view", "map"]).memoryView == .map
+            && HarnessOptions(arguments: ["app", "--memory-view", "list"]).memoryView == .list
+            && HarnessOptions(arguments: ["app", "--memory-view", "tiles"]).memoryView == nil
+            && HarnessOptions(arguments: ["app"]).memoryView == nil, "--memory-view parsed")
     check(HarnessOptions(arguments: ["app"]).hoverTestSeconds == nil
             && HarnessOptions(arguments: ["app", "--hover-test"]).hoverTestSeconds == nil
             && HarnessOptions(arguments: ["app", "--hover-test", "0"]).hoverTestSeconds == nil

@@ -21,6 +21,8 @@ struct PowerPage: Equatable {
 
     struct History: Equatable {
         var samples: [Double?]
+        /// When each sample was taken, for the hover read-out.
+        var times: [Date]
         var axis: DSTimeAxis
         var meta: [DSMetaItem]
     }
@@ -80,14 +82,17 @@ enum PowerPageModel {
         let batteryWatts = battery.powerWatts.flatMap { $0.isFinite ? $0 : nil }
         page.flow = flow(adapter: onBattery ? nil : battery.adapterWatts.flatMap { $0 > 0 ? Double($0) : nil },
                          system: systemWatts, battery: batteryWatts, onBattery: onBattery, updatedAt: systemPower?.updatedAt)
-        let samples = history.values
+        let samples = ChartTime.display(history.values)
         if samples.contains(where: { $0 != nil }) {
-            let axis = timeAxis(capacity: history.capacity, interval: historyInterval)
-            var meta: [DSMetaItem] = [.note(L10n.windowMinutes(windowMinutes(history.capacity, historyInterval))), .note("W")]
+            let times = history.timestamps
+            let axis = timeAxis(capacity: history.capacity, interval: historyInterval, times: times)
+            let window = MonitorFormat.window(seconds: ChartTime.windowSeconds(times: times, capacity: history.capacity,
+                                                                               interval: historyInterval))
+            var meta: [DSMetaItem] = (window.map { [DSMetaItem.note($0)] } ?? []) + [.note("W")]
             if let now = batteryWatts.flatMap(DSFormat.signedWatts) {
                 meta.append(DSMetaItem(key: L10n.nowKey, values: [.init(text: now + " W", strong: true)]))
             }
-            page.history = PowerPage.History(samples: samples, axis: axis, meta: meta)
+            page.history = PowerPage.History(samples: samples, times: times, axis: axis, meta: meta)
         }
         page.health = health(battery)
         var electrical: [DSTile] = []
@@ -105,7 +110,9 @@ enum PowerPageModel {
             electrical.append(DSTile(label: L10n.powerTile, value: .number(value, unit: "W")))
         }
         page.electrical = electrical
-        if !electrical.isEmpty { page.electricalMeta = [.note(L10n.updated(MonitorFormat.clock(battery.timestamp)))] }
+        // "updated hh:mm:ss" once per page: not again when the flow above already says that time.
+        let electricalUpdated = DSMetaItem.note(L10n.updated(MonitorFormat.clock(battery.timestamp)))
+        if !electrical.isEmpty, page.flow?.meta.contains(electricalUpdated) != true { page.electricalMeta = [electricalUpdated] }
         if !battery.readErrors.isEmpty { page.notes.append(L10n.batteryPartialReadWarning) }
         var footnote: [String] = []
         if batteryWatts != nil { footnote.append(L10n.batteryPowerFootnote) }
@@ -119,9 +126,18 @@ enum PowerPageModel {
     }
 
     /// The axis of the battery power history: its window follows the refresh interval
-    /// (60 samples at 5 s are 5 minutes).
-    static func timeAxis(capacity: Int, interval: TimeInterval) -> DSTimeAxis {
+    /// (60 samples at 5 s are 5 minutes). With `times`, the samples' own timestamps decide:
+    /// when they span longer than that (the tab was left and reopened, Low Power Mode) the
+    /// left label says the real span and the middle label is left out, because the samples
+    /// are no longer evenly spaced and the middle of the plot is not half of it.
+    static func timeAxis(capacity: Int, interval: TimeInterval, times: [Date] = []) -> DSTimeAxis {
         let minutes = windowMinutes(capacity, interval)
+        guard times.isEmpty || ChartTime.isRegular(times: times, interval: interval) else {
+            let seconds = ChartTime.windowSeconds(times: times, capacity: capacity, interval: interval)
+            let window = MonitorFormat.window(seconds: seconds) ?? L10n.windowMinutes(minutes)
+            return DSTimeAxis(labels: [L10n.timeAgo(window), DSStrings.axisNow],
+                              spokenWindow: L10n.lastWindow(window))
+        }
         let half = Double(minutes) / 2
         let halfText = half == half.rounded() ? String(format: "%.0f", half) : String(format: "%.1f", half)
         return DSTimeAxis(labels: [L10n.minutesAgo("\(minutes)"), L10n.minutesAgo(halfText), DSStrings.axisNow],

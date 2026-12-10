@@ -49,27 +49,33 @@ struct CopyTileRow: View, Equatable {
 
 /// A header whose meta is replaced by the read-out of the hovered sample. Observes only the
 /// hover state, so pointer movement re-evaluates this row and the crosshair, nothing else.
+/// The read-out is rebuilt from the stored plot position and the chart's current samples on
+/// every render (`reading`), so it follows each new sample under a resting pointer.
 struct HoverSectionHeader<Accessory: View>: View {
     let label: String
     let meta: [DSMetaItem]
     let chart: ChartHoverState.Chart
-    let readout: (DSChartReading) -> String
+    /// The reading at a plot position of the chart's current window.
+    let reading: (Int) -> DSChartReading?
+    let readout: (DSChartReading) -> [DSMetaItem]
     @ObservedObject var hover: ChartHoverState
     let accessory: Accessory
 
     init(_ label: String, meta: [DSMetaItem], chart: ChartHoverState.Chart, hover: ChartHoverState,
-         readout: @escaping (DSChartReading) -> String, @ViewBuilder accessory: () -> Accessory) {
+         reading: @escaping (Int) -> DSChartReading?, readout: @escaping (DSChartReading) -> [DSMetaItem],
+         @ViewBuilder accessory: () -> Accessory) {
         self.label = label
         self.meta = meta
         self.chart = chart
         self.hover = hover
+        self.reading = reading
         self.readout = readout
         self.accessory = accessory()
     }
 
     var body: some View {
-        if let reading = hover.reading(chart) {
-            DSSectionHeader(label, meta: [.reading(nil, readout(reading), strong: true)]) { accessory }
+        if let slot = hover.slot(chart), let current = reading(slot) {
+            DSSectionHeader(label, meta: readout(current)) { accessory }
         } else {
             DSSectionHeader(label, meta: meta) { accessory }
         }
@@ -78,20 +84,21 @@ struct HoverSectionHeader<Accessory: View>: View {
 
 extension HoverSectionHeader where Accessory == EmptyView {
     init(_ label: String, meta: [DSMetaItem], chart: ChartHoverState.Chart, hover: ChartHoverState,
-         readout: @escaping (DSChartReading) -> String) {
-        self.init(label, meta: meta, chart: chart, hover: hover, readout: readout) { EmptyView() }
+         reading: @escaping (Int) -> DSChartReading?, readout: @escaping (DSChartReading) -> [DSMetaItem]) {
+        self.init(label, meta: meta, chart: chart, hover: hover, reading: reading, readout: readout) { EmptyView() }
     }
 }
 
 /// The crosshair overlay of one chart, observing the hover state so the chart itself (an
-/// Equatable view keyed on its samples) is not re-evaluated while the pointer moves.
+/// Equatable view keyed on its samples) is not re-evaluated while the pointer moves. It stores
+/// the hovered plot position, never the reading.
 struct HoverOverlay: View {
     let chart: ChartHoverState.Chart
     @ObservedObject var hover: ChartHoverState
-    let make: (_ hovered: Int?, _ onHover: @escaping (DSChartReading?) -> Void) -> DSChartCrosshair
+    let make: (_ hoveredSlot: Int?, _ onHover: @escaping (DSChartReading?) -> Void) -> DSChartCrosshair
 
     var body: some View {
-        make(hover.reading(chart)?.index) { [hover, chart] reading in hover.set(chart, reading) }
+        make(hover.slot(chart)) { [hover, chart] reading in hover.set(chart, slot: reading?.slot) }
     }
 }
 
@@ -117,7 +124,7 @@ struct PageStatement: View, Equatable {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             DSType.text("\(index + 1)", .meta, .ink3, in: palette).frame(width: 10, alignment: .trailing)
-                            DSType.text(step, .name, .ink1, in: palette).fixedSize(horizontal: false, vertical: true)
+                            stepText(step)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -126,5 +133,43 @@ struct PageStatement: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A step that names a key ("Press ⌘R to read again.") draws the key as a keycap, the
+    /// same as the footer's; other steps are plain text that wraps.
+    @ViewBuilder
+    private func stepText(_ step: String) -> some View {
+        if let parts = KeycapText.split(step) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if !parts.before.isEmpty { DSType.text(parts.before, .name, .ink1, in: palette).dsSingleLine() }
+                DSType.text(parts.key, .keycap, .ink2, in: palette)
+                    .dsSingleLine()
+                    .padding(.horizontal, 5)
+                    .frame(height: 16)
+                    .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(palette.color(.rule), lineWidth: 1))
+                if !parts.after.isEmpty { DSType.text(parts.after, .name, .ink1, in: palette).dsSingleLine() }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: step))
+        } else {
+            DSType.text(step, .name, .ink1, in: palette).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Finds the key a sentence names, so it can be drawn as a keycap.
+enum KeycapText {
+    static let keys = ["⌘R"]
+
+    /// The text before the key (trailing space removed), the key, and the text after it
+    /// (leading space removed); nil when the sentence names no key.
+    static func split(_ text: String) -> (before: String, key: String, after: String)? {
+        for key in keys {
+            guard let range = text.range(of: key) else { continue }
+            let before = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let after = String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            return (before, key, after)
+        }
+        return nil
     }
 }

@@ -13,6 +13,7 @@ struct MemoryPage: Equatable {
         /// Swap and page traffic per second, only the parts that are not zero.
         var activity: [DSMetaItem]
         var samples: [Double?]
+        var times: [Date]
         var totalBytes: Double?
     }
 
@@ -32,13 +33,20 @@ enum MemoryPageModel {
     static let treemapLimit = 12
 
     static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?) -> MemoryPage {
+        make(snapshot: snapshot, history: history, processes: processes, apps: processes.map { MemoryPageModel.apps($0) } ?? [])
+    }
+
+    /// The same with the app rows already built from `processes` (the view keeps them per
+    /// process snapshot, see `MemoryPageState.apps(from:)`).
+    static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?,
+                     apps: [DSProcessApp]) -> MemoryPage {
         var page = MemoryPage.empty
         if let memory = snapshot?.memory {
             page.header = header(memory, history: history)
             page.composition = SystemPageModel.composition(memory)
         }
         if let processes {
-            page.apps = apps(processes)
+            page.apps = apps
             page.unreadableCount = processes.unreadableProcessCount
             page.readableBytes = processes.readableFootprintBytes > 0 ? Double(processes.readableFootprintBytes) : nil
         }
@@ -68,7 +76,8 @@ enum MemoryPageModel {
         }
         activityItems += activity(memory.activity)
         return MemoryPage.Header(value: DSFormat.gigabytes(used), sub: sub, meta: meta,
-                                 activity: activityItems, samples: history.memoryUsedBytes.values,
+                                 activity: activityItems, samples: ChartTime.display(history.memoryUsedBytes.values),
+                                 times: history.memoryUsedBytes.timestamps,
                                  totalBytes: total)
     }
 
@@ -80,19 +89,32 @@ enum MemoryPageModel {
             return (value >= 10 ? String(format: "%.0f", value) : String(format: "%.1f", value)) + "/s"
         }
         var items: [DSMetaItem] = []
-        let swap = [(L10n.inKey, rate(activity.swapInsPerSecond)), (L10n.outKey, rate(activity.swapOutsPerSecond))]
+        let swap = [(L10n.swapInKey, rate(activity.swapInsPerSecond)), (L10n.swapOutKey, rate(activity.swapOutsPerSecond))]
             .compactMap { pair in pair.1.map { pair.0 + " " + $0 } }
         if !swap.isEmpty { items.append(DSMetaItem(key: L10n.swapKey, values: swap.map { .init(text: $0) })) }
-        let pages = [(L10n.inKey, rate(activity.pageInsPerSecond)), (L10n.outKey, rate(activity.pageOutsPerSecond))]
+        let pages = [(L10n.pageInKey, rate(activity.pageInsPerSecond)), (L10n.pageOutKey, rate(activity.pageOutsPerSecond))]
             .compactMap { pair in pair.1.map { pair.0 + " " + $0 } }
         if !pages.isEmpty { items.append(DSMetaItem(key: L10n.pagesKey, values: pages.map { .init(text: $0) })) }
         return items
+    }
+
+    /// Whether a process group of the reader is an app ("app:<bundle id>") rather than an
+    /// executable ("exe:<name>": a helper, daemon, agent or command-line tool).
+    static func isApp(_ id: String) -> Bool { id.hasPrefix("app:") }
+
+    /// The name a row shows. An executable named in reverse DNS drops a leading "com.apple."
+    /// ("WebKit.WebContent"), so it fits the name column; ids and copied names keep it.
+    static func displayName(_ name: String, isApp: Bool) -> String {
+        let prefix = "com.apple."
+        guard !isApp, name.hasPrefix(prefix), name.count > prefix.count else { return name }
+        return String(name.dropFirst(prefix.count))
     }
 
     /// One `DSProcessApp` per group of the snapshot; its members are folded by name into the
     /// rows shown when the app is expanded ("Renderer × 12").
     static func apps(_ snapshot: ProcessSnapshot) -> [DSProcessApp] {
         snapshot.groups.map { group in
+            let groupIsApp = isApp(group.id)
             var byName: [String: DSProcessGroup] = [:]
             var order: [String] = []
             for entry in group.processes {
@@ -103,15 +125,76 @@ enum MemoryPageModel {
                     byName[entry.name] = existing
                 } else {
                     order.append(entry.name)
-                    byName[entry.name] = DSProcessGroup(id: entry.name, name: entry.name, count: 1, cpuPercent: entry.cpuPercent,
+                    byName[entry.name] = DSProcessGroup(id: entry.name, name: displayName(entry.name, isApp: false), count: 1,
+                                                        cpuPercent: entry.cpuPercent,
                                                         memoryBytes: Double(entry.footprintBytes))
                 }
             }
             // A single process named like its app adds nothing when expanded.
             let groups = order.compactMap { byName[$0] }
             let disclosed = groups.count == 1 && groups[0].count == 1 ? [] : groups
-            return DSProcessApp(id: group.id, name: group.name, processCount: group.processCount,
+            return DSProcessApp(id: group.id, name: displayName(group.name, isApp: groupIsApp), processCount: group.processCount,
                                 cpuPercent: group.cpuPercent, memoryBytes: Double(group.footprintBytes), groups: disclosed)
+        }
+    }
+
+    /// The table for one sample: `DSProcessList.content` with two corrections of this page.
+    ///
+    /// - Bars are scaled to the largest listed row (FINAL-SPEC O1), not to the bucket: on a
+    ///   real Mac "Other" holds a few hundred groups and outweighs any app several times over,
+    ///   which would shrink every app bar to a sliver. The bucket's bar is clamped at full
+    ///   width; it is a remainder, not a peer.
+    /// - The bucket is "Other processes" as soon as it holds an executable group, which on a
+    ///   real Mac it always does; "Other apps" only when it holds apps alone.
+    static func table(apps: [DSProcessApp], state: DSProcessListState, unreadableCount: Int) -> DSProcessTableContent {
+        var content = DSProcessList.content(apps: apps, state: state, unreadableCount: unreadableCount)
+        func fraction(_ bytes: Double?, _ scale: Double) -> Double? {
+            guard let bytes, bytes.isFinite, scale > 0 else { return nil }
+            return min(1, max(0, bytes / scale))
+        }
+        if let scale = content.rows.filter({ $0.kind == .app }).compactMap({ $0.memoryBytes }).filter({ $0.isFinite }).max(),
+           scale > 0 {
+            for index in content.rows.indices {
+                content.rows[index].barFraction = fraction(content.rows[index].memoryBytes, scale)
+            }
+            if let other = content.other {
+                content.other?.barFraction = fraction(other.memoryBytes, scale)
+            }
+        }
+        if content.other != nil {
+            let listed = Set(content.rows.filter { $0.kind == .app }.map { $0.id })
+            if apps.contains(where: { !listed.contains($0.id) && !isApp($0.id) }) {
+                content.other?.name = L10n.otherProcesses
+            }
+        }
+        return content
+    }
+
+    /// What a row's context menu copies: the row's own name and the PIDs behind that row. An
+    /// app row copies the app's name and every PID of the app; a process-group row ("Renderer
+    /// × 12") copies its process name and only the PIDs of the processes with that name.
+    struct CopyTarget: Equatable {
+        var name: String
+        var pids: [Int32]
+        /// The app's estimated power, for an app row.
+        var watts: Double?
+    }
+
+    static func copyTarget(rowID: String, kind: DSProcessRow.Kind, snapshot: ProcessSnapshot?) -> CopyTarget? {
+        guard let snapshot else { return nil }
+        switch kind {
+        case .app:
+            guard let group = snapshot.groups.first(where: { $0.id == rowID }) else { return nil }
+            return CopyTarget(name: group.name, pids: group.processes.map { $0.pid }, watts: group.powerWatts)
+        case .group:
+            for group in snapshot.groups where rowID.hasPrefix(group.id + "/") {
+                let name = String(rowID.dropFirst(group.id.count + 1))
+                let pids = group.processes.filter { $0.name == name }.map { $0.pid }
+                if !pids.isEmpty { return CopyTarget(name: name, pids: pids, watts: nil) }
+            }
+            return nil
+        case .groupMore, .other:
+            return nil
         }
     }
 

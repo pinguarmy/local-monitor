@@ -59,6 +59,8 @@ jobs:
               "$app" --smoke-test --language "$language" --preview-page "$page" --preview-fixture --render-preview ".build/previews/$page-sample-$language.png"
               "$app" --smoke-test --language "$language" --preview-page "$page" --preview-fixture --appearance dark --render-preview ".build/previews/$page-sample-$language-dark.png"
             done
+            # The Memory tab's treemap view.
+            "$app" --smoke-test --language "$language" --preview-page memory --preview-fixture --memory-view map --render-preview ".build/previews/memory-map-sample-$language.png"
           done
           # Every tab as this runner really reports it, including the empty states.
           for page in system memory power devices; do

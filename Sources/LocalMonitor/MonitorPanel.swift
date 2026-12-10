@@ -102,7 +102,7 @@ private struct PanelHeader: View {
     var body: some View {
         let host = extras.readings.host
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            DSType.text(L10n.appName, .deviceName, .ink1, in: palette)
+            DSType.text(L10n.productName, .deviceName, .ink1, in: palette)
                 .dsSingleLine()
                 .accessibilityAddTraits(.isHeader)
             if let chip = PanelChromeModel.chip(facts: .current, host: host) {

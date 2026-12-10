@@ -4,6 +4,11 @@ import SystemCore
 
 /// Memory tab: used memory with its trace, the kernel's composition ("By kind"), the readable
 /// footprints per app ("By app") and the process table or its treemap.
+///
+/// The app rows and the table are built once per process snapshot (and sort or expansion
+/// change) and kept in `MemoryPageState`, so a system sample, which re-evaluates this view,
+/// does not fold and sort a few hundred processes again. Hover and keyboard selection live in
+/// `MemoryHighlightState`, observed only by the rows, the attribution bar and the treemap.
 @MainActor
 struct MemoryPageView: View {
     @ObservedObject var store: SystemStore
@@ -12,9 +17,16 @@ struct MemoryPageView: View {
     let hover: ChartHoverState
     let ui: PanelUIState
 
+    /// The treemap's size: what is left of the 550 pt viewport under the header, the "By
+    /// kind" bar and the "By app" header, with room for a three-line caption in both
+    /// languages (checked in `runMemoryLayoutChecks`).
+    static let treemapSize = CGSize(width: DSGrid.column, height: 250)
+
     var body: some View {
-        let page = MemoryPageModel.make(snapshot: store.snapshot, history: store.history, processes: processes.snapshot)
-        let content = DSProcessList.content(apps: page.apps, state: state.list, unreadableCount: page.unreadableCount)
+        let apps = state.apps(from: processes)
+        let page = MemoryPageModel.make(snapshot: store.snapshot, history: store.history, processes: processes.snapshot,
+                                        apps: apps)
+        let content = state.table(from: processes)
         VStack(alignment: .leading, spacing: 0) {
             if let header = page.header {
                 MemoryHeaderView(header: header, hover: hover, ui: ui)
@@ -35,8 +47,7 @@ struct MemoryPageView: View {
                         }
                         .padding(.top, page.composition == nil ? 0 : 12)
                         if state.mode == .list {
-                            DSAttributionBar(apps: content.listedBytes, other: content.otherBytes,
-                                             highlighted: highlightedIndex(content)).equatable()
+                            AttributionBarHost(content: content, highlight: state.highlight)
                         }
                     }
                 }
@@ -45,18 +56,9 @@ struct MemoryPageView: View {
                 DSSection {
                     switch state.mode {
                     case .list:
-                        ProcessTableView(content: content, apps: page.apps, state: state, ui: ui,
-                                         snapshot: processes.snapshot)
+                        ProcessTableView(content: content, apps: apps, state: state, ui: ui, processes: processes)
                     case .map:
-                        DSTreemapPanel(items: MemoryPageModel.treemapItems(page.apps),
-                                       size: CGSize(width: DSGrid.column, height: 300),
-                                       hoveredID: state.hoveredID,
-                                       onHover: { state.setHovered($0) },
-                                       onSelect: { id in
-                                           guard id != DSProcessList.otherID else { return }
-                                           state.select(id)
-                                           state.setMode(.list)
-                                       })
+                        TreemapHost(items: MemoryPageModel.treemapItems(apps), state: state, highlight: state.highlight)
                         DSCaption(text: content.footnote ?? DSStrings.footprintNote).padding(.top, 6)
                     }
                 }
@@ -68,11 +70,40 @@ struct MemoryPageView: View {
         guard let bytes = page.readableBytes, let total = MonitorFormat.bytes(bytes) else { return [] }
         return [.reading(L10n.footprintKey, total)]
     }
+}
 
-    /// The attribution segment of the hovered app row stays at full opacity.
-    private func highlightedIndex(_ content: DSProcessTableContent) -> Int? {
-        guard let id = state.hoveredID ?? state.selectedID else { return nil }
+/// The attribution bar; the segment of the hovered or selected app stays at full opacity.
+@MainActor
+private struct AttributionBarHost: View {
+    let content: DSProcessTableContent
+    @ObservedObject var highlight: MemoryHighlightState
+
+    var body: some View {
+        DSAttributionBar(apps: content.listedBytes, other: content.otherBytes, highlighted: highlightedIndex).equatable()
+    }
+
+    private var highlightedIndex: Int? {
+        guard let id = highlight.activeID else { return nil }
         return content.rows.first { $0.id == id && $0.kind == .app }?.appIndex
+    }
+}
+
+/// The treemap with the hover outline of the highlighted app.
+@MainActor
+private struct TreemapHost: View {
+    let items: [DSTreemapItem]
+    let state: MemoryPageState
+    @ObservedObject var highlight: MemoryHighlightState
+
+    var body: some View {
+        DSTreemapPanel(items: items, size: MemoryPageView.treemapSize,
+                       hoveredID: highlight.hoveredID,
+                       onHover: { [state] in state.setHovered($0) },
+                       onSelect: { [state] id in
+                           guard id != DSProcessList.otherID else { return }
+                           state.select(id)
+                           state.setMode(.list)
+                       })
     }
 }
 
@@ -85,7 +116,8 @@ private struct MemoryHeaderView: View {
     var body: some View {
         DSSection(showsRule: false) {
             HoverSectionHeader(L10n.memoryUsedSection, meta: header.meta, chart: .memory, hover: hover,
-                               readout: { DSChartHover.readout($0, interval: SamplingPolicy.systemSampleInterval, unit: .memory) })
+                               reading: { [header] slot in Self.crosshair(header, slot: slot)?.reading },
+                               readout: { [header] in ChartTime.readoutItems($0, times: header.times, unit: .memory) })
             HStack(alignment: .top, spacing: 8) {
                 DSReadout(value: header.value, unit: "GB", sub: header.sub, width: 132)
                     .equatable()
@@ -96,9 +128,8 @@ private struct MemoryHeaderView: View {
                                  label: L10n.memoryUsedChart)
                         .equatable()
                         .overlay {
-                            HoverOverlay(chart: .memory, hover: hover) { hovered, onHover in
-                                DSChartCrosshair.scope(samples: header.samples, scale: .memory(totalBytes: total), size: .memory,
-                                                       hovered: hovered, onHover: onHover)
+                            HoverOverlay(chart: .memory, hover: hover) { [header] slot, onHover in
+                                Self.crosshair(header, slot: slot, onHover: onHover) ?? DSChartCrosshair.scope(samples: [], onHover: onHover)
                             }
                         }
                 }
@@ -107,6 +138,13 @@ private struct MemoryHeaderView: View {
                 DSMetaLine(items: header.activity).equatable().padding(.top, 6)
             }
         }
+    }
+
+    static func crosshair(_ header: MemoryPage.Header, slot: Int?,
+                          onHover: @escaping (DSChartReading?) -> Void = { _ in }) -> DSChartCrosshair? {
+        guard let total = header.totalBytes else { return nil }
+        return DSChartCrosshair.scope(samples: header.samples, scale: .memory(totalBytes: total), size: .memory,
+                                      hoveredSlot: slot, onHover: onHover)
     }
 }
 
@@ -119,58 +157,24 @@ private struct ProcessTableView: View {
     let apps: [DSProcessApp]
     let state: MemoryPageState
     let ui: PanelUIState
-    let snapshot: ProcessSnapshot?
+    let processes: ProcessStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DSProcessHeaderRow(sort: state.list.sort) { state.sort($0, apps: apps) }
-            ForEach(content.rows) { row in rowView(row) }
+            DSProcessHeaderRow(sort: state.list.sort) { [state, apps] in state.sort($0, apps: apps) }
+            ForEach(content.rows) { row in
+                ProcessRowHost(row: row, state: state, highlight: state.highlight, ui: ui, processes: processes)
+            }
             if let other = content.other {
                 DSRule().padding(.top, 3)
-                rowView(other)
+                ProcessRowHost(row: other, state: state, highlight: state.highlight, ui: ui, processes: processes)
             }
             if let footnote = content.footnote {
                 DSCaption(text: footnote).padding(.top, 5)
             }
         }
-        .onHover { state.tableHover($0, apps: apps) }
+        .onHover { [state, apps] in state.tableHover($0, apps: apps) }
         .background(keyboard)
-    }
-
-    private func rowView(_ row: DSProcessRow) -> some View {
-        DSProcessRowView(row: row, hovered: state.hoveredID == row.id || state.selectedID == row.id)
-            .equatable()
-            .onTapGesture { if let id = row.toggleID { state.toggle(id) } }
-            .onHover { inside in
-                if inside { state.setHovered(row.id) } else if state.hoveredID == row.id { state.setHovered(nil) }
-            }
-            .contextMenu { menu(for: row) }
-            .accessibilityAction(named: Text(verbatim: row.isExpanded ? DSStrings.collapsed : DSStrings.expanded)) {
-                if let id = row.toggleID { state.toggle(id) }
-            }
-    }
-
-    /// The app a row belongs to (a process group row names its app first).
-    private func group(for row: DSProcessRow) -> ProcessGroup? {
-        guard row.kind != .other else { return nil }
-        let appID = row.kind == .app ? row.id : String(row.id.split(separator: "/").first ?? "")
-        return snapshot?.groups.first { $0.id == appID }
-    }
-
-    @ViewBuilder
-    private func menu(for row: DSProcessRow) -> some View {
-        if let group = group(for: row) {
-            Button(L10n.copyName) { ui.copy(group.name) }
-            let pids = group.processes.map { String($0.pid) }
-            if !pids.isEmpty {
-                Button(L10n.copyPIDs) { ui.copy(pids.joined(separator: " ")) }
-            }
-            if let watts = group.powerWatts, watts.isFinite, watts > 0, let text = DSFormat.watts(watts) {
-                Button(L10n.approximatePower(text)) {}.disabled(true)
-            }
-            Divider()
-        }
-        Button(L10n.openActivityMonitor) { ActivityMonitor.open() }
     }
 
     /// Hidden buttons carrying the arrow keys; they act on the visible app rows.
@@ -181,13 +185,55 @@ private struct ProcessTableView: View {
             Button("") { state.setSelectedExpanded(true) }.keyboardShortcut(.rightArrow, modifiers: [])
             Button("") { state.setSelectedExpanded(false) }.keyboardShortcut(.leftArrow, modifiers: [])
             Button("") {
-                if let id = state.selectedID, let group = snapshot?.groups.first(where: { $0.id == id }) { ui.copy(group.name) }
+                if let id = state.selectedID,
+                   let target = MemoryPageModel.copyTarget(rowID: id, kind: .app, snapshot: processes.snapshot) {
+                    ui.copy(target.name)
+                }
             }
             .keyboardShortcut("c", modifiers: .command)
         }
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+}
+
+/// One table row. It observes the highlight, so a hover change re-renders the rows and not
+/// the table that built them.
+@MainActor
+private struct ProcessRowHost: View {
+    let row: DSProcessRow
+    let state: MemoryPageState
+    @ObservedObject var highlight: MemoryHighlightState
+    let ui: PanelUIState
+    let processes: ProcessStore
+
+    var body: some View {
+        DSProcessRowView(row: row, hovered: highlight.hoveredID == row.id || highlight.selectedID == row.id)
+            .equatable()
+            .onTapGesture { [state, row] in if let id = row.toggleID { state.toggle(id) } }
+            .onHover { [state, highlight, row] inside in
+                if inside { state.setHovered(row.id) } else if highlight.hoveredID == row.id { state.setHovered(nil) }
+            }
+            .contextMenu { menu }
+            .accessibilityAction(named: Text(verbatim: row.isExpanded ? DSStrings.collapsed : DSStrings.expanded)) {
+                if let id = row.toggleID { state.toggle(id) }
+            }
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        if let target = MemoryPageModel.copyTarget(rowID: row.id, kind: row.kind, snapshot: processes.snapshot) {
+            Button(L10n.copyName) { ui.copy(target.name) }
+            if !target.pids.isEmpty {
+                Button(L10n.copyPIDs) { ui.copy(target.pids.map { String($0) }.joined(separator: " ")) }
+            }
+            if let watts = target.watts, watts.isFinite, watts > 0, let text = DSFormat.watts(watts) {
+                Button(L10n.approximatePower(text)) {}.disabled(true)
+            }
+            Divider()
+        }
+        Button(L10n.openActivityMonitor) { ActivityMonitor.open() }
     }
 }
 

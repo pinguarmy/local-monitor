@@ -62,9 +62,11 @@ enum MonitorFormat {
         value < 0 ? DSStrings.minus + String(-value) : String(value)
     }
 
-    /// Volume sizes in gigabytes as Finder rounds them: "182", "9.5".
+    /// Volume sizes in decimal gigabytes (10^9 bytes), the unit Finder and `df -H` use:
+    /// "245", "9.5". The used part counts what `df` counts, so it can read a little above
+    /// Finder's, which also subtracts purgeable space.
     static func diskGigabytes(_ bytes: UInt64) -> String {
-        let value = Double(bytes) / 1_073_741_824
+        let value = Double(bytes) / 1_000_000_000
         return value >= 99.5 ? String(format: "%.0f", value) : String(format: "%.1f", value)
     }
 
@@ -115,5 +117,14 @@ enum MonitorFormat {
         parts += [DSReadingPart(text: "h ", isUnit: true), DSReadingPart(text: String(format: "%02d", minutes)),
                   DSReadingPart(text: "m", isUnit: true)]
         return parts
+    }
+
+    /// "2 min", "5 min", "1 h": the time a chart window spans, in whole minutes below 90
+    /// minutes and whole hours from there. nil for a span that is not positive.
+    static func window(seconds: TimeInterval) -> String? {
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        if minutes < 90 { return L10n.windowMinutes(minutes) }
+        return L10n.windowHours(max(2, Int((seconds / 3600).rounded())))
     }
 }

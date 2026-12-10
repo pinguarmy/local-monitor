@@ -17,7 +17,10 @@ struct DevicesPage: Equatable {
         var detail: String?
         var percent: Int?
         var tone: DSTone
+        /// "Charging · External power", in words (SF Pro).
         var state: String?
+        /// "6.0 W" while charging, a number set in SF Mono after the words.
+        var watts: String?
         var isCharging: Bool
         var tiles: [DSTile]
         /// "last read 14:32:08" on a card that could not be refreshed; the card is dimmed.
@@ -108,9 +111,10 @@ enum DevicesPageModel {
         var state: [String] = []
         if let charging = device.chargingState { state.append(L10n.chargingState(charging)) }
         if device.externalPowerConnected == true { state.append(L10n.externalPowerShort) }
-        if device.chargingState == .charging, let watts = device.batteryPowerWatts, watts > 0.05,
-           let text = DSFormat.watts(watts) {
-            state.append(text + " W")
+        var watts: String?
+        if device.chargingState == .charging, let power = device.batteryPowerWatts, power > 0.05,
+           let text = DSFormat.watts(power) {
+            watts = text + " W"
         }
         if tone != .normal { state.append(DSStrings.low) }
         var tiles: [DSTile] = []
@@ -129,7 +133,7 @@ enum DevicesPageModel {
         }
         let stale = device.isStale ? (device.lastReadAt.map { L10n.lastRead(MonitorFormat.clock($0)) } ?? L10n.notRefreshed) : nil
         return DevicesPage.Device(id: device.id, title: named.title, detail: detail.isEmpty ? nil : detail, percent: percent,
-                                  tone: tone, state: state.isEmpty ? nil : state.joined(separator: " · "),
+                                  tone: tone, state: state.isEmpty ? nil : state.joined(separator: " · "), watts: watts,
                                   isCharging: device.chargingState == .charging, tiles: tiles, staleNote: stale)
     }
 

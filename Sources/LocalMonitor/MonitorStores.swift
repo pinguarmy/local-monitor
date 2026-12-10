@@ -66,6 +66,9 @@ final class ProcessStore: ObservableObject {
     @Published private(set) var snapshot: ProcessSnapshot?
     /// Sweep cost, measured on the process queue around each `ProcessReader.read`.
     private(set) var cost = ProcessSweepCost()
+    /// Counts published snapshots, so a page can keep what it built from one snapshot until
+    /// the next arrives instead of comparing snapshots of a few hundred processes.
+    private(set) var revision = 0
 
     init(initialSnapshot: ProcessSnapshot? = nil) {
         snapshot = initialSnapshot
@@ -73,6 +76,7 @@ final class ProcessStore: ObservableObject {
 
     func publish(_ snapshot: ProcessSnapshot, milliseconds: Double) {
         cost.record(milliseconds)
+        revision += 1
         self.snapshot = snapshot
     }
 }
@@ -132,8 +136,14 @@ final class PowerStore: ObservableObject {
     /// A new session of battery reads starts: its first sample is preceded by a gap.
     func beginSession() { sessionHasSample = false }
 
-    func record(_ snapshot: BatterySnapshot) {
+    /// Records a battery read of the session. A read taken less than `minimumSpacing` after the
+    /// session's previous sample is not recorded: opening the tab, ⌘R and power events add
+    /// reads between the timer's, and a sample milliseconds after another would make the
+    /// trace's spacing uneven (the chart places samples by position, one interval apart).
+    func record(_ snapshot: BatterySnapshot, minimumSpacing: TimeInterval = 0) {
         guard snapshot.availability == .present else { return }
+        if sessionHasSample, let last = history.last,
+           snapshot.timestamp.timeIntervalSince(last.timestamp) < minimumSpacing { return }
         var next = history
         if !sessionHasSample, !next.isEmpty { next.record(nil, at: snapshot.timestamp) }
         sessionHasSample = true

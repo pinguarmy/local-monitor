@@ -1,14 +1,24 @@
 import Foundation
 import Darwin
 
-/// Facts about this Mac that do not change while the app runs: core counts by kind and the
-/// installed memory, read once with three sysctls (a few microseconds) so the header chip has
-/// them before the first system sample. Nothing else about the machine is read here.
+/// Facts about this Mac that do not change while the app runs: core counts by kind, the
+/// installed memory, the chip's name, the model identifier and the macOS version, read once
+/// with a few sysctls (microseconds, no root) so the header chip has them before the first
+/// system sample. Nothing else about the machine is read here.
 struct MachineFacts: Equatable {
     var performanceCores: Int?
     var efficiencyCores: Int?
     var logicalCores: Int?
     var memoryBytes: UInt64?
+    /// "Apple M2" (`machdep.cpu.brand_string`). Only an Apple chip's name is kept: an Intel
+    /// brand string is a long marketing line that does not fit the header chip.
+    var chipName: String?
+    /// "Mac14,2" (`hw.model`).
+    var modelIdentifier: String?
+    /// "27.0.1": major.minor, and .patch when it is not 0.
+    var osVersion: String?
+    /// "25A123" (`kern.osversion`).
+    var osBuild: String?
 
     static let current = MachineFacts.read()
 
@@ -26,7 +36,41 @@ struct MachineFacts: Equatable {
         let memory = ProcessInfo.processInfo.physicalMemory
         return MachineFacts(performanceCores: performance, efficiencyCores: efficiency,
                             logicalCores: ProcessInfo.processInfo.processorCount,
-                            memoryBytes: memory > 0 ? memory : nil)
+                            memoryBytes: memory > 0 ? memory : nil,
+                            chipName: appleChipName(string("machdep.cpu.brand_string")),
+                            modelIdentifier: string("hw.model"),
+                            osVersion: osVersionText(ProcessInfo.processInfo.operatingSystemVersion),
+                            osBuild: string("kern.osversion"))
+    }
+
+    /// A short sysctl string, trimmed; nil when the kernel does not answer or the text is empty.
+    static func string(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1, size <= 256 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        let bytes = buffer.prefix { $0 != 0 }
+        let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    /// "Apple M2" stays; anything that is not an Apple chip's name is dropped.
+    static func appleChipName(_ brand: String?) -> String? {
+        guard let brand, brand.hasPrefix("Apple "), brand.count <= 32 else { return nil }
+        return brand
+    }
+
+    /// "27.0.1", or "15.1" when the patch level is 0.
+    static func osVersionText(_ version: OperatingSystemVersion) -> String? {
+        guard version.majorVersion > 0 else { return nil }
+        let base = "\(version.majorVersion).\(version.minorVersion)"
+        return version.patchVersion > 0 ? base + ".\(version.patchVersion)" : base
+    }
+
+    /// "27.0.1 (25A123)": what the machine summary says after "macOS".
+    var osSummary: String? {
+        guard let osVersion else { return nil }
+        return osBuild.map { "\(osVersion) (\($0))" } ?? osVersion
     }
 }
 
