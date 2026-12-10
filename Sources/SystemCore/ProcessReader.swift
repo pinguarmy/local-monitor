@@ -149,7 +149,7 @@ enum ProcessMetrics {
         "Memory is the physical footprint, the number Activity Monitor shows. It includes compressed and swapped-out memory, so footprints add up to more than the RAM in use; they must not be subtracted from the system's used memory.",
         "CPU is user plus system time between two reads at least 0.1 s apart; 100 = one core. A process that starts and exits between two reads is not seen.",
         "Power is the kernel's per-process energy estimate (Apple Silicon) and is omitted where no energy counter exists.",
-        "Processes are grouped by the outermost .app bundle of their executable, else by executable name. Paths, arguments and user names are not reported."
+        "Processes are grouped by the outermost .app bundle of their executable, else by executable name; a process whose executable file was deleted or replaced while it runs (after an update) groups by its name. Paths, arguments and user names are not reported."
     ]
 
     /// Executable path -> names. The group is the outermost ".app" directory in the path, so a
@@ -162,6 +162,24 @@ enum ProcessMetrics {
             let bundle = String(part.dropLast(4))
             return (name, "app:" + bundle, bundle)
         }
+        return (name, "exe:" + name, name)
+    }
+
+    /// pbi_status of a process that has exited and waits for its parent (SZOMB in sys/proc.h).
+    static let zombieStatus: UInt32 = 5
+
+    /// Names for a process whose executable path cannot be read, from the kernel's own copy of
+    /// its name (`proc_bsdinfo.pbi_name`, else `pbi_comm`). That happens to a live process
+    /// whose executable file was deleted or replaced after it started, as an app update or a
+    /// package-manager upgrade does: the kernel answers its usage and its name but no longer
+    /// its path. Such a process groups by that name; it cannot join its app's group, because
+    /// the bundle is only known from the path. Nil for a zombie (it has exited: no memory, no
+    /// CPU, only a pid that waits for its parent) and for an empty name.
+    static func identity(kernelName: String, status: UInt32) -> (name: String, groupID: String, groupName: String)? {
+        guard status != zombieStatus else { return nil }
+        // The kernel name is a file name already; keep only the last component regardless.
+        let name = kernelName.split(separator: "/").last.map(String.init) ?? ""
+        guard !name.isEmpty else { return nil }
         return (name, "exe:" + name, name)
     }
 
@@ -370,8 +388,9 @@ struct ProcessAccounting {
 /// is not Sendable and must not be called concurrently.
 ///
 /// A read lists the pids of the caller's user, asks the kernel for each one's resource usage
-/// and resolves the executable path only for processes it has not seen before. Paths never
-/// leave the reader: they are reduced to names at once and not kept.
+/// and resolves the executable path only for processes it has not seen before (falling back to
+/// the kernel's name for the process when the file is gone). Paths never leave the reader:
+/// they are reduced to names at once and not kept.
 public final class ProcessReader {
     private struct Identity {
         var start: UInt64
@@ -440,11 +459,7 @@ public final class ProcessReader {
             if let cached = cache[pid], cached.start == info.ri_proc_start_abstime, cached.uuid == uuid {
                 identity = cached
             } else {
-                // Zombies still answer the usage call (footprint 0) but have no path: skip them.
-                guard proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0 else { continue }
-                let path = pathBuffer.withUnsafeBufferPointer { $0.baseAddress.map { String(cString: $0) } ?? "" }
-                let parsed = ProcessMetrics.identity(path: path)
-                guard !parsed.name.isEmpty else { continue }
+                guard let parsed = names(of: pid) else { continue }
                 identity = Identity(start: info.ri_proc_start_abstime, uuid: uuid, name: parsed.name, groupID: parsed.groupID, groupName: parsed.groupName, seen: generation)
             }
             identity.seen = generation
@@ -465,6 +480,25 @@ public final class ProcessReader {
         }
         return ProcessSweep(machTicks: ticks, uptimeNs: ProcessMetrics.nanoseconds(ticks: ticks, numer: numer, denom: denom),
                             processes: samples, totalProcessCount: max(total, samples.count))
+    }
+
+    /// Names from the executable path; when there is no path, from the kernel's name for the
+    /// process (see `ProcessMetrics.identity(kernelName:status:)`). Nil for a zombie and for a
+    /// process that exited since it was listed. Runs once per new process, not on every sweep.
+    private func names(of pid: pid_t) -> (name: String, groupID: String, groupName: String)? {
+        if proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0 {
+            let path = pathBuffer.withUnsafeBufferPointer { $0.baseAddress.map { String(cString: $0) } ?? "" }
+            let parsed = ProcessMetrics.identity(path: path)
+            return parsed.name.isEmpty ? nil : parsed
+        }
+        // Zombies answer the usage call too (footprint 0) and have no path either: the status
+        // tells them apart from a live process whose executable file is gone.
+        var bsd = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size else { return nil }
+        let name = withUnsafeBytes(of: bsd.pbi_name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let command = withUnsafeBytes(of: bsd.pbi_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return ProcessMetrics.identity(kernelName: name.isEmpty ? command : name, status: bsd.pbi_status)
     }
 
     /// rusage_info_v6 extends v4 without moving its fields, so one buffer serves both flavors.

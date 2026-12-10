@@ -83,6 +83,7 @@ struct StandaloneRunner {
             ("host facts JSON", HostInfoTests().testHostInfoRoundTripsAndOmitsUnknowns),
             ("process identity and grouping", processes.testIdentityGroupsHelpersUnderTheOutermostApp),
             ("process identity carries no path", processes.testIdentityNeverCarriesThePath),
+            ("process without a path", processes.testProcessWithoutAPathIsListedByItsKernelName),
             ("first process sweep", processes.testFirstSweepReportsMemoryOnly),
             ("process CPU, power and disk rates", processes.testCPUPowerAndDiskRatesComeFromCounterDeltas),
             ("process counters going backwards", processes.testCountersThatWentBackwardsContributeNothing),

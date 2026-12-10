@@ -46,6 +46,31 @@ final class ProcessReaderTests: XCTestCase {
         XCTAssertEqual(ProcessMetrics.identity(path: home + "/Applications/Private Tool.app/Contents/MacOS/Private Tool").groupID, "app:Private Tool")
     }
 
+    func testProcessWithoutAPathIsListedByItsKernelName() {
+        // After `brew upgrade node` the old node keeps running from a deleted file: no path, but
+        // the kernel still knows its name and answers its usage. It is listed, not skipped.
+        let orphan = ProcessMetrics.identity(kernelName: "node", status: 2)   // SRUN
+        XCTAssertEqual(orphan?.name, "node")
+        XCTAssertEqual(orphan?.groupID, "exe:node")
+        XCTAssertEqual(orphan?.groupName, "node")
+        // Same group as the same tool that still has its file, so the two add up.
+        XCTAssertEqual(orphan?.groupID, ProcessMetrics.identity(path: "/opt/homebrew/bin/node").groupID)
+        // A zombie has exited: it is not a readable process. Neither is a nameless one.
+        XCTAssertNil(ProcessMetrics.identity(kernelName: "node", status: ProcessMetrics.zombieStatus))
+        XCTAssertNil(ProcessMetrics.identity(kernelName: "", status: 2))
+        XCTAssertEqual(ProcessMetrics.identity(kernelName: "odd/name", status: 2)?.groupID, "exe:name")
+        // Its memory counts in the totals like any other readable process.
+        let names = orphan!
+        let counters = ProcessCounters(pid: 40, startAbstime: 1, name: names.name, groupID: names.groupID, groupName: names.groupName,
+                                       footprintBytes: 1_147_240, cpuTimeNs: 0, energyNJ: nil, diskReadBytes: 0, diskWrittenBytes: 0)
+        let snapshot = ProcessMetrics.snapshot(timestamp: Date(timeIntervalSince1970: 0), current: sweep(at: 10, [process(1, "Editor", footprint: 300), counters], total: 5),
+                                               baseline: nil, limit: 15, membersPerGroup: 3, order: .memory)
+        XCTAssertEqual(snapshot.readableProcessCount, 2)
+        XCTAssertEqual(snapshot.unreadableProcessCount, 3)
+        XCTAssertEqual(snapshot.readableFootprintBytes, 1_147_540)
+        XCTAssertEqual(snapshot.groups.map { $0.id }, ["exe:node", "app:Editor"])
+    }
+
     // MARK: CPU, energy and disk math
 
     func testFirstSweepReportsMemoryOnly() {
