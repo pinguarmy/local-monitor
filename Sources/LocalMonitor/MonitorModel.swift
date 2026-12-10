@@ -60,7 +60,8 @@ final class MonitorModel: ObservableObject {
     let tabValues: TabValuesStore
     /// At most one device read runs at a time, shown or silent.
     private(set) var isReadingDevices = false
-    /// Refreshed by the Power tab's timer; set by AppDelegate. Nil in previews, so they never read.
+    /// Refreshed by the Power tab's timer only; set by AppDelegate and by the previews, whose
+    /// model is never visible and so never reads.
     weak var battery: BatteryModel? {
         didSet {
             batteryObserver = battery?.$snapshot.sink { [weak self] snapshot in

@@ -242,6 +242,8 @@ extension AppDelegate {
                                           initialProcesses: monitor.processStore.snapshot,
                                           initialPowerHistory: monitor.powerStore.history,
                                           extras: monitor.extrasStore.readings, usesDeviceMonitor: false)
+            // For the Power tab's value: the preview model is never visible, so it starts no battery timer.
+            previewMonitor.battery = model
             previewMonitor.page = page ?? .devices
         } else {
             previewBattery = model
