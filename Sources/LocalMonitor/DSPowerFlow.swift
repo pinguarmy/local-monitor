@@ -137,8 +137,9 @@ enum DSPowerFlowGeometry {
     /// The two consumer boxes, stacked 5 pt apart.
     static let upper = CGRect(x: 174, y: 0, width: 214, height: 26)
     static let lower = CGRect(x: 174, y: 31, width: 214, height: 26)
-    /// A single consumer sits on the source's centre line.
-    static let single = CGRect(x: 174, y: 16, width: 214, height: 26)
+    /// A single consumer sits on the source's centre line, as tall as the source: with nothing
+    /// stacked beside it, a short box next to a tall one read as a misalignment.
+    static let single = CGRect(x: 174, y: 9, width: 214, height: 40)
     static let arrow = CGSize(width: 6, height: 7)
     static let inset: CGFloat = 10
     /// Stroke width of the wires.

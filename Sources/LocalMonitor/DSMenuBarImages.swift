@@ -19,11 +19,14 @@ enum DSMenuBar {
     /// Alpha of the sparkline's baseline.
     static let baselineAlpha: CGFloat = 0.35
     /// Alpha of the small row labels of the dual line.
-    static let labelAlpha: CGFloat = 0.75
-    /// Baselines of the two 10 pt rows of the two-line variants.
-    static let rowBaselines: [CGFloat] = [9.5, 19.5]
-    /// Baseline of the one row left when the other reading is missing: centred in the bar.
-    static let singleRowBaseline: CGFloat = 14.5
+    static let labelAlpha: CGFloat = 0.8
+    /// Baselines of the two 10 pt rows of the two-line variants. Whole points, so a baseline
+    /// is on a pixel boundary at 1x as well as 2x: on a half point, every horizontal stroke of
+    /// a 1x glyph is smeared over two pixel rows.
+    static let rowBaselines: [CGFloat] = [9, 19]
+    /// Baseline of the one row left when the other reading is missing: centred in the bar
+    /// (the digits' cap height is about 6.5 pt, so their middle is at 11), on a whole point.
+    static let singleRowBaseline: CGFloat = 14
 
     /// Baselines for the rows that are drawn: two rows stacked, one row centred, none.
     static func baselines(rowCount: Int) -> [CGFloat] {
@@ -39,14 +42,15 @@ enum DSMenuBar {
         NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
     }
 
-    /// Row labels: 6.5 pt semibold capitals; a label that is not plain Latin (Chinese) is
-    /// illegible that small and gets 7.5 pt semibold.
+    /// Row labels: 7 pt semibold capitals; a label that is not plain Latin (Chinese) is
+    /// illegible that small and gets 7.5 pt semibold. (6.5 pt capitals fell between pixel rows
+    /// at 1x and read as a grey smudge.)
     static func labelFont(for label: String) -> NSFont {
         labelFont(forLabels: [label])
     }
 
     /// One font for all the labels of an image, so stacked labels never differ in size or
-    /// weight: 6.5 pt semibold when every label is plain Latin ("CPU", "MEM"), else 7.5 pt
+    /// weight: 7 pt semibold when every label is plain Latin ("CPU", "MEM"), else 7.5 pt
     /// semibold for all of them (zh-Hans: "CPU" over "内存").
     static func labelFont(forLabels labels: [String]) -> NSFont {
         NSFont.systemFont(ofSize: labelSize(forLabels: labels), weight: .semibold)
@@ -54,7 +58,7 @@ enum DSMenuBar {
 
     /// Point size of `labelFont(forLabels:)`.
     static func labelSize(forLabels labels: [String]) -> CGFloat {
-        labels.allSatisfy { $0.unicodeScalars.allSatisfy { $0.isASCII } } ? 6.5 : 7.5
+        labels.allSatisfy { $0.unicodeScalars.allSatisfy { $0.isASCII } } ? 7 : 7.5
     }
 
     private static func makeLine(_ string: String, font: NSFont) -> CTLine {
@@ -75,18 +79,28 @@ enum DSMenuBar {
     }
 
     /// Draws one line of text in black at `alpha` with its baseline at `baseline`, in a context
-    /// whose y axis points down.
+    /// whose y axis points down. The origin is moved to the nearest device pixel, so a
+    /// right-aligned value (whose origin is wherever its width puts it) is as crisp at 1x as
+    /// a left-aligned label; the move is under half a pixel, so the layout does not change.
     static func drawText(_ string: String, font: NSFont, alpha: CGFloat, x: CGFloat, baseline: CGFloat,
                          anchor: Anchor, in context: CGContext) {
         let line = makeLine(string, font: font)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let origin = pixelAligned(CGPoint(x: anchor == .leading ? x : x - width, y: baseline), in: context)
         context.saveGState()
         context.setFillColor(CGColor(gray: 0, alpha: alpha))
         // Text is defined with y up; flipping its matrix alone keeps the glyphs upright here.
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.textPosition = CGPoint(x: anchor == .leading ? x : x - width, y: baseline)
+        context.textPosition = origin
         CTLineDraw(line, context)
         context.restoreGState()
+    }
+
+    /// `point` moved to the nearest whole device pixel of `context`.
+    static func pixelAligned(_ point: CGPoint, in context: CGContext) -> CGPoint {
+        let device = context.convertToDeviceSpace(point)
+        guard device.x.isFinite, device.y.isFinite else { return point }
+        return context.convertToUserSpace(CGPoint(x: device.x.rounded(), y: device.y.rounded()))
     }
 
     /// A template image that draws itself at the scale of whatever screen shows it.

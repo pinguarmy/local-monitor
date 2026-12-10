@@ -422,6 +422,13 @@ extension DSGallery {
                 DSGalleryNote("DSTopLine · long names truncate, values never")
             }
             DSSection {
+                DSSectionHeader(tr("Battery", "电池"), meta: [
+                    .symbolReading("bolt.fill", tr("Charging", "充电中")),
+                    .reading(tr("full in", "充满还需"), "1:12", strong: true),
+                ])
+                DSGalleryNote("DSMetaItem.symbolReading · leading SF Symbol in accent, not spoken")
+            }
+            DSSection {
                 DSSectionHeader(tr("By app", "按应用"), meta: [.note(tr("footprint", "占用量")), .reading(nil, "10.4 GB")]) {
                     DSViewToggle(labels: [DSStrings.viewList, DSStrings.viewMap], selection: 0, onSelect: { _ in })
                 }

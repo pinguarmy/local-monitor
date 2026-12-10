@@ -118,12 +118,18 @@ struct DSScopeTrace: View, Equatable {
         let accent = colors.accent
 
         context.drawLayer { layer in
+            // Order: tinted area, then the grid on top of it (the inner 50 % rule stays a
+            // dotted line through the tint instead of disappearing under it, as in the
+            // mockups), then the baseline and the trace's line, then the end dot.
+            if hasTrace {
+                layer.dsTraceArea(lines, baseline: geometry.baseline, ink: accent, fillOpacity: 0.14)
+            }
             layer.dsDotted(y: geometry.top, from: 0, to: lineEnd, color: gridColor)
             layer.dsDotted(y: middle, from: 0, to: lineEnd, color: gridColor)
             layer.dsLine(from: CGPoint(x: 0, y: geometry.baseline), to: CGPoint(x: lineEnd, y: geometry.baseline),
                          color: colors.color(.axis))
             guard hasTrace else { return }
-            layer.dsTrace(lines, baseline: geometry.baseline, ink: accent, lineWidth: 1.5, fillOpacity: 0.14)
+            layer.dsTraceLine(lines, ink: accent, lineWidth: 1.5)
             // The dot marks "now": a window whose newest reading is missing has none.
             if newest != nil, let point = lines.last?.last {
                 layer.dsEndDot(at: point, color: accent.color)
@@ -191,6 +197,13 @@ enum DSMirrorGeometry {
         return DSNiceScale.rateCeiling(peak: DSSeries.peak(samples))
     }
 
+    /// Whether a half marks its newest sample: the half is drawn (two samples or more) and
+    /// its newest rate was read.
+    static func hasEndDot(_ samples: [Double?]) -> Bool {
+        guard DSSeries.presentCount(samples) >= 2, let newest = samples.last else { return false }
+        return newest != nil
+    }
+
     /// "Download now 2.41 MB/s, peak 4.02 MB/s. Upload now 184 KB/s, peak 310 KB/s."
     static func spoken(download: [Double?], upload: [Double?]) -> String {
         var sentences: [String] = []
@@ -232,25 +245,38 @@ struct DSMirrorChart: View, Equatable {
         typealias G = DSMirrorGeometry
         let gridColor = colors.ink3.color(opacity: 0.7)
         let labelColor = colors.color(.ink3)
-        if let ceiling = G.ceiling(download) {
-            context.dsDotted(y: G.top, from: 0, to: G.plotWidth, color: gridColor)
-            let lines = DSSeries.polylines(download, layout: layout) { G.yDownload($0, ceiling: ceiling) }
-            context.dsTrace(lines, baseline: G.center, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
-            if let text = DSFormat.compactBytes(ceiling) {
-                context.dsGutterLabel(text, right: G.size.width, centerY: G.top + 4.5, limits: 4.5...(G.center - 5), color: labelColor)
+        let downCeiling = G.ceiling(download)
+        let upCeiling = G.ceiling(upload)
+        let downLines = downCeiling.map { ceiling in DSSeries.polylines(download, layout: layout) { G.yDownload($0, ceiling: ceiling) } } ?? []
+        let upLines = upCeiling.map { ceiling in DSSeries.polylines(upload, layout: layout) { G.yUpload($0, ceiling: ceiling) } } ?? []
+        context.drawLayer { layer in
+            if downCeiling != nil {
+                layer.dsDotted(y: G.top, from: 0, to: G.plotWidth, color: gridColor)
+                layer.dsTrace(downLines, baseline: G.center, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
+            }
+            if upCeiling != nil {
+                layer.dsDotted(y: G.bottom, from: 0, to: G.plotWidth, color: gridColor)
+                layer.dsTrace(upLines, baseline: G.center, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
+            }
+            // The baseline goes on after the halves: it is the axis both stand on.
+            layer.dsLine(from: CGPoint(x: 0, y: G.center), to: CGPoint(x: G.plotWidth, y: G.center), color: colors.color(.axis))
+            // "Now" on each half, as on the scope trace and the signed history: a dot in a ring
+            // cut out of the line, area and baseline under it. A half whose newest rate is
+            // missing has none.
+            if G.hasEndDot(download), let point = downLines.last?.last {
+                layer.dsEndDot(at: point, color: colors.accent.color)
+            }
+            if G.hasEndDot(upload), let point = upLines.last?.last {
+                layer.dsEndDot(at: point, color: colors.ink2.color)
             }
         }
-        if let ceiling = G.ceiling(upload) {
-            context.dsDotted(y: G.bottom, from: 0, to: G.plotWidth, color: gridColor)
-            let lines = DSSeries.polylines(upload, layout: layout) { G.yUpload($0, ceiling: ceiling) }
-            context.dsTrace(lines, baseline: G.center, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
-            if let text = DSFormat.compactBytes(ceiling) {
-                context.dsGutterLabel(text, right: G.size.width, centerY: G.bottom - 4.5,
-                                      limits: (G.center + 5)...(G.size.height - 4.5), color: labelColor)
-            }
+        if let ceiling = downCeiling, let text = DSFormat.compactBytes(ceiling) {
+            context.dsGutterLabel(text, right: G.size.width, centerY: G.top + 4.5, limits: 4.5...(G.center - 5), color: labelColor)
         }
-        // The baseline goes on last: it is the axis both halves stand on.
-        context.dsLine(from: CGPoint(x: 0, y: G.center), to: CGPoint(x: G.plotWidth, y: G.center), color: colors.color(.axis))
+        if let ceiling = upCeiling, let text = DSFormat.compactBytes(ceiling) {
+            context.dsGutterLabel(text, right: G.size.width, centerY: G.bottom - 4.5,
+                                  limits: (G.center + 5)...(G.size.height - 4.5), color: labelColor)
+        }
     }
 }
 

@@ -78,14 +78,17 @@ enum DSStrings {
 
     static var top: String { tr(en: "Top", zh: "最高") }
     static var viewList: String { tr(en: "list", zh: "列表") }
-    static var viewMap: String { tr(en: "map", zh: "图块") }
+    /// The treemap view: "树图" is the usual Chinese name of a treemap.
+    static var viewMap: String { tr(en: "map", zh: "树图") }
     static var selected: String { tr(en: "selected", zh: "已选中") }
     static var pinned: String { tr(en: "pinned", zh: "已固定") }
 
     // MARK: Process table
 
     static var columnRank: String { "#" }
-    static var columnApp: String { tr(en: "App", zh: "应用") }
+    /// The name column lists apps and the executables that are not part of an app (helpers,
+    /// daemons, command-line tools), so it is headed "Name", not "App".
+    static var columnApp: String { tr(en: "Name", zh: "名称") }
     static var columnProcesses: String { tr(en: "Proc", zh: "进程") }
     static var columnCPU: String { "CPU %" }
     static var columnMemory: String { tr(en: "Memory", zh: "内存") }
@@ -93,7 +96,9 @@ enum DSStrings {
     static var sortedAscending: String { tr(en: "sorted, smallest first", zh: "已排序，从小到大") }
     static var notSorted: String { tr(en: "not sorted", zh: "未排序") }
     static func more(_ count: Int) -> String { tr(en: "\(count) more", zh: "另外 \(count) 个") }
-    static func grouped(_ name: String, count: Int) -> String { "\(name) × \(count)" }
+    static func grouped(_ name: String, count: Int) -> String { name + groupCount(count) }
+    /// The count after a process group's name: " × 12".
+    static func groupCount(_ count: Int) -> String { " × \(count)" }
     static func processesSpoken(_ count: Int) -> String {
         tr(en: count == 1 ? "1 process" : "\(count) processes", zh: "\(count) 个进程")
     }

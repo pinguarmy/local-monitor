@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import SwiftUI
 
 private let megabyte = 1_048_576.0
 
@@ -16,6 +17,10 @@ private func ids(_ apps: [DSProcessApp]) -> [String] {
 private func near(_ a: Double?, _ b: Double, _ tolerance: Double = 0.0000001) -> Bool {
     guard let a else { return false }
     return abs(a - b) <= tolerance
+}
+
+private func nearPoints(_ a: CGFloat, _ b: CGFloat) -> Bool {
+    abs(a - b) <= 0.0001
 }
 
 /// The list model of the per-app table: sorting, expansion, the frozen order and the rows.
@@ -197,6 +202,8 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
           "ds an expanded app shows its three largest groups, then the rest")
     check(openRows.map { $0.kind } == [.app, .group, .group, .group, .groupMore, .app, .app], "ds group rows have their own kinds")
     check(openRows[1].name == "Renderer × 12" && openRows[2].name == "GPU Helper", "ds a group of several is counted")
+    check(openRows[1].countSuffix == " × 12" && openRows[2].countSuffix == nil && openRows[0].countSuffix == nil
+          && openRows[1].name.hasSuffix(openRows[1].countSuffix ?? "-"), "ds a group's count is a suffix the table draws in ink3")
     check(openRows[4].name == "3 more" && near(openRows[4].memoryBytes, 80 * megabyte) && near(openRows[4].cpuPercent, 0.3, 0.000001),
           "ds the rest of the groups is summed")
     check(openRows.map { $0.isLastChild } == [false, false, false, false, true, false, false], "ds only the last child ends the tree guide")
@@ -211,6 +218,14 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
     check(smallRows.map { $0.id } == ["chrome", "small", "small/ren", "small/net", "plain"] && smallRows[3].isLastChild && !smallRows[2].isLastChild,
           "ds three groups or fewer need no \"more\" row")
     check(List.groupRows(of: grouped[2], scale: 100).isEmpty, "ds no groups: no group rows")
+
+    // The bucket's mark is two drawn strokes (+ closed, − open), centred on the half-point grid.
+    let plus = DSBucketMark.path(center: CGPoint(x: 4, y: 10.3), size: DSBucketMark.rowSize).boundingRect
+    check(nearPoints(plus.width, DSBucketMark.rowSize) && nearPoints(plus.height, DSBucketMark.rowSize) && nearPoints(plus.midX, 4) && nearPoints(plus.midY, 10.5),
+          "ds bucket mark is a snapped plus (\(plus))")
+    let minus = DSBucketMark.path(center: CGPoint(x: 4, y: 10), size: DSBucketMark.rowSize, open: true).boundingRect
+    check(nearPoints(minus.width, DSBucketMark.rowSize) && nearPoints(minus.height, 0), "ds an open bucket's mark is a minus")
+    check(DSBucketMark.keySize < DSBucketMark.rowSize, "ds the attribution key mark is smaller than the row's")
     check(List.groupRows(of: grouped[1], scale: 0).allSatisfy { $0.barFraction == nil }, "ds no scale: no bars")
 
     // A missing reading stays missing.

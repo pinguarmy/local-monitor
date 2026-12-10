@@ -122,6 +122,8 @@ struct DSProcessRow: Equatable, Identifiable {
     var name: String
     /// A quieter suffix of the name ("· 21 more").
     var detail: String? = nil
+    /// The end of `name` that counts a group (" × 12"): drawn quieter than the name itself.
+    var countSuffix: String? = nil
     var processCount: Int? = nil
     var cpuPercent: Double? = nil
     var memoryBytes: Double? = nil
@@ -254,6 +256,7 @@ enum DSProcessList {
         var rows = groups.prefix(groupLimit).map { group in
             DSProcessRow(id: "\(app.id)/\(group.id)", kind: .group,
                          name: group.count > 1 ? DSStrings.grouped(group.name, count: group.count) : group.name,
+                         countSuffix: group.count > 1 ? DSStrings.groupCount(group.count) : nil,
                          cpuPercent: finite(group.cpuPercent), memoryBytes: finite(group.memoryBytes),
                          barFraction: fraction(group.memoryBytes))
         }

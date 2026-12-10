@@ -104,15 +104,21 @@ struct DSPalette: Equatable {
             ink1 = DSRGB(0xECEEEF)
             ink2 = DSRGB(0x9DA2A8)
             ink3 = DSRGB(0x7F848A)
-            baseRule = DSRGB(0x303236)
-            baseAxis = DSRGB(0x3A3D42)
-            baseTrack = DSRGB(0x2C2E32)
+            // The specification's dark rule, axis, track and hover (#303236, #3A3D42, #2C2E32,
+            // #25272A) were set against its #1B1C1E stand-in for the popover. The real dark
+            // popover material is lighter (it renders as #262626 offscreen), and on it those
+            // values all but vanished: a rule came out darker than the panel. These keep the
+            // spec's intent, a visible 1 pt rule, a lighter track and a hover fill above the
+            // material (see `DSPalette.darkMaterial` and the checks on it).
+            baseRule = DSRGB(0x484B50)
+            baseAxis = DSRGB(0x53565C)
+            baseTrack = DSRGB(0x404347)
             accent = DSRGB(0x25CCA8)
             strong = DSRGB(0xE6E8EA)
             warn = DSRGB(0xFFB224)
             warnFill = DSRGB(0xFFB224)
             crit = DSRGB(0xFF6257)
-            hover = DSRGB(0x25272A)
+            hover = DSRGB(0x3A3C40)
         } else {
             surface = DSRGB(0xF4F4F2)
             ink1 = DSRGB(0x17191B)
@@ -141,6 +147,13 @@ struct DSPalette: Equatable {
 
     static let light = DSPalette(isDark: false)
     static let dark = DSPalette(isDark: true)
+
+    /// The dark popover material as the panel renders it offscreen (measured): the
+    /// background the dark rule, axis, track and hover tokens must stand off. `surface` stays
+    /// the specification's #1B1C1E, the reference of the text contrast checks.
+    static let darkMaterial = DSRGB(0x262626)
+    /// The light popover material as the panel renders it offscreen (measured).
+    static let lightMaterial = DSRGB(0xE7E7E7)
 
     func rgb(_ ink: DSInk) -> DSRGB {
         switch ink {

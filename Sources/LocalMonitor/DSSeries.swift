@@ -382,24 +382,38 @@ extension GraphicsContext {
     /// The polylines of a series as a line over a tinted area that reaches `baseline`.
     /// A run of a single sample has no line to draw, so it is a dot of the line's width.
     func dsTrace(_ lines: [[CGPoint]], baseline: CGFloat, ink: DSRGB, lineWidth: CGFloat, fillOpacity: Double) {
+        dsTraceArea(lines, baseline: baseline, ink: ink, fillOpacity: fillOpacity)
+        dsTraceLine(lines, ink: ink, lineWidth: lineWidth)
+    }
+
+    /// The tinted area under the polylines alone, so grid lines can go on top of it and stay
+    /// visible through it before the line itself is drawn.
+    func dsTraceArea(_ lines: [[CGPoint]], baseline: CGFloat, ink: DSRGB, fillOpacity: Double) {
         var area = Path()
+        for line in lines where line.count > 1 {
+            guard let first = line.first, let last = line.last else { continue }
+            area.move(to: CGPoint(x: first.x, y: baseline))
+            for point in line { area.addLine(to: point) }
+            area.addLine(to: CGPoint(x: last.x, y: baseline))
+            area.closeSubpath()
+        }
+        fill(area, with: .color(ink.color(opacity: fillOpacity)))
+    }
+
+    /// The line of the polylines alone; a run of a single sample is a dot of the line's width.
+    func dsTraceLine(_ lines: [[CGPoint]], ink: DSRGB, lineWidth: CGFloat) {
         var outline = Path()
         var dots = Path()
         for line in lines {
-            guard let first = line.first, let last = line.last else { continue }
+            guard let first = line.first else { continue }
             if line.count == 1 {
                 let radius = lineWidth / 2 + 0.25
                 dots.addEllipse(in: CGRect(x: first.x - radius, y: first.y - radius, width: radius * 2, height: radius * 2))
                 continue
             }
-            area.move(to: CGPoint(x: first.x, y: baseline))
-            for point in line { area.addLine(to: point) }
-            area.addLine(to: CGPoint(x: last.x, y: baseline))
-            area.closeSubpath()
             outline.move(to: first)
             for point in line.dropFirst() { outline.addLine(to: point) }
         }
-        fill(area, with: .color(ink.color(opacity: fillOpacity)))
         stroke(outline, with: .color(ink.color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
         fill(dots, with: .color(ink.color))
     }

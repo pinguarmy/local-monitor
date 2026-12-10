@@ -157,6 +157,24 @@ struct DSLevelLadder: View, Equatable {
 
 // MARK: - Section header
 
+/// A small SF Symbol in a meta line: sized to the 10 pt meta text, in one ink, hidden from
+/// VoiceOver (the line's words say the same).
+struct DSMetaSymbol: View, Equatable {
+    let name: String
+    var ink: DSInk = .accent
+    @DSTheme() private var palette
+
+    /// Point size of the symbol: a little under the meta text so it sits inside its caps.
+    static let size: CGFloat = 9
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: Self.size, weight: .semibold))
+            .foregroundColor(palette.color(ink))
+            .accessibilityHidden(true)
+    }
+}
+
 /// One item of a header's meta line: an optional key, an optional ladder and values.
 /// Items are separated by " · "; an item that is not in the array takes its separator with it,
 /// which is how a missing reading closes up.
@@ -172,6 +190,16 @@ struct DSMetaItem: Equatable {
     var ladder: DSLadderLevel? = nil
     /// Drawn in ink2, two spaces apart (see `DSMetaLine.joiner`).
     var values: [Value] = []
+    /// An SF Symbol drawn first, before the key, as a mark ("bolt.fill" before "Charging").
+    /// It is not read aloud: the words carry the meaning.
+    var symbol: String? = nil
+    /// The symbol's ink. A mark may take the accent; text never does.
+    var symbolInk: DSInk = .accent
+
+    /// A reading led by a symbol: "⚡ Charging" with the bolt in the accent.
+    static func symbolReading(_ symbol: String, _ value: String, strong: Bool = false, ink: DSInk = .accent) -> DSMetaItem {
+        DSMetaItem(values: [Value(text: value, strong: strong)], symbol: symbol, symbolInk: ink)
+    }
 
     /// A key with one reading: "swap 1.21 GB".
     static func reading(_ key: String? = nil, _ value: String, strong: Bool = false) -> DSMetaItem {
@@ -212,6 +240,9 @@ struct DSMetaLine: View, Equatable {
         value.hasPrefix("/") ? " " : "  "
     }
 
+    /// Space between a leading symbol and the text after it.
+    static let symbolGap: CGFloat = 3
+
     private func valuesText(_ item: DSMetaItem, leadingSpace: Bool) -> Text {
         var text = Text(verbatim: "")
         for (index, value) in item.values.enumerated() {
@@ -227,6 +258,10 @@ struct DSMetaLine: View, Equatable {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index > 0 {
                     DSType.text(DSStrings.separator, .meta, .ink3, in: palette).dsSingleLine()
+                }
+                if let symbol = item.symbol {
+                    DSMetaSymbol(name: symbol, ink: item.symbolInk)
+                        .padding(.trailing, Self.symbolGap)
                 }
                 if let key = item.key {
                     DSType.text(key, .meta, .ink3, in: palette).lineLimit(1)
@@ -328,13 +363,20 @@ struct DSReadout: View, Equatable {
     var width: CGFloat? = nil
     @DSTheme() private var palette
 
+    /// Space between the number and its unit, on top of the unit's own side bearing (about
+    /// 0.5 pt): 2.5 to 3 pt in all, as in the mockups ("5.71 GB", "23 %").
+    static let unitGap: CGFloat = 2
+
+    /// The stack spacing that gives `unitGap`: the number's tracking also tightens the advance
+    /// after its last digit, so that much is given back first.
+    static func unitSpacing(_ size: Size) -> CGFloat {
+        -size.role.style.tracking + unitGap
+    }
+
     var body: some View {
         if let value {
             VStack(alignment: .leading, spacing: 3) {
-                // The number's tracking also tightens the advance after its last digit; undoing
-                // just that leaves the unit's own side bearing (about 1 pt) as the gap, as in
-                // the mockups.
-                HStack(alignment: .firstTextBaseline, spacing: -size.role.style.tracking) {
+                HStack(alignment: .firstTextBaseline, spacing: Self.unitSpacing(size)) {
                     DSType.text(value, size.role, tone.textInk, in: palette).dsSingleLine()
                     if !unit.isEmpty {
                         DSType.text(unit, .heroUnit, .ink2, in: palette).dsSingleLine()
@@ -511,6 +553,10 @@ struct DSKeycapHint: View {
     let action: () -> Void
     @DSTheme() private var palette
 
+    /// The keycap's outline: the axis ink, one step stronger than a rule. A rule-coloured
+    /// outline on a 16 pt keycap vanished on the dark material.
+    static let borderInk: DSInk = .axis
+
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 5) {
@@ -521,7 +567,7 @@ struct DSKeycapHint: View {
                     .background(RoundedRectangle(cornerRadius: 3.5)
                         .fill(inverted ? palette.color(.ink1) : Color.clear))
                     .overlay(RoundedRectangle(cornerRadius: 3.5)
-                        .strokeBorder(palette.color(inverted ? .ink1 : .rule), lineWidth: 1))
+                        .strokeBorder(palette.color(inverted ? .ink1 : Self.borderInk), lineWidth: 1))
                 DSType.text(label, .hint, .ink2, in: palette).dsSingleLine()
             }
             .contentShape(Rectangle())
@@ -656,7 +702,8 @@ struct DSTopItem: Equatable, Identifiable {
     var number: String = ""
     /// The rest, drawn in ink2 ("G", or a whole value such as "84.3%").
     var unit: String = ""
-    /// Characters of the value's fixed field (the value is right-aligned in it); 0 hugs the value.
+    /// Characters of the widest usual value of its kind. Kept for callers; `DSTopLine` no
+    /// longer pads values to it (each item has a fixed slot instead, see `DSTopLine`).
     var field: Int = 0
 
     /// The name; a line identifies its items by position, since two apps can share a name.
@@ -695,38 +742,63 @@ struct DSTopItem: Equatable, Identifiable {
 /// The "Top" status line: a key and up to three consumers. Names truncate, values never do.
 /// With `showsChevron` the line ends in a chevron: the page wraps it in a button to a tab.
 /// Without items nothing is drawn.
+///
+/// Layout: after the key, three equal slots, one per consumer, whether or not it exists.
+/// In its slot an item is its name followed 6 pt later by its value, so a value always sits
+/// next to the name it belongs to (a fixed right-aligned value field left short values
+/// floating far from their names), and an item never moves when the one before it changes:
+/// each starts where its slot starts.
 struct DSTopLine: View, Equatable {
     let items: [DSTopItem]
     var showsChevron = false
     @DSTheme() private var palette
 
+    /// Consumers shown; a line always lays out this many slots.
+    static let slots = 3
+    /// Space between two slots, and after the key.
+    static let slotGap: CGFloat = 16
+    /// Space between the key and the first slot.
+    static let keyGap: CGFloat = 12
+    /// Space between a name and its value.
+    static let nameValueGap: CGFloat = 6
+    /// Room kept at the end for the chevron.
+    static let chevronRoom: CGFloat = 14
+
     /// What VoiceOver reads for the line.
     static func spoken(_ items: [DSTopItem]) -> String {
-        items.prefix(3).map { $0.spoken }.joined(separator: DSStrings.listSeparator)
+        items.prefix(slots).map { $0.spoken }.joined(separator: DSStrings.listSeparator)
+    }
+
+    @ViewBuilder
+    private func slot(_ item: DSTopItem?) -> some View {
+        if let item {
+            HStack(alignment: .firstTextBaseline, spacing: Self.nameValueGap) {
+                DSType.text(item.name, .nameSmall, .ink1, in: palette)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                (DSType.text(item.number, .meta, .ink1, in: palette)
+                    + DSType.text(item.unit, .meta, .ink2, in: palette))
+                    .dsSingleLine()
+                    .layoutPriority(1)
+            }
+        } else {
+            Color.clear.frame(height: 1)
+        }
     }
 
     var body: some View {
         if !items.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
+            let shown = Array(items.prefix(Self.slots))
+            HStack(alignment: .firstTextBaseline, spacing: Self.slotGap) {
                 DSType.text(DSStrings.top, .tileLabel, .ink3, in: palette)
                     .dsSingleLine()
-                    .padding(.trailing, -4)
-                ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        DSType.text(item.name, .nameSmall, .ink1, in: palette)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        // A fixed field, right-aligned: the items after it stay where they are
-                        // when this value gains a digit. A wider value widens the field.
-                        (DSType.text(item.number, .meta, .ink1, in: palette)
-                            + DSType.text(item.unit, .meta, .ink2, in: palette))
-                            .dsSingleLine()
-                            .frame(minWidth: DSMono.width(characters: item.field, role: .meta), alignment: .trailing)
-                            .layoutPriority(1)
-                    }
+                    .padding(.trailing, Self.keyGap - Self.slotGap)
+                ForEach(0..<Self.slots, id: \.self) { index in
+                    slot(index < shown.count ? shown[index] : nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.trailing, showsChevron ? 14 : 0)
+            .padding(.trailing, showsChevron ? Self.chevronRoom : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 14)
             .overlay(alignment: .trailing) {

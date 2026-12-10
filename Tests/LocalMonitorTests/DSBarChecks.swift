@@ -97,19 +97,23 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(spans.count == 5 && spans.allSatisfy { $0 != nil }, "ds every part has a span")
     let solid = spans.compactMap { $0 }
     check(solid[0].x == 0 && near(solid[0].width, 172), "ds first span: \(solid[0])")
-    check(near(solid[1].x, 174) && near(solid[4].x + solid[4].width, 386, 0.5), "ds spans follow the shares")
+    check(near(solid[1].x, 174) && near(solid[4].x + solid[4].width, 388, 0.5), "ds spans follow the shares; the last ends at the bar's end")
     check(zip(solid, solid.dropFirst()).allSatisfy { $1.x - ($0.x + $0.width) >= 1.5 && $1.x - ($0.x + $0.width) <= 2.5 }, "ds gaps are 2 pt within half a point")
     for (index, value) in kinds.enumerated() {
         let share = CGFloat((value ?? 0) / 8000) * 388
-        check(abs(solid[index].width - (share - 2)) <= 0.75, "ds span \(index) is proportional")
+        // Every part gives its gap to the part after it; the last has none after it.
+        check(abs(solid[index].width - (share - (index == kinds.count - 1 ? 0 : 2))) <= 0.75, "ds span \(index) is proportional")
     }
+    // A bar with room left on its scale keeps the gap after its last part.
+    let short = DSStackedBar.spans(values: [3590, 720], total: 8000, width: 388, gap: 2).compactMap { $0 }
+    check(abs(short[1].x + short[1].width - (CGFloat(4310.0 / 8000) * 388 - 2)) <= 0.75, "ds a bar that is not full keeps its last gap")
     // Missing and unreadable values have no span and leave no gap behind.
     let holes = DSStackedBar.spans(values: [100, nil, .nan, -5, 0, 100], total: 400, width: 400, gap: 2)
     check(holes.map { $0 == nil } == [false, true, true, true, true, false], "ds missing values have no span")
     check(holes[5]?.x == 100 && holes[5]?.width == 98, "ds the next span starts where the missing one would have")
     // No total, or a total smaller than the sum: the sum is the scale and the bar is exactly full.
     let full = DSStackedBar.spans(values: [300, 100], total: nil, width: 388, gap: 1).compactMap { $0 }
-    check(near(full[0].width, 290) && near(full[1].x, 291) && near(full[1].x + full[1].width, 387), "ds without a total the parts fill the bar")
+    check(near(full[0].width, 290) && near(full[1].x, 291) && near(full[1].x + full[1].width, 388), "ds without a total the parts fill the bar to its end")
     let over = DSStackedBar.spans(values: [6, 6], total: 8, width: 100, gap: 2).compactMap { $0 }
     check(near(over[1].x, 50) && over[1].x + over[1].width <= 100, "ds more than the total never overdraws")
     check(DSStackedBar.spans(values: [nil, nil], total: 8, width: 100, gap: 2) == [nil, nil], "ds nothing read, nothing drawn")
@@ -162,7 +166,7 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     let segments = DSAttribution.segments(apps: footprints, other: 370, width: 388)
     check(segments.count == 9, "ds eight apps and the other bucket, nothing else")
     check(segments.map { $0.app } == [0, 1, 2, 3, 4, 5, 6, 7, nil], "ds attribution order is rank order, then other")
-    check(segments[0].span.x == 0 && near(segments[8].span.x + segments[8].span.width, 387, 0.5), "ds attribution bar is exactly full")
+    check(segments[0].span.x == 0 && near(segments[8].span.x + segments[8].span.width, 388, 0.01), "ds attribution bar is exactly full: no track after the bucket")
     check(abs(segments.reduce(0) { $0 + $1.share } - 1) < 0.000001, "ds attribution shares sum to one")
     check(near(segments[0].span.width, 388 * 1020 / 3860 - 1, 0.5), "ds attribution widths are shares of the sum")
     check(segments.map { $0.key } == ["1", "2", "3", "4", "5", "6", "7", nil, "+"], "ds keys under segments wide enough: \(segments.map { $0.key })")

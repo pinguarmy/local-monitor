@@ -140,6 +140,8 @@ func runDSInstrumentChecks(_ check: (Bool, String) -> Void) {
     check(FlowGeometry.upper.maxX == 388 && FlowGeometry.lower.maxX == 388 && FlowGeometry.lower.maxY <= FlowGeometry.size.height, "ds flow nodes stay inside")
     check(FlowGeometry.lower.minY - FlowGeometry.upper.maxY == 5, "ds consumer nodes are 5 pt apart")
     check(FlowGeometry.single.midY == FlowGeometry.source.midY, "ds a single consumer sits on the source's centre line")
+    check(FlowGeometry.single.height == FlowGeometry.source.height && FlowGeometry.single.minY == FlowGeometry.source.minY,
+          "ds a single consumer is as tall as the source")
     check(FlowGeometry.source.maxX < FlowGeometry.junctionX && FlowGeometry.junctionX + FlowGeometry.arrow.width < FlowGeometry.upper.minX, "ds junction lies between the nodes")
     check(FlowGeometry.upper.midY < FlowGeometry.source.midY && FlowGeometry.source.midY < FlowGeometry.lower.midY, "ds the trunk meets the junction between the branches")
     check(FlowGeometry.reversedTipX(from: FlowGeometry.junctionX) == FlowGeometry.junctionX + FlowGeometry.wireWidth / 2

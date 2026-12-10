@@ -16,7 +16,7 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
     check(DSRGB(0x007A67).hex == "#007A67", "ds hex round trip")
     check(DSPalette.light.accent == DSRGB(0x007A67) && DSPalette.dark.accent == DSRGB(0x25CCA8), "ds accent tokens")
     check(DSPalette.light.ink1 == DSRGB(0x17191B) && DSPalette.dark.ink1 == DSRGB(0xECEEEF), "ds ink1 tokens")
-    check(DSPalette.light.track == DSRGB(0xDDDEDB) && DSPalette.dark.track == DSRGB(0x2C2E32), "ds track tokens")
+    check(DSPalette.light.track == DSRGB(0xDDDEDB) && DSPalette.dark.track == DSRGB(0x404347), "ds track tokens")
     check(DSPalette.light.warnFill == DSRGB(0xE08A00) && DSPalette.light.warn == DSRGB(0xA65700), "ds warn text and fill differ in light")
     check(near(DSRGB(0xFFFFFF).contrast(against: DSRGB(0x000000)), 21, 0.01), "ds contrast of black on white is 21")
     check(near(DSRGB(0x808080).contrast(against: DSRGB(0x808080)), 1), "ds contrast of a colour with itself is 1")
@@ -49,6 +49,27 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
               "ds increased contrast strengthens rules dark=\(dark)")
         check(high != base, "ds palettes differ by contrast dark=\(dark)")
     }
+
+    // Dark rules, axes, tracks and the hover wash stay visible where the panel is drawn: on
+    // the surface token and on the vibrant material behind it (rendered about #262626), in
+    // that order of strength; the earlier values (#303236 rule, #2C2E32 track) fell below
+    // 1.2:1 on the material and vanished.
+    let dark = DSPalette.dark
+    for (background, place) in [(dark.surface, "surface"), (DSPalette.darkMaterial, "material")] {
+        check(dark.axis.contrast(against: background) >= 1.9, "ds dark axis visible on the \(place)")
+        check(dark.rule.contrast(against: background) >= 1.6, "ds dark rule visible on the \(place)")
+        check(dark.track.contrast(against: background) >= 1.4, "ds dark track visible on the \(place)")
+        check(dark.hover.contrast(against: background) >= 1.3, "ds dark hover visible on the \(place)")
+    }
+    check(dark.axis.contrast(against: dark.surface) > dark.rule.contrast(against: dark.surface)
+          && dark.rule.contrast(against: dark.surface) > dark.track.contrast(against: dark.surface),
+          "ds dark axis > rule > track")
+    check(dark.accent.contrast(against: dark.track) >= 3 && dark.ink3.contrast(against: dark.track) >= 1.8,
+          "ds dark fills on the track stay distinct")
+    let darkHigh = DSPalette(isDark: true, increasedContrast: true)
+    check(darkHigh.strong.contrast(against: darkHigh.track) >= 7, "ds strong fill stands off the increased-contrast track")
+    check(DSKeycapHint.borderInk == .axis && dark.axis.contrast(against: dark.surface) > dark.rule.contrast(against: dark.surface),
+          "ds keycap border uses the axis ink")
 
     // A tint is the colour mixed over the surface.
     let tint = DSRGB(0x000000).mixed(over: DSRGB(0xFFFFFF), opacity: 0.25)
@@ -238,6 +259,8 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
               DSStrings.viewList, DSStrings.viewMap, DSStrings.footprintNote, DSStrings.more(4), DSStrings.unreadableNote(3)]
     check(zip(en, zh).allSatisfy { !$0.isEmpty && !$1.isEmpty && $0 != $1 }, "ds strings exist in both languages")
     check(en[1] == "Compr." && zh[1] == "已压缩", "ds the legend abbreviates Compressed in English only")
+    check(en[7] == "Name" && zh[7] == "名称", "ds the name column is headed Name: it lists helpers and tools, not only apps")
+    check(en[11] == "map" && zh[11] == "树图", "ds the map toggle is 树图 in zh")
     L10n.language = .english
     check(DSStrings.unreadableNote(1).hasPrefix("1 system process belongs"), "ds unreadable note singular")
     check(DSStrings.processesSpoken(1) == "1 process" && DSStrings.processesSpoken(7) == "7 processes", "ds process plural")

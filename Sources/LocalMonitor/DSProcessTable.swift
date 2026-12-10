@@ -32,6 +32,36 @@ enum DSProcessColumns {
     }
 }
 
+/// The "+" that stands for the "Other apps" bucket, drawn as two 1 pt strokes on the pixel
+/// grid instead of a glyph: the "+" of a small monospaced font is thin, sits under the middle
+/// of the digits beside it and lands between pixels. The table's bucket row shows it in the
+/// rank column ("−" while the bucket is open) and the attribution bar under the bucket's
+/// segment, so the two read as the same mark.
+enum DSBucketMark {
+    /// Arm length of the mark in the table row, and its centre in the rank column (where a
+    /// rank's first digit is).
+    static let rowSize: CGFloat = 7
+    static let rowCenterX: CGFloat = 4
+    /// The mark under the attribution bar: the size of a digit of the keys beside it.
+    static let keySize: CGFloat = 5
+
+    /// The strokes of a mark `size` across centred on `center` (snapped to the half-point
+    /// grid, so a 1 pt stroke covers whole pixels); `open` leaves the horizontal stroke alone (−).
+    static func path(center: CGPoint, size: CGFloat, open: Bool = false) -> Path {
+        let x = DSGrid.snap(center.x)
+        let y = DSGrid.snap(center.y)
+        let half = size / 2
+        var path = Path()
+        path.move(to: CGPoint(x: x - half, y: y))
+        path.addLine(to: CGPoint(x: x + half, y: y))
+        if !open {
+            path.move(to: CGPoint(x: x, y: y - half))
+            path.addLine(to: CGPoint(x: x, y: y + half))
+        }
+        return path
+    }
+}
+
 /// The tree guide of a group row: a vertical line with a stub to the name; the last row's line
 /// stops at the stub.
 struct DSTreeGuide: Shape {
@@ -183,19 +213,28 @@ struct DSProcessRowView: View, Equatable {
 
     private var isChild: Bool { row.kind == .group || row.kind == .groupMore }
 
+    /// The rank of an app row; the bucket row has a drawn mark instead (`DSBucketMark`).
     private var rankText: String {
         switch row.kind {
         case .app: return row.rank.map { DSFormat.rank($0) } ?? ""
-        case .other: return row.isExpanded ? "−" : "+"
-        case .group, .groupMore: return ""
+        case .other, .group, .groupMore: return ""
         }
     }
 
+    /// Names are primary text: an app's and a process group's name are ink1, whatever the
+    /// row's size; what qualifies them (a group's " × 12", "4 more", the bucket's label and
+    /// count) is quieter.
     private var nameText: Text {
         switch row.kind {
         case .app:
             return DSType.text(row.name, .name, .ink1, in: palette)
-        case .group, .groupMore:
+        case .group:
+            if let suffix = row.countSuffix, row.name.hasSuffix(suffix), row.name.count > suffix.count {
+                return DSType.text(String(row.name.dropLast(suffix.count)), .nameSmall, .ink1, in: palette)
+                    + DSType.text(suffix, .nameSmall, .ink3, in: palette)
+            }
+            return DSType.text(row.name, .nameSmall, .ink1, in: palette)
+        case .groupMore:
             return DSType.text(row.name, .nameSmall, .ink2, in: palette)
         case .other:
             var text = DSType.text(row.name, .name, .ink2, in: palette)
@@ -230,6 +269,10 @@ struct DSProcessRowView: View, Equatable {
         let child = row.kind == .group || row.kind == .groupMore
         if !rank.isEmpty {
             context.draw(DSType.text(rank, .tableRank, colors.color(.ink3)), at: CGPoint(x: 0, y: midY), anchor: .leading)
+        } else if row.kind == .other {
+            context.stroke(DSBucketMark.path(center: CGPoint(x: DSBucketMark.rowCenterX, y: DSGrid.snap(midY)),
+                                             size: DSBucketMark.rowSize, open: row.isExpanded),
+                           with: .color(colors.color(.ink3)), style: StrokeStyle(lineWidth: 1, lineCap: .butt))
         }
         if child {
             let guide = DSTreeGuide(isLast: row.isLastChild)

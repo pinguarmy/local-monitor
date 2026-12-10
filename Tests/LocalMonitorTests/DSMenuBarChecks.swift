@@ -118,12 +118,24 @@ func runDSMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(near(DSMenuBar.textWidth("111%", font: valueFont), DSMenuBar.textWidth("888%", font: valueFont)), "ds value digits are all one width")
     let labelWidth = max(DSMenuBar.textWidth("CPU", font: DSMenuBar.labelFont(for: "CPU")), DSMenuBar.textWidth("MEM", font: DSMenuBar.labelFont(for: "MEM")))
     check(labelWidth + Dual.labelGap + Dual.valueFieldWidth() <= dual.size.width, "ds dual line label and value never touch")
-    check(DSMenuBar.labelFont(for: "MEM").pointSize == 6.5 && DSMenuBar.labelFont(for: "内存").pointSize == 7.5, "ds label font: Latin 6.5 pt, Chinese 7.5 pt")
-    check(DSMenuBar.labelFont(forLabels: ["CPU", "内存"]).pointSize == 7.5 && DSMenuBar.labelFont(forLabels: ["CPU", "MEM"]).pointSize == 6.5
+    check(DSMenuBar.labelFont(for: "MEM").pointSize == 7 && DSMenuBar.labelFont(for: "内存").pointSize == 7.5, "ds label font: Latin 7 pt, Chinese 7.5 pt")
+    check(DSMenuBar.labelFont(forLabels: ["CPU", "内存"]).pointSize == 7.5 && DSMenuBar.labelFont(forLabels: ["CPU", "MEM"]).pointSize == 7
           && DSMenuBar.labelSize(forLabels: ["CPU", "内存"]) == 7.5, "ds stacked labels share one size")
     // A missing reading removes its row; the row left is centred; nothing left, no image.
-    check(DSMenuBar.baselines(rowCount: 2) == [9.5, 19.5] && DSMenuBar.baselines(rowCount: 1) == [14.5] && DSMenuBar.baselines(rowCount: 0).isEmpty,
+    check(DSMenuBar.baselines(rowCount: 2) == [9, 19] && DSMenuBar.baselines(rowCount: 1) == [14] && DSMenuBar.baselines(rowCount: 0).isEmpty,
           "ds menu bar row baselines: two rows, one centred")
+    check((DSMenuBar.baselines(rowCount: 2) + DSMenuBar.baselines(rowCount: 1)).allSatisfy { $0 == $0.rounded() },
+          "ds menu bar baselines are whole points (on the pixel grid at 1x)")
+    if let probe = CGContext(data: nil, width: 40, height: 22, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        probe.translateBy(x: 0, y: 22)
+        probe.scaleBy(x: 1, y: -1)
+        let aligned = DSMenuBar.pixelAligned(CGPoint(x: 17.38, y: 9), in: probe)
+        check(aligned == CGPoint(x: 17, y: 9), "ds menu bar text origin snaps to the 1x pixel grid (\(aligned))")
+        probe.scaleBy(x: 2, y: 2)
+        let aligned2 = DSMenuBar.pixelAligned(CGPoint(x: 8.69, y: 4.5), in: probe)
+        check(abs(aligned2.x - 8.5) < 0.001 && abs(aligned2.y - 4.5) < 0.001, "ds menu bar text origin snaps to the 2x pixel grid (\(aligned2))")
+    }
     check(dual.rows == [Dual.Row(label: "CPU", value: 23), Dual.Row(label: "MEM", value: 71)], "ds dual line rows")
     check(Dual(cpuPercent: 50, memoryPercent: nil).rows == [Dual.Row(label: "CPU", value: 50)]
           && Dual(cpuPercent: nil, memoryPercent: 40).rows == [Dual.Row(label: "MEM", value: 40)], "ds dual line drops a row without its reading")

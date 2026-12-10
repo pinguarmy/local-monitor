@@ -251,7 +251,7 @@ enum DSStackedBar {
     /// sliver after a big part pushes the next part half a point on instead of being painted
     /// over. A value that is missing, not finite or not positive has no span. If the values
     /// add up to more than `total` (or there is no total) their sum is the scale: the bar is
-    /// then exactly full, never overdrawn.
+    /// then exactly full, never overdrawn, and its last part reaches the bar's end.
     static func spans(values: [Double?], total: Double?, width: CGFloat, gap: CGFloat) -> [DSBarSpan?] {
         let clean = values.map { value -> Double in
             guard let value, value.isFinite, value > 0 else { return 0 }
@@ -261,17 +261,21 @@ enum DSStackedBar {
         guard sum > 0, sum.isFinite, width > 0, width.isFinite else { return values.map { _ in nil } }
         var scale = sum
         if let total, total.isFinite, total > sum { scale = total }
+        // On a full bar (no room left on the scale) the last part has no gap after it: it ends
+        // at the bar's end, so no sliver of track shows past it.
+        let fills = scale == sum
+        let lastIndex = clean.lastIndex { $0 > 0 }
         var cursor = 0.0
         var previousEnd: CGFloat? = nil
         var result: [DSBarSpan?] = []
-        for value in clean {
+        for (index, value) in clean.enumerated() {
             guard value > 0 else {
                 result.append(nil)
                 continue
             }
             let start = CGFloat(cursor / scale) * width
             let share = CGFloat(value / scale) * width
-            let drawn = max(share - gap, min(share, 1.5))
+            let drawn = fills && index == lastIndex ? share : max(share - gap, min(share, 1.5))
             var x = DSGrid.snap(start)
             if let previousEnd { x = max(x, previousEnd + gap) }
             let end = min(width, max(x + DSGrid.pixel, DSGrid.snap(start + drawn)))
@@ -475,6 +479,11 @@ struct DSAttributionBar: View, Equatable {
 
     static let barHeight: CGFloat = 10
     static let keysHeight: CGFloat = 12
+    /// Baseline of the rank keys (SF Mono 8 digits, about 5.7 pt tall).
+    static let keyBaseline: CGFloat = barHeight + 10
+    /// Centre of the bucket's "+" mark: the middle of the digits beside it, on a whole point
+    /// so its 1 pt strokes cover whole pixels.
+    static let markCenterY: CGFloat = 17
 
     var body: some View {
         let segments = DSAttribution.segments(apps: apps, other: other, width: width)
@@ -490,9 +499,13 @@ struct DSAttributionBar: View, Equatable {
                     context.dsPaint(.dsRounded(rect, radius: 1), bounds: rect,
                                     style: segment.app == nil ? .other : .app,
                                     palette: colors, opacity: dimmed ? 0.45 : 1)
-                    if let key = segment.key {
+                    if segment.app == nil, segment.key != nil {
+                        context.stroke(DSBucketMark.path(center: CGPoint(x: rect.midX, y: Self.markCenterY),
+                                                         size: DSBucketMark.keySize),
+                                       with: .color(colors.color(.ink3)), style: StrokeStyle(lineWidth: 1, lineCap: .butt))
+                    } else if let key = segment.key {
                         context.dsDraw(DSType.text(key, .tick, colors.color(.ink3)),
-                                       x: rect.midX, baseline: Self.barHeight + 10, anchor: .center)
+                                       x: rect.midX, baseline: Self.keyBaseline, anchor: .center)
                     }
                 }
             }

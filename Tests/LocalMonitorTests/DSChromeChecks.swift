@@ -1,6 +1,10 @@
 import Foundation
 import CoreGraphics
 
+private func near(_ a: CGFloat, _ b: CGFloat, _ tolerance: CGFloat = 0.0001) -> Bool {
+    abs(a - b) <= tolerance
+}
+
 /// Rules of the chrome primitives: ladders, tiles, header meta, "Top" lines and tabs.
 @MainActor
 func runDSChromeChecks(_ check: (Bool, String) -> Void) {
@@ -57,6 +61,13 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
     check(DSMetaItem.reading("swap", "1.21 GB", strong: true) == DSMetaItem(key: "swap", values: [.init(text: "1.21 GB", strong: true)]),
           "ds meta reading")
     check(DSMetaItem.note("updated 14:32:08").values.isEmpty && DSMetaItem.note("updated 14:32:08").spoken == "updated 14:32:08", "ds meta note")
+    // An optional leading symbol ("⚡ Charging"): drawn in its ink, never spoken (the word says it).
+    let charging = DSMetaItem.symbolReading("bolt.fill", "Charging")
+    check(charging.symbol == "bolt.fill" && charging.symbolInk == .accent && charging.key == nil && charging.spoken == "Charging",
+          "ds meta item with a leading symbol reads its words only")
+    check(DSMetaItem.reading("swap", "1.21 GB").symbol == nil && DSMetaLine.spoken([charging, used]) == "Charging, 5.71 / 8.00 GB",
+          "ds meta symbol is optional and silent in the line")
+    check(DSMetaLine.symbolGap >= 2 && DSMetaLine.symbolGap <= 4, "ds meta symbol gap")
 
     // "Top" items: CPU as one ink2 value, memory as number + unit letter; unreadable values drop the item.
     let gb = 1_073_741_824.0
@@ -76,6 +87,8 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
     let top = [DSTopItem.cpu(name: "A", percent: 1), DSTopItem.cpu(name: "B", percent: 2), DSTopItem.cpu(name: "C", percent: 3),
                DSTopItem.cpu(name: "D", percent: 4)].compactMap { $0 }
     check(DSTopLine.spoken(top) == "A 1.0%, B 2.0%, C 3.0%", "ds top line reads three items")
+    check(DSTopLine.slots == 3 && DSTopLine.nameValueGap < DSTopLine.slotGap && DSTopLine.keyGap <= DSTopLine.slotGap,
+          "ds top line lays out three slots: a value sits with its name, apart from the next slot")
     L10n.language = .simplifiedChinese
     check(DSTopLine.spoken(Array(top.prefix(2))) == "A 1.0%，B 2.0%", "ds top line separator in zh")
     L10n.language = .english
@@ -93,4 +106,9 @@ func runDSChromeChecks(_ check: (Bool, String) -> Void) {
           "ds readout line heights")
     check(DSReadout.Size.hero.role == .hero && DSReadout.Size.power.role == .heroPower && DSReadout.Size.device.role == .heroDevice,
           "ds readout roles")
+    // The unit stands 2 pt off the number whatever the size's tracking (the mockups' 2-3 pt).
+    check(DSReadout.unitGap == 2, "ds readout unit gap")
+    for size in [DSReadout.Size.hero, .power, .device] {
+        check(near(DSReadout.unitSpacing(size) + size.role.style.tracking, DSReadout.unitGap), "ds readout unit spacing \(size)")
+    }
 }
