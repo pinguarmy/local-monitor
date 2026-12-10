@@ -25,7 +25,10 @@ public enum DeviceChargingState: String, Codable, Sendable {
 
 /// No persistent identifiers or user-assigned device names are collected.
 public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiable {
-    /// An ordinal within this sample, not a UDID and not stable between samples.
+    /// Not a UDID and never derived from the device. From `DeviceReader` it is an ordinal within
+    /// one sample and not stable between samples. From `DeviceMonitor` it counts the attach
+    /// events since the monitor was started ("device-3" is the third attach it saw), so it
+    /// stays the same for as long as the device stays attached and the monitor keeps running.
     public let id: String
     public let productType: String?
     public let productVersion: String?
@@ -45,13 +48,53 @@ public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiabl
     /// Short human-readable source path, e.g. "diagnostics_relay IORegistry AppleSmartBattery". Nil when not attempted.
     public let batteryDetailsSource: String?
     public let message: String?
+    /// Battery terminal voltage in millivolts, from `BatteryData.Voltage` of the same diagnostics
+    /// reply. Nil when absent or outside `DeviceDecoder.batteryVoltageMillivoltRange`.
+    /// Key name taken from the macOS AppleSmartBatteryPack entry; unverified on a real iPhone.
+    public let batteryVoltageMillivolts: Int?
+    /// Battery current in milliamps, signed: positive flows into the battery (charging),
+    /// negative out of it (discharging). From `BatteryData.InstantAmperage`, falling back to
+    /// `BatteryData.Amperage`. Nil when absent or implausible. Unverified on a real iPhone.
+    public let batteryCurrentMilliamps: Int?
+    /// Power the connected adapter advertises, in watts. It is the adapter's rating, not what the
+    /// device draws. Only present when the reply carries an adapter-details dictionary; see
+    /// `DiagnosticsBatteryReader.adapterKeys` for why that is unlikely with the fixed request.
+    public let adapterWatts: Int?
+    /// Voltage the adapter advertises, in millivolts. Same caveats as `adapterWatts`.
+    public let adapterVoltageMillivolts: Int?
+    /// Current the adapter advertises, in milliamps. Same caveats as `adapterWatts`.
+    public let adapterCurrentMilliamps: Int?
+    /// When these values were last read successfully from the device. Set by `DeviceMonitor`;
+    /// nil from the one-shot `DeviceReader`, whose `DeviceSnapshot.capturedAt` says the same.
+    /// On a stale card this is older than `capturedAt`.
+    public let lastReadAt: Date?
+    /// Non-nil marks the card as stale: the device is still attached, the latest read of it
+    /// failed for this reason (`timedOut`, `requiresUnlockAndTrust` or `unavailable`), and every
+    /// value on the card is the previous successful reading from `lastReadAt`. Only
+    /// `DeviceMonitor` produces stale cards; a detached device is removed instead.
+    public let staleReason: DeviceReadStatus?
+
+    /// True when the card repeats an earlier reading because the latest read failed.
+    public var isStale: Bool { staleReason != nil }
+
+    /// Battery-side power in watts: voltage times current, with the sign of the current
+    /// (positive while charging, negative while discharging). Not adapter or whole-device power,
+    /// and the two readings are not sampled atomically. Nil unless both are present.
+    public var batteryPowerWatts: Double? {
+        guard let batteryVoltageMillivolts, let batteryCurrentMilliamps else { return nil }
+        return Double(batteryVoltageMillivolts) * Double(batteryCurrentMilliamps) / 1_000_000
+    }
 
     public init(id: String, productType: String? = nil, productVersion: String? = nil,
                 kind: DeviceKind, batteryPercentage: Int? = nil,
                 chargingState: DeviceChargingState? = nil, externalPowerConnected: Bool? = nil,
                 temperatureCelsius: Double? = nil, cycleCount: Int? = nil,
                 designCapacityMAh: Int? = nil, fullChargeCapacityMAh: Int? = nil,
-                batteryDetailsStatus: String? = nil, batteryDetailsSource: String? = nil, message: String? = nil) {
+                batteryDetailsStatus: String? = nil, batteryDetailsSource: String? = nil, message: String? = nil,
+                batteryVoltageMillivolts: Int? = nil, batteryCurrentMilliamps: Int? = nil,
+                adapterWatts: Int? = nil, adapterVoltageMillivolts: Int? = nil,
+                adapterCurrentMilliamps: Int? = nil, lastReadAt: Date? = nil,
+                staleReason: DeviceReadStatus? = nil) {
         self.id = id
         self.productType = productType
         self.productVersion = productVersion
@@ -66,6 +109,29 @@ public struct ConnectedDeviceSnapshot: Codable, Sendable, Equatable, Identifiabl
         self.batteryDetailsStatus = batteryDetailsStatus
         self.batteryDetailsSource = batteryDetailsSource
         self.message = message
+        self.batteryVoltageMillivolts = batteryVoltageMillivolts
+        self.batteryCurrentMilliamps = batteryCurrentMilliamps
+        self.adapterWatts = adapterWatts
+        self.adapterVoltageMillivolts = adapterVoltageMillivolts
+        self.adapterCurrentMilliamps = adapterCurrentMilliamps
+        self.lastReadAt = lastReadAt
+        self.staleReason = staleReason
+    }
+
+    /// The same reading, marked as stale for `reason`. `lastReadAt` is kept, which is the point.
+    func markedStale(reason: DeviceReadStatus) -> ConnectedDeviceSnapshot {
+        ConnectedDeviceSnapshot(
+            id: id, productType: productType, productVersion: productVersion, kind: kind,
+            batteryPercentage: batteryPercentage, chargingState: chargingState,
+            externalPowerConnected: externalPowerConnected, temperatureCelsius: temperatureCelsius,
+            cycleCount: cycleCount, designCapacityMAh: designCapacityMAh,
+            fullChargeCapacityMAh: fullChargeCapacityMAh, batteryDetailsStatus: batteryDetailsStatus,
+            batteryDetailsSource: batteryDetailsSource, message: message,
+            batteryVoltageMillivolts: batteryVoltageMillivolts,
+            batteryCurrentMilliamps: batteryCurrentMilliamps, adapterWatts: adapterWatts,
+            adapterVoltageMillivolts: adapterVoltageMillivolts,
+            adapterCurrentMilliamps: adapterCurrentMilliamps, lastReadAt: lastReadAt,
+            staleReason: reason)
     }
 }
 
@@ -91,4 +157,7 @@ public struct DeviceSnapshot: Codable, Sendable, Equatable {
         self.message = message
         self.issue = issue
     }
+
+    /// True when at least one card repeats an earlier reading (see `ConnectedDeviceSnapshot.staleReason`).
+    public var hasStaleDevices: Bool { devices.contains { $0.isStale } }
 }

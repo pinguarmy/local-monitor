@@ -6,7 +6,8 @@ import Darwin
 /// Starts com.apple.mobile.diagnostics_relay and sends exactly one fixed narrow query:
 ///   {"Request":"IORegistry","EntryName":"AppleSmartBatteryPack"}
 /// Wire format is the lockdown plist framing: 4-byte big-endian length + XML plist.
-/// Values are read ONLY from the explicit path Diagnostics.IORegistry.BatteryData —
+/// Values are read ONLY from the explicit path Diagnostics.IORegistry.BatteryData, plus three
+/// numbers from Diagnostics.IORegistry.AdapterDetails when that dictionary is present —
 /// no recursion, no plane walks, no other keys. This selected source carries Temperature in
 /// centi-degrees Celsius and DesignCapacity/NominalChargeCapacity/AppleRawMaxCapacity
 /// in mAh, unlike the AppleSmartBattery class entry whose top-level MaxCapacity /
@@ -28,8 +29,28 @@ enum DiagnosticsBatteryReader {
     /// Numeric keys read from the explicit BatteryData dictionary. Everything else in the
     /// response is never copied. Raw values keep their on-device units; conversion and
     /// range validation happen in DeviceDecoder.
+    ///
+    /// Voltage (mV), InstantAmperage and Amperage (signed mA, positive while charging) were added
+    /// for charging power. No iPhone was available to confirm them: the names are the ones the
+    /// macOS AppleSmartBatteryPack entry publishes in its BatteryData dictionary, which is the
+    /// same key family as the keys above. They are unverified on a real iPhone, and absent or
+    /// implausible values simply stay nil.
     static let packKeys: Set<String> = ["Temperature", "VirtualTemperature", "DesignCapacity",
-                                        "NominalChargeCapacity", "AppleRawMaxCapacity", "CycleCount"]
+                                        "NominalChargeCapacity", "AppleRawMaxCapacity", "CycleCount",
+                                        "Voltage", "InstantAmperage", "Amperage"]
+    /// Numeric keys read from the entry's AdapterDetails dictionary, when the reply has one:
+    /// the adapter's advertised watts, millivolts and milliamps. That dictionary also carries a
+    /// serial number, a name, a model and a manufacturer; none of them is ever copied, and
+    /// only these three names are looked up.
+    ///
+    /// Unverified on a real iPhone. On macOS, AdapterDetails belongs to the AppleSmartBattery
+    /// entry, not to the AppleSmartBatteryPack entry the fixed request names, so a device that
+    /// is laid out the same way will not send it and the adapter fields stay nil. A second
+    /// request for the other entry is deliberately not sent.
+    static let adapterKeys: Set<String> = ["Watts", "AdapterVoltage", "Current"]
+    /// Adapter values are stored under this prefix so that they can never be confused with a
+    /// BatteryData key of the same name.
+    static let adapterPrefix = "AdapterDetails."
 
     static func read(device: UnsafeMutableRawPointer, library: MobileDeviceLibrary,
                      deadline: TimeInterval, progress: DeviceReadProgress) -> BatteryDiagnostics {
@@ -63,18 +84,24 @@ enum DiagnosticsBatteryReader {
     }
 
     /// Copies whitelisted numeric scalars from the explicit Diagnostics.IORegistry.BatteryData
-    /// path only. Top-level lookalikes (MaxCapacity/FullChargeCapacity percentages, temperature
-    /// keys outside BatteryData) are never read. Separated from transport for fixture testing.
+    /// path, and the three `adapterKeys` from Diagnostics.IORegistry.AdapterDetails under
+    /// `adapterPrefix`. Top-level lookalikes (MaxCapacity/FullChargeCapacity percentages,
+    /// temperature keys outside BatteryData) are never read, and no string is ever copied.
+    /// Separated from transport for fixture testing.
     static func extractPackValues(response: [String: Any]) -> [String: NSNumber] {
         guard let diagnostics = response["Diagnostics"] as? [String: Any],
-              let registry = diagnostics["IORegistry"] as? [String: Any],
-              let batteryData = registry["BatteryData"] as? [String: Any] else { return [:] }
+              let registry = diagnostics["IORegistry"] as? [String: Any] else { return [:] }
         var values: [String: NSNumber] = [:]
-        for key in packKeys {
-            if let number = batteryData[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-                values[key] = number
+        func copy(_ keys: Set<String>, from source: Any?, prefix: String = "") {
+            guard let source = source as? [String: Any] else { return }
+            for key in keys {
+                if let number = source[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                    values[prefix + key] = number
+                }
             }
         }
+        copy(packKeys, from: registry["BatteryData"])
+        copy(adapterKeys, from: registry["AdapterDetails"], prefix: adapterPrefix)
         return values
     }
 

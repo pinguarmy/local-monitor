@@ -137,4 +137,6 @@ enum DeviceMessage {
     static let partiallyAvailable = "Some devices were read; others could not be read. Check that they are unlocked, trusted and connected."
     static let requiresUnlockAndTrust = "The device must be unlocked and trust this Mac. Complete trust manually in Finder and on the device, then refresh. This app never pairs automatically."
     static let deviceUnreadable = "A device was found but cannot be read right now. Check the connection and any device restrictions, then try again."
+    static let monitorNotRunning = "Device monitoring is not running. Start it before reading devices."
+    static let staleShown = "A device could not be read just now. Its last successful reading is shown and marked as stale."
 }

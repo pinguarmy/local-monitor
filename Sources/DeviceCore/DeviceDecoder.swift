@@ -29,6 +29,15 @@ enum BatteryDiagnostics {
 /// The AppleSmartBattery class entry's top-level MaxCapacity/FullChargeCapacity are
 /// percentages on iOS and are never accepted as mAh; only the nested BatteryData path
 /// above is read, so they cannot be picked up even by name.
+///
+/// Charging power (key names from the macOS entry of the same family; unverified on a real
+/// iPhone, see DiagnosticsBatteryReader.packKeys and adapterKeys):
+///   - BatteryData.Voltage is millivolts.
+///   - BatteryData.InstantAmperage, else BatteryData.Amperage, is signed milliamps: positive
+///     into the battery, negative out of it. A negative current that arrives as an unsigned
+///     two's-complement pattern is outside the range and stays nil; its width is never guessed.
+///   - AdapterDetails.Watts / AdapterVoltage / Current are the adapter's advertised watts,
+///     millivolts and milliamps, shown only while the device reports external power.
 enum DeviceDecoder {
     /// Sanity bounds for pack metrics. Temperature is accepted only inside -20...100°C
     /// after the source-specific centi-C conversion. Design capacity must be a plausible
@@ -37,9 +46,20 @@ enum DeviceDecoder {
     static let centiCelsiusRange = -2_000...10_000
     static let designCapacityMAhRange = 500...30_000
     static let fullChargeCapacityMAhRange = 0...60_000
+    /// Plausibility bounds for the charging-power fields. Voltage spans one deeply discharged
+    /// cell to a multi-cell pack; current covers the fastest tablet charging with a wide margin
+    /// (zero is a real reading on a full, idle pack). Adapter bounds follow USB Power Delivery:
+    /// up to 240 W, 48 V nominal and 5 A, with headroom for proprietary supplies.
+    static let batteryVoltageMillivoltRange = 2_000...20_000
+    static let batteryCurrentMilliampRange = -20_000...20_000
+    static let adapterWattsRange = 1...240
+    static let adapterVoltageMillivoltRange = 3_000...50_000
+    static let adapterCurrentMilliampRange = 1...10_000
 
+    /// `readAt` is stamped on the card as `lastReadAt`; the decoder itself never reads a clock.
     static func decode(product: [String: Any], battery: [String: Any],
-                       diagnostics: BatteryDiagnostics = .notAttempted, ordinal: Int) -> ConnectedDeviceSnapshot? {
+                       diagnostics: BatteryDiagnostics = .notAttempted, ordinal: Int,
+                       readAt: Date? = nil) -> ConnectedDeviceSnapshot? {
         let type = safeString(product["ProductType"], pattern: "^(iPhone|iPad)[0-9]+,[0-9]+$")
         let deviceClass = product["DeviceClass"] as? String
         let kind: DeviceKind
@@ -54,8 +74,14 @@ enum DeviceDecoder {
         var temperature: Double?
         var designMAh: Int?
         var fullChargeMAh: Int?
+        var voltageMV: Int?
+        var currentMA: Int?
+        var adapterWatts: Int?
+        var adapterMV: Int?
+        var adapterMA: Int?
         var detailsStatus: String?
         var detailsSource: String?
+        let externalPower = boolean(battery["ExternalConnected"])
         switch diagnostics {
         case .notAttempted:
             break
@@ -87,7 +113,21 @@ enum DeviceDecoder {
             }
             designMAh = design
             fullChargeMAh = fullCandidate
+            voltageMV = integer(values["Voltage"], range: batteryVoltageMillivoltRange)
+            // Instantaneous first; the gauge's averaged Amperage is the fallback.
+            currentMA = integer(values["InstantAmperage"], range: batteryCurrentMilliampRange)
+                ?? integer(values["Amperage"], range: batteryCurrentMilliampRange)
+            // An adapter the device says is not connected has no rating worth showing.
+            if externalPower != false {
+                let prefix = DiagnosticsBatteryReader.adapterPrefix
+                adapterWatts = integer(values[prefix + "Watts"], range: adapterWattsRange)
+                adapterMV = integer(values[prefix + "AdapterVoltage"], range: adapterVoltageMillivoltRange)
+                adapterMA = integer(values[prefix + "Current"], range: adapterCurrentMilliampRange)
+            }
+            // "available" keeps its meaning (the four health metrics); the charging-power
+            // fields only decide between "partial" and "failed" when those are all missing.
             let anyValue = cycles != nil || temperature != nil || designMAh != nil || fullChargeMAh != nil
+                || voltageMV != nil || currentMA != nil || adapterWatts != nil || adapterMV != nil || adapterMA != nil
             detailsStatus = (cycles != nil && temperature != nil && designMAh != nil && fullChargeMAh != nil)
                 ? "available" : (anyValue ? "partial" : "failed")
         }
@@ -110,11 +150,14 @@ enum DeviceDecoder {
             id: "device-\(ordinal)", productType: type,
             productVersion: safeString(product["ProductVersion"], pattern: "^[0-9]+(\\.[0-9]+){0,3}$"),
             kind: kind, batteryPercentage: percentage, chargingState: state,
-            externalPowerConnected: boolean(battery["ExternalConnected"]),
+            externalPowerConnected: externalPower,
             temperatureCelsius: temperature, cycleCount: cycles,
             designCapacityMAh: designMAh, fullChargeCapacityMAh: fullChargeMAh,
             batteryDetailsStatus: detailsStatus, batteryDetailsSource: detailsSource,
-            message: message
+            message: message,
+            batteryVoltageMillivolts: voltageMV, batteryCurrentMilliamps: currentMA,
+            adapterWatts: adapterWatts, adapterVoltageMillivolts: adapterMV,
+            adapterCurrentMilliamps: adapterMA, lastReadAt: readAt
         )
     }
 

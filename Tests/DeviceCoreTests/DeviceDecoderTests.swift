@@ -190,20 +190,25 @@ final class DeviceDecoderTests: XCTestCase {
             "Status": "Success",
             "Diagnostics": ["IORegistry": [
                 "Temperature": 9999, "MaxCapacity": 100, "DesignCapacity": 1,
+                "Voltage": 9999, "InstantAmperage": 9999,
                 "BatteryData": [
                     "Temperature": 3025, "CycleCount": 42, "MaxCapacity": 100,
-                    "Amperage": -120, "SerialNumber": "PRIVATE_SENTINEL"
+                    "Amperage": -120, "SerialNumber": "PRIVATE_SENTINEL", "Serial": "PRIVATE_SENTINEL",
+                    "BatteryPower": 7, "FilteredCurrent": 7
                 ],
-                "Other": ["DesignCapacity": 4000]
+                "Other": ["DesignCapacity": 4000, "Voltage": 4000]
             ]]
         ]
         let values = DiagnosticsBatteryReader.extractPackValues(response: response)
-        XCTAssertEqual(values.count, 2)
+        XCTAssertEqual(values.count, 3)
         XCTAssertEqual(values["Temperature"]?.intValue, 3025)
         XCTAssertEqual(values["CycleCount"]?.intValue, 42)
+        XCTAssertEqual(values["Amperage"]?.intValue, -120)
         XCTAssertNil(values["DesignCapacity"])
         XCTAssertNil(values["MaxCapacity"])
-        XCTAssertNil(values["Amperage"])
+        XCTAssertNil(values["Voltage"])
+        XCTAssertNil(values["InstantAmperage"])
+        XCTAssertNil(values["BatteryPower"])
         for broken: [String: Any] in [
             ["Status": "Success"],
             ["Diagnostics": ["IORegistry": [:]]],
@@ -255,6 +260,245 @@ final class DeviceDecoderTests: XCTestCase {
         XCTAssertNil(skipped.cycleCount)
     }
 
+    /// Synthetic fixture with the key names of the macOS AppleSmartBatteryPack entry: voltage in
+    /// mV and signed current in mA give battery-side watts with the sign of the current.
+    func testPackChargingPowerDecodesWithSign() {
+        let charging = DeviceDecoder.decode(product: phone, battery: ["ExternalConnected": true], diagnostics: .values([
+            "Voltage": 4200, "InstantAmperage": 1500, "Amperage": 1400
+        ]), ordinal: 1)!
+        XCTAssertEqual(charging.batteryVoltageMillivolts, 4200)
+        XCTAssertEqual(charging.batteryCurrentMilliamps, 1500)
+        XCTAssertTrue(charging.batteryPowerWatts.map { abs($0 - 6.3) < 1e-9 } ?? false)
+        // The power fields alone make the details "partial", never "available".
+        XCTAssertEqual(charging.batteryDetailsStatus, "partial")
+        let discharging = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+            "Voltage": 3800, "InstantAmperage": -500
+        ]), ordinal: 1)!
+        XCTAssertEqual(discharging.batteryCurrentMilliamps, -500)
+        XCTAssertTrue(discharging.batteryPowerWatts.map { abs($0 + 1.9) < 1e-9 } ?? false)
+        // A full, idle pack reports zero current: a real reading, and zero watts.
+        let idle = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+            "Voltage": 4350, "InstantAmperage": 0
+        ]), ordinal: 1)!
+        XCTAssertEqual(idle.batteryCurrentMilliamps, 0)
+        XCTAssertEqual(idle.batteryPowerWatts, 0)
+        // The averaged Amperage stands in when the instantaneous value is missing or implausible.
+        let averaged = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+            "Voltage": 4000, "Amperage": -250
+        ]), ordinal: 1)!
+        XCTAssertEqual(averaged.batteryCurrentMilliamps, -250)
+        let fallback = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+            "Voltage": 4000, "InstantAmperage": 99_999, "Amperage": 800
+        ]), ordinal: 1)!
+        XCTAssertEqual(fallback.batteryCurrentMilliamps, 800)
+        // One without the other: the present value is shown, the power is not guessed.
+        let voltageOnly = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values(["Voltage": 4000]), ordinal: 1)!
+        XCTAssertEqual(voltageOnly.batteryVoltageMillivolts, 4000)
+        XCTAssertNil(voltageOnly.batteryCurrentMilliamps)
+        XCTAssertNil(voltageOnly.batteryPowerWatts)
+        let currentOnly = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values(["Amperage": 300]), ordinal: 1)!
+        XCTAssertNil(currentOnly.batteryVoltageMillivolts)
+        XCTAssertNil(currentOnly.batteryPowerWatts)
+        // Without the diagnostics reply, or from the lockdown battery domain, nothing is taken.
+        let none = DeviceDecoder.decode(product: phone, battery: ["Voltage": 4200, "InstantAmperage": 1500], ordinal: 1)!
+        XCTAssertNil(none.batteryVoltageMillivolts)
+        XCTAssertNil(none.batteryCurrentMilliamps)
+        // The four health metrics still decide "available"; power fields ride along.
+        let complete = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+            "Temperature": 3025, "CycleCount": 42, "DesignCapacity": 4000, "AppleRawMaxCapacity": 3950,
+            "Voltage": 4200, "InstantAmperage": 1500
+        ]), ordinal: 1)!
+        XCTAssertEqual(complete.batteryDetailsStatus, "available")
+        XCTAssertEqual(complete.batteryVoltageMillivolts, 4200)
+    }
+
+    /// Absent, mistyped or implausible voltage and current stay nil. A negative current that
+    /// arrives as an unsigned two's-complement pattern is not reinterpreted.
+    func testPackChargingPowerRejectsImplausibleValues() {
+        let voltageRange = DeviceDecoder.batteryVoltageMillivoltRange
+        let currentRange = DeviceDecoder.batteryCurrentMilliampRange
+        XCTAssertEqual(voltageRange.lowerBound, 2_000)
+        XCTAssertEqual(voltageRange.upperBound, 20_000)
+        XCTAssertEqual(currentRange.lowerBound, -20_000)
+        XCTAssertEqual(currentRange.upperBound, 20_000)
+        let badVoltages: [NSNumber] = [NSNumber(value: 0), NSNumber(value: 1_999), NSNumber(value: 20_001),
+                                       NSNumber(value: -4_200), NSNumber(value: 4200.5), NSNumber(value: true),
+                                       NSNumber(value: Double.nan), NSNumber(value: 4)]
+        for invalid in badVoltages {
+            let value = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+                "Voltage": invalid, "InstantAmperage": 1000, "CycleCount": 42
+            ]), ordinal: 1)!
+            XCTAssertNil(value.batteryVoltageMillivolts)
+            XCTAssertNil(value.batteryPowerWatts)
+            XCTAssertEqual(value.batteryCurrentMilliamps, 1000)
+            XCTAssertEqual(value.cycleCount, 42)
+        }
+        let badCurrents: [NSNumber] = [NSNumber(value: 20_001), NSNumber(value: -20_001), NSNumber(value: 100.5),
+                                       NSNumber(value: true), NSNumber(value: Double.infinity),
+                                       NSNumber(value: UInt32.max - 119), NSNumber(value: UInt64.max - 119),
+                                       NSNumber(value: UInt16.max - 119)]
+        for invalid in badCurrents {
+            let value = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+                "Voltage": 4000, "InstantAmperage": invalid, "Amperage": invalid
+            ]), ordinal: 1)!
+            XCTAssertNil(value.batteryCurrentMilliamps)
+            XCTAssertNil(value.batteryPowerWatts)
+            XCTAssertEqual(value.batteryVoltageMillivolts, 4000)
+        }
+        for edge in [voltageRange.lowerBound, voltageRange.upperBound] {
+            let value = DeviceDecoder.decode(product: phone, battery: [:],
+                                             diagnostics: .values(["Voltage": NSNumber(value: edge)]), ordinal: 1)!
+            XCTAssertEqual(value.batteryVoltageMillivolts, edge)
+        }
+        for edge in [currentRange.lowerBound, currentRange.upperBound] {
+            let value = DeviceDecoder.decode(product: phone, battery: [:],
+                                             diagnostics: .values(["InstantAmperage": NSNumber(value: edge)]), ordinal: 1)!
+            XCTAssertEqual(value.batteryCurrentMilliamps, edge)
+        }
+        // Only implausible power values: nothing was decoded, so the details count as failed.
+        let nothing = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values([
+            "Voltage": 1, "InstantAmperage": 99_999
+        ]), ordinal: 1)!
+        XCTAssertEqual(nothing.batteryDetailsStatus, "failed")
+    }
+
+    /// From the adapter-details dictionary only three numbers are copied. It also carries a
+    /// serial number and names; they are never looked at.
+    func testAdapterDetailsCopiesNumbersOnly() throws {
+        let menu: [[String: Any]] = [["MaxCurrent": 3000, "MaxVoltage": 5000]]
+        let adapter: [String: Any] = [
+            "Watts": 20, "AdapterVoltage": 9000, "Current": 2220,
+            "SerialString": "PRIVATE_SENTINEL", "Name": "PRIVATE_SENTINEL", "Model": "PRIVATE_SENTINEL",
+            "Manufacturer": "PRIVATE_SENTINEL", "Description": "PRIVATE_SENTINEL",
+            "FwVersion": "PRIVATE_SENTINEL", "HwVersion": "PRIVATE_SENTINEL",
+            "AdapterID": 28675, "FamilyCode": -536854518, "PMUConfiguration": 1490, "IsWireless": false,
+            "UsbHvcMenu": menu
+        ]
+        let rawAdapters: [[String: Any]] = [["Watts": 96, "SerialString": "PRIVATE_SENTINEL"]]
+        // An adapter dictionary nested somewhere else is not the entry's own and is not read.
+        let nestedAdapter: [String: Any] = ["Watts": 96, "AdapterVoltage": 20000, "Current": 4800]
+        let batteryData: [String: Any] = [
+            "CycleCount": 42, "Voltage": 4100, "InstantAmperage": 1800, "Serial": "PRIVATE_SENTINEL",
+            "AdapterDetails": nestedAdapter
+        ]
+        let registry: [String: Any] = [
+            "AdapterDetails": adapter, "AppleRawAdapterDetails": rawAdapters,
+            "Serial": "PRIVATE_SENTINEL", "BatteryData": batteryData
+        ]
+        let diagnostics: [String: Any] = ["IORegistry": registry]
+        let response: [String: Any] = ["Status": "Success", "Diagnostics": diagnostics]
+        let values = DiagnosticsBatteryReader.extractPackValues(response: response)
+        XCTAssertEqual(values.count, 6)
+        XCTAssertEqual(values["AdapterDetails.Watts"]?.intValue, 20)
+        XCTAssertEqual(values["AdapterDetails.AdapterVoltage"]?.intValue, 9000)
+        XCTAssertEqual(values["AdapterDetails.Current"]?.intValue, 2220)
+        XCTAssertEqual(values["Voltage"]?.intValue, 4100)
+        XCTAssertEqual(values["InstantAmperage"]?.intValue, 1800)
+        XCTAssertEqual(values["CycleCount"]?.intValue, 42)
+        // The adapter's own keys never land under a battery name, and nothing else is copied.
+        XCTAssertNil(values["Watts"])
+        XCTAssertNil(values["Current"])
+        XCTAssertNil(values["AdapterDetails.AdapterID"])
+        XCTAssertNil(values["AdapterDetails.PMUConfiguration"])
+        XCTAssertNil(values["AdapterDetails.IsWireless"])
+        XCTAssertEqual(DiagnosticsBatteryReader.adapterKeys, ["Watts", "AdapterVoltage", "Current"])
+
+        let card = DeviceDecoder.decode(product: phone, battery: ["ExternalConnected": true],
+                                        diagnostics: .values(values), ordinal: 1)!
+        XCTAssertEqual(card.adapterWatts, 20)
+        XCTAssertEqual(card.adapterVoltageMillivolts, 9000)
+        XCTAssertEqual(card.adapterCurrentMilliamps, 2220)
+        XCTAssertEqual(card.batteryVoltageMillivolts, 4100)
+        let json = String(decoding: try JSONEncoder().encode(card), as: UTF8.self)
+        XCTAssertFalse(json.contains("PRIVATE_SENTINEL"))
+        // Unknown external power still shows the rating; a device that says it is not on
+        // external power does not.
+        let unknown = DeviceDecoder.decode(product: phone, battery: [:], diagnostics: .values(values), ordinal: 1)!
+        XCTAssertEqual(unknown.adapterWatts, 20)
+        let unplugged = DeviceDecoder.decode(product: phone, battery: ["ExternalConnected": false],
+                                             diagnostics: .values(values), ordinal: 1)!
+        XCTAssertNil(unplugged.adapterWatts)
+        XCTAssertNil(unplugged.adapterVoltageMillivolts)
+        XCTAssertNil(unplugged.adapterCurrentMilliamps)
+        XCTAssertEqual(unplugged.batteryVoltageMillivolts, 4100)
+
+        // Mistyped, boolean or out-of-range adapter values stay nil, each on its own.
+        let invalidAdapterValues: [(String, NSNumber)] = [
+            ("Watts", NSNumber(value: 0)), ("Watts", NSNumber(value: 241)), ("Watts", NSNumber(value: true)),
+            ("AdapterVoltage", NSNumber(value: 2_999)), ("AdapterVoltage", NSNumber(value: 50_001)),
+            ("Current", NSNumber(value: 0)), ("Current", NSNumber(value: 10_001)), ("Current", NSNumber(value: 1.5))
+        ]
+        for (key, invalid) in invalidAdapterValues {
+            var broken = values
+            broken["AdapterDetails." + key] = invalid
+            let value = DeviceDecoder.decode(product: phone, battery: ["ExternalConnected": true],
+                                             diagnostics: .values(broken), ordinal: 1)!
+            XCTAssertEqual(value.adapterWatts == nil, key == "Watts")
+            XCTAssertEqual(value.adapterVoltageMillivolts == nil, key == "AdapterVoltage")
+            XCTAssertEqual(value.adapterCurrentMilliamps == nil, key == "Current")
+        }
+        // An adapter entry that is not a dictionary, or a string where a number belongs.
+        let mistyped: [String: Any] = ["Watts": "20", "AdapterVoltage": "9000", "Current": true]
+        let brokenAdapters: [Any] = ["not-a-dict", mistyped, 20]
+        for broken in brokenAdapters {
+            let cycles: [String: Any] = ["CycleCount": 42]
+            let brokenRegistry: [String: Any] = ["AdapterDetails": broken, "BatteryData": cycles]
+            let brokenDiagnostics: [String: Any] = ["IORegistry": brokenRegistry]
+            let reply: [String: Any] = ["Diagnostics": brokenDiagnostics]
+            let extracted = DiagnosticsBatteryReader.extractPackValues(response: reply)
+            XCTAssertEqual(extracted.count, 1)
+            XCTAssertEqual(extracted["CycleCount"]?.intValue, 42)
+        }
+        // The adapter numbers are found even when the reply has no BatteryData at all.
+        let lone: [String: Any] = ["Watts": 5]
+        let loneRegistry: [String: Any] = ["AdapterDetails": lone]
+        let loneDiagnostics: [String: Any] = ["IORegistry": loneRegistry]
+        let adapterOnly = DiagnosticsBatteryReader.extractPackValues(response: ["Diagnostics": loneDiagnostics])
+        XCTAssertEqual(adapterOnly.count, 1)
+        XCTAssertEqual(adapterOnly["AdapterDetails.Watts"]?.intValue, 5)
+    }
+
+    /// The new card fields are optional in JSON: absent values are not encoded, and a card
+    /// written before they existed still decodes, as not stale.
+    func testPowerAndStaleFieldsCodableBackwardCompatible() throws {
+        let legacy = Data(#"{"id":"device-1","kind":"iPhone","batteryPercentage":73}"#.utf8)
+        let old = try JSONDecoder().decode(ConnectedDeviceSnapshot.self, from: legacy)
+        XCTAssertEqual(old.batteryPercentage, 73)
+        XCTAssertFalse(old.isStale)
+        XCTAssertNil(old.staleReason)
+        XCTAssertNil(old.lastReadAt)
+        XCTAssertNil(old.batteryVoltageMillivolts)
+        XCTAssertNil(old.batteryPowerWatts)
+        XCTAssertNil(old.adapterWatts)
+        let plain = ConnectedDeviceSnapshot(id: "device-1", kind: .iPhone, batteryPercentage: 73)
+        XCTAssertEqual(old, plain)
+        let plainJSON = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        for key in ["staleReason", "isStale", "lastReadAt", "batteryVoltageMillivolts", "batteryCurrentMilliamps",
+                    "adapterWatts", "adapterVoltageMillivolts", "adapterCurrentMilliamps", "batteryPowerWatts"] {
+            XCTAssertFalse(plainJSON.contains(key))
+        }
+        let readAt = Date(timeIntervalSinceReferenceDate: 1_000)
+        let full = ConnectedDeviceSnapshot(id: "device-2", kind: .iPad, batteryPercentage: 40,
+                                           batteryVoltageMillivolts: 3900, batteryCurrentMilliamps: -700,
+                                           adapterWatts: 20, adapterVoltageMillivolts: 9000,
+                                           adapterCurrentMilliamps: 2220, lastReadAt: readAt,
+                                           staleReason: .requiresUnlockAndTrust)
+        let data = try JSONEncoder().encode(full)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""staleReason":"requiresUnlockAndTrust""#))
+        let decoded = try JSONDecoder().decode(ConnectedDeviceSnapshot.self, from: data)
+        XCTAssertEqual(decoded, full)
+        XCTAssertTrue(decoded.isStale)
+        XCTAssertEqual(decoded.lastReadAt, readAt)
+        let snapshot = DeviceSnapshot(status: .available, devices: [plain, full], message: "fixture")
+        XCTAssertTrue(snapshot.hasStaleDevices)
+        XCTAssertFalse(DeviceSnapshot(status: .available, devices: [plain], message: "fixture").hasStaleDevices)
+        // The decoder stamps the read time it is given and nothing else.
+        let stamped = DeviceDecoder.decode(product: phone, battery: [:], ordinal: 3, readAt: readAt)
+        XCTAssertEqual(stamped?.lastReadAt, readAt)
+        XCTAssertEqual(stamped?.id, "device-3")
+        XCTAssertNil(DeviceDecoder.decode(product: phone, battery: [:], ordinal: 3)?.lastReadAt)
+    }
+
     /// `issue` is optional in JSON: a nil issue is not encoded, a legacy payload without the key
     /// decodes as nil, and a present issue round-trips under its stable raw value.
     func testIssueCodableBackwardCompatible() throws {
@@ -299,7 +543,8 @@ final class DeviceDecoderTests: XCTestCase {
                         DeviceMessage.communicationTimedOut, DeviceMessage.noDevice,
                         DeviceMessage.noUSBDevice, DeviceMessage.noReadableDevice,
                         DeviceMessage.available, DeviceMessage.partiallyAvailable,
-                        DeviceMessage.requiresUnlockAndTrust, DeviceMessage.deviceUnreadable] {
+                        DeviceMessage.requiresUnlockAndTrust, DeviceMessage.deviceUnreadable,
+                        DeviceMessage.monitorNotRunning, DeviceMessage.staleShown] {
             XCTAssertTrue(isASCII(message))
         }
     }
