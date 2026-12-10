@@ -18,11 +18,13 @@ private struct LoadSamplingPlan: Sendable {
 private final class LoadSamplingEngine: @unchecked Sendable {
     let queue = DispatchQueue(label: "local.monitor.menubar-load", qos: .utility)
     private let injectedLoad: (() -> SystemLoadSample)?
-    private let injectedSystem: (() -> SystemSnapshot)?
-    /// Each reader is created by its first use, so a style that never needs the full reader
-    /// never pays for its one-time lookups.
+    private let injectedCores: (() -> PerCoreLoadSample)?
+    private let injectedRates: (() -> InterfaceRateSample)?
+    /// Each reader is created by its first use, on this queue, so a style that never needs a
+    /// reader never pays for its one-time lookups.
     private lazy var loadReader = SystemLoadReader()
-    private lazy var systemReader = SystemReader()
+    private lazy var coreReader = PerCoreLoadReader()
+    private lazy var rateReader = InterfaceRateReader()
     private var builder = MenuBarReadingBuilder()
     private var timer: DispatchSourceTimer?
     /// The early reads of the current plan that have not run yet.
@@ -38,9 +40,11 @@ private final class LoadSamplingEngine: @unchecked Sendable {
     /// Called on `queue` with a reading that differs from the previous one.
     var deliver: (@Sendable (MenuBarReading, _ generation: Int) -> Void)?
 
-    init(read: (() -> SystemLoadSample)?, readSystem: (() -> SystemSnapshot)?) {
+    init(read: (() -> SystemLoadSample)?, readCores: (() -> PerCoreLoadSample)?,
+         readRates: (() -> InterfaceRateSample)?) {
         injectedLoad = read
-        injectedSystem = readSystem
+        injectedCores = readCores
+        injectedRates = readRates
     }
 
     /// Reads taken so far; safe to call from any thread.
@@ -60,7 +64,8 @@ private final class LoadSamplingEngine: @unchecked Sendable {
     private func resetBaseline(for metric: MenuBarMetric) {
         switch metric.reader {
         case .load: if injectedLoad == nil { loadReader.resetBaseline() }
-        case .system: if injectedSystem == nil { systemReader.resetBaselines() }
+        case .cores: if injectedCores == nil { coreReader.resetBaseline() }
+        case .network: if injectedRates == nil { rateReader.resetBaseline() }
         case .none: break
         }
     }
@@ -115,8 +120,10 @@ private final class LoadSamplingEngine: @unchecked Sendable {
         switch plan.metric.reader {
         case .load:
             reading = builder.reading(metric: plan.metric, load: injectedLoad?() ?? loadReader.read())
-        case .system:
-            reading = builder.reading(metric: plan.metric, system: injectedSystem?() ?? systemReader.read())
+        case .cores:
+            reading = builder.reading(metric: plan.metric, cores: injectedCores?() ?? coreReader.read())
+        case .network:
+            reading = builder.reading(metric: plan.metric, rates: injectedRates?() ?? rateReader.read())
         case .none:
             return
         }
@@ -159,9 +166,11 @@ final class LoadSampler: ObservableObject {
     private var generation = 0
     private(set) var interval: TimeInterval?
 
-    /// `read` and `readSystem` replace the readers in tests; they are called on the sampling queue.
-    init(read: (() -> SystemLoadSample)? = nil, readSystem: (() -> SystemSnapshot)? = nil) {
-        engine = LoadSamplingEngine(read: read, readSystem: readSystem)
+    /// `read`, `readCores` and `readRates` replace the readers in tests; they are called on the
+    /// sampling queue.
+    init(read: (() -> SystemLoadSample)? = nil, readCores: (() -> PerCoreLoadSample)? = nil,
+         readRates: (() -> InterfaceRateSample)? = nil) {
+        engine = LoadSamplingEngine(read: read, readCores: readCores, readRates: readRates)
         engine.deliver = { [weak self] reading, generation in
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.receive(reading, generation: generation) }

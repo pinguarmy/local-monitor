@@ -56,3 +56,48 @@ func runLoadSamplerDeliveryChecks(_ check: (Bool, String) -> Void) {
     sampler.stop()
     observer.cancel()
 }
+
+/// Each style reads with its own reader and no other: the load reader for CPU and memory, the
+/// per-core reader for the core bars, the interface rate reader for network, and nothing at
+/// all for battery and icon only.
+@MainActor
+func runLoadSamplerReaderRoutingChecks(_ check: (Bool, String) -> Void) {
+    let loads = Locked(0)
+    let coreReads = Locked(0)
+    let rateReads = Locked(0)
+    let sampler = LoadSampler(read: {
+        loads.update { $0 += 1 }
+        return SystemLoadSample(timestamp: Date(), cpuUsagePercent: 12, memoryUsedBytes: 500, memoryTotalBytes: 1000)
+    }, readCores: {
+        coreReads.update { $0 += 1 }
+        return PerCoreLoadSample(timestamp: Date(), usagePercent: 40,
+                                 cores: [CPUCoreStats(index: 0, kind: .performance, usagePercent: 40)],
+                                 performanceCoreCount: 1, efficiencyCoreCount: 0)
+    }, readRates: {
+        rateReads.update { $0 += 1 }
+        return InterfaceRateSample(timestamp: Date(), downloadBytesPerSecond: 2048, uploadBytesPerSecond: 1024,
+                                   intervalSeconds: 3, interfaces: [])
+    })
+    func counts() -> [Int] { [loads.get(), coreReads.get(), rateReads.get()] }
+    for metric in [MenuBarMetric.battery, .iconOnly] {
+        sampler.update(metric: metric)
+        sampler.readNow()
+        pumpMainRunLoop(timeout: 0.1) { false }
+        check(!sampler.isRunning && counts() == [0, 0, 0], "\(metric.rawValue) reads nothing")
+    }
+    sampler.update(metric: .cores)
+    check(pumpMainRunLoop { sampler.reading?.graphic != nil }, "core bars are delivered from the per-core reader")
+    check(loads.get() == 0 && rateReads.get() == 0 && coreReads.get() > 0, "core bars read only the per-core reader")
+    if case .cores? = sampler.reading?.graphic {} else { check(false, "the core style shows core bars") }
+    let coresDone = counts()
+    sampler.update(metric: .network)
+    check(pumpMainRunLoop { sampler.reading?.network != nil }, "network is delivered from the interface rate reader")
+    check(sampler.reading?.network?.download?.text == "2.0 K", "network shows the reader's rates")
+    check(loads.get() == 0 && coreReads.get() == coresDone[1] && rateReads.get() > 0, "network reads only the rate reader")
+    sampler.update(metric: .iconOnly)
+    let stopped = counts()
+    sampler.readNow()
+    pumpMainRunLoop(timeout: 0.1) { false }
+    check(counts() == stopped && sampler.reading == nil, "icon only after network reads nothing more")
+    sampler.stop()
+}

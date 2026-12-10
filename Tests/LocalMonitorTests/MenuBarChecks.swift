@@ -21,10 +21,11 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
           "an old stored value still resolves")
     check(MenuBarMetric.allCases.filter { !$0.needsLoadSampling } == [.battery, .iconOnly], "battery and icon only never sample")
     // The cheapest reader that gives the shown values: the load reader for CPU and memory, the
-    // full system reader only for per-core loads and network rates.
+    // narrow per-core reader for the core bars and the interface rate reader for network.
     check(MenuBarMetric.allCases.filter { $0.reader == .load } == [.cpu, .cpuGraph, .memory, .cpuMemory],
           "CPU and memory variants use the load reader")
-    check(MenuBarMetric.allCases.filter { $0.reader == .system } == [.cores, .network], "cores and network use the system reader")
+    check(MenuBarMetric.allCases.filter { $0.reader == .cores } == [.cores], "core bars use the per-core reader")
+    check(MenuBarMetric.allCases.filter { $0.reader == .network } == [.network], "network uses the interface rate reader")
     check(MenuBarMetric.allCases.filter { $0.isGraphic } == [.cpuGraph, .cores, .cpuMemory, .network], "graphic variants")
 
     let suite = "local-monitor-ui-tests-\(UUID().uuidString)"
@@ -235,17 +236,32 @@ private func runMenuBarVariantChecks(_ check: (Bool, String) -> Void) {
     check(dualA == dualB && dualA != dualC, "cpu and memory reading is quantised to whole percents")
     check(dualA.cpuPercent == 23 && dualA.memoryPercent == 71, "cpu and memory numbers")
 
-    // Cores and network come from the system reader.
-    let system = makeSystemSnapshot(at: 1, usage: 30, download: 2_527_000, upload: 188_000)
-    let network = builder.reading(metric: .network, system: system, facts: facts)
+    // Cores and network come from the narrow readers.
+    func rates(_ download: Double?, _ upload: Double?) -> InterfaceRateSample {
+        InterfaceRateSample(timestamp: Date(), downloadBytesPerSecond: download, uploadBytesPerSecond: upload,
+                            intervalSeconds: download == nil && upload == nil ? nil : 2, interfaces: [])
+    }
+    let network = builder.reading(metric: .network, rates: rates(2_527_000, 188_000))
     check(network.network?.download?.text == "2.4 M" && network.network?.upload?.text == "184 K", "network rates as printed")
-    let networkSame = builder.reading(metric: .network, system: makeSystemSnapshot(at: 3, usage: 1, download: 2_530_000, upload: 188_100),
-                                      facts: facts)
+    let networkSame = builder.reading(metric: .network, rates: rates(2_530_000, 188_100))
     check(network == networkSame, "network reading is quantised to the printed rates")
-    let noCores = builder.reading(metric: .cores, system: system, facts: facts)
-    check(noCores == MenuBarReadingBuilder.placeholder(metric: .cores, facts: facts), "a snapshot without cores keeps the placeholder")
-    check(builder.reading(metric: .cpu, system: system, facts: facts) == MenuBarReading(),
-          "a load-reader metric reads nothing from a system snapshot")
+    check(builder.reading(metric: .network, rates: rates(nil, nil))
+            == MenuBarReadingBuilder.placeholder(metric: .network), "network before the first delta is the placeholder")
+    func cores(_ rows: [CPUCoreStats]?, usage: Double?) -> PerCoreLoadSample {
+        PerCoreLoadSample(timestamp: Date(), usagePercent: usage, cores: rows, performanceCoreCount: 4, efficiencyCoreCount: 4)
+    }
+    let noCores = builder.reading(metric: .cores, cores: cores(nil, usage: 30), facts: facts)
+    check(noCores == MenuBarReadingBuilder.placeholder(metric: .cores, facts: facts), "a sample without cores keeps the placeholder")
+    let rows = (0..<8).map { index in
+        CPUCoreStats(index: index, kind: index < 4 ? .performance : .efficiency, usagePercent: Double(index * 10))
+    }
+    let coreReading = builder.reading(metric: .cores, cores: cores(rows, usage: 35.4), facts: facts)
+    check(coreReading.graphic == .cores(DSMenuBarCoreBars(performance: [0, 10, 20, 30], efficiency: [40, 50, 60, 70])),
+          "core bars split by kind in kernel order")
+    check(coreReading.cpuPercent == 35, "core bars carry the total CPU percent")
+    check(builder.reading(metric: .cpu, cores: cores(rows, usage: 35), facts: facts) == MenuBarReading()
+            && builder.reading(metric: .cpu, rates: rates(1, 1)) == MenuBarReading(),
+          "a load-reader metric reads nothing from a narrow sample")
 
     // Status item content for graphic variants: no glyph, no title, the graphic, spoken text.
     let absent = BatterySnapshot(isPresent: false, availability: .absent)

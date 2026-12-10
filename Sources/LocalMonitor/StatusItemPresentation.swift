@@ -87,21 +87,23 @@ struct MenuBarReadingBuilder {
         }
     }
 
-    /// From a full `SystemReader` snapshot (core bars, network).
-    mutating func reading(metric: MenuBarMetric, system: SystemSnapshot, facts: MachineFacts = .current) -> MenuBarReading {
-        switch metric {
-        case .cores:
-            guard let cores = system.cpu?.cores, !cores.isEmpty else { return Self.placeholder(metric: metric, facts: facts) }
-            let load = { (kind: CPUCoreKind) in cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan } }
-            return MenuBarReading(cpuPercent: StatusItemPresentation.wholePercentValue(system.cpu?.usagePercent),
-                                  graphic: .cores(DSMenuBarCoreBars(performance: load(.performance), efficiency: load(.efficiency),
-                                                                    other: load(.unknown))))
-        case .network:
-            return MenuBarReading(graphic: .network(DSMenuBarNetwork(
-                uploadBytesPerSecond: system.network?.uploadBytesPerSecond,
-                downloadBytesPerSecond: system.network?.downloadBytesPerSecond)))
-        case .cpu, .memory, .cpuGraph, .cpuMemory, .battery, .iconOnly: return MenuBarReading()
-        }
+    /// From a `PerCoreLoadReader` sample (core bars).
+    mutating func reading(metric: MenuBarMetric, cores sample: PerCoreLoadSample,
+                          facts: MachineFacts = .current) -> MenuBarReading {
+        guard metric == .cores else { return MenuBarReading() }
+        guard let cores = sample.cores, !cores.isEmpty else { return Self.placeholder(metric: metric, facts: facts) }
+        let load = { (kind: CPUCoreKind) in cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan } }
+        return MenuBarReading(cpuPercent: StatusItemPresentation.wholePercentValue(sample.usagePercent),
+                              graphic: .cores(DSMenuBarCoreBars(performance: load(.performance), efficiency: load(.efficiency),
+                                                                other: load(.unknown))))
+    }
+
+    /// From an `InterfaceRateReader` sample (network).
+    mutating func reading(metric: MenuBarMetric, rates: InterfaceRateSample) -> MenuBarReading {
+        guard metric == .network else { return MenuBarReading() }
+        return MenuBarReading(graphic: .network(DSMenuBarNetwork(
+            uploadBytesPerSecond: rates.uploadBytesPerSecond,
+            downloadBytesPerSecond: rates.downloadBytesPerSecond)))
     }
 }
 

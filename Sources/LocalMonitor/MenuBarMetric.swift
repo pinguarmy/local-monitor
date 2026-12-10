@@ -20,22 +20,23 @@ enum MenuBarMetric: String, CaseIterable {
         case none
         /// `SystemLoadReader`: total CPU and memory in one host call each (about 20 µs).
         case load
-        /// `SystemReader`: per-core loads and network rates (about 1 ms per read).
-        case system
+        /// `PerCoreLoadReader`: the core bars (one `host_processor_info`, about 0.1 ms).
+        case cores
+        /// `InterfaceRateReader`: network rates (the routing-table listing, about 0.36 ms).
+        case network
     }
 
     var label: String { L10n.menuBarMetric(self) }
 
     /// Which background reader a style needs while the panel is closed. Core bars and network
-    /// use the full `SystemReader`, the only public reader of per-core ticks and interface
-    /// counters: each of its reads also covers the GPU registry entry, memory, the disk I/O
-    /// drivers and, every 10 s, the volume list (about 1.1-1.4 ms a read on an M2, against
-    /// 0.05 ms for the load reader of the CPU and memory styles). Nothing of that extra is
-    /// shown or kept. A narrow per-core and per-interface reader belongs in SystemCore.
+    /// each use a narrow SystemCore reader that reads only what they draw, instead of a full
+    /// `SystemReader` snapshot (GPU registry, memory, disk drivers, volumes) of which nothing
+    /// was shown: about 7x and 2x cheaper per read on an M2.
     var reader: Reader {
         switch self {
         case .cpu, .memory, .cpuGraph, .cpuMemory: return .load
-        case .cores, .network: return .system
+        case .cores: return .cores
+        case .network: return .network
         case .battery, .iconOnly: return .none
         }
     }

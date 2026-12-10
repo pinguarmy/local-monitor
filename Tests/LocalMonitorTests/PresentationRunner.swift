@@ -32,6 +32,7 @@ struct PresentationRunner {
         runStatusItemUpdateChecks(check)
         runHoverObserverChecks(check)
         runLoadSamplerDeliveryChecks(check)
+        runLoadSamplerReaderRoutingChecks(check)
         runReadSchedulePolicyChecks(check)
         runSystemReadScheduleChecks(check)
         runLoadSamplerEarlyReadChecks(check)
