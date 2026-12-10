@@ -59,13 +59,17 @@ enum ChartTime {
         return shown
     }
 
-    /// The mirror chart: download as `display`; while the download's newest run is still
-    /// short, the upload's newest run is left out, so its ring never sits on the download's.
+    /// The mirror chart: each direction as `display`, on its own, because the reader measures
+    /// them separately and one of them can miss a sample (an interface reset in that direction)
+    /// while the other is measured. While both newest runs are still short, only the download's
+    /// dot is drawn, so the upload's ring never sits on it.
     static func displayMirror(download: [Double?], upload: [Double?]) -> (download: [Double?], upload: [Double?]) {
-        let run = trailingRun(download)
-        guard run.count > 0, run.count < minimumRun else { return (download, upload) }
-        var up = upload
-        for index in trailingRun(upload) { up[index] = nil }
+        var up = display(upload)
+        let downRun = trailingRun(download).count
+        let upRun = trailingRun(upload).count
+        if downRun > 0, downRun < minimumRun, upRun > 0, upRun < minimumRun, let last = up.indices.last {
+            up[last] = nil
+        }
         return (display(download), up)
     }
 

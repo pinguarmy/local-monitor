@@ -102,12 +102,37 @@ enum MemoryPageModel {
     /// executable ("exe:<name>": a helper, daemon, agent or command-line tool).
     static func isApp(_ id: String) -> Bool { id.hasPrefix("app:") }
 
-    /// The name a row shows. An executable named in reverse DNS drops a leading "com.apple."
-    /// ("WebKit.WebContent"), so it fits the name column; ids and copied names keep it.
+    /// The name a row shows. A well-known Apple helper named in reverse DNS gets a readable
+    /// label ("com.apple.WebKit.WebContent" → "WebKit (Web Content)", `helperLabel`); any other
+    /// executable so named drops a leading "com.apple." ("CoreServices.UIAgent"), so it fits
+    /// the name column. Ids and copied names keep the executable's own name.
     static func displayName(_ name: String, isApp: Bool) -> String {
+        guard !isApp else { return name }
+        if let label = helperLabel(name) { return label }
         let prefix = "com.apple."
-        guard !isApp, name.hasPrefix(prefix), name.count > prefix.count else { return name }
+        guard name.hasPrefix(prefix), name.count > prefix.count else { return name }
         return String(name.dropFirst(prefix.count))
+    }
+
+    /// Readable labels for Apple helper executables that run outside any app bundle, matched
+    /// on whole name components ("com.apple.WebKit.WebContent" and
+    /// "com.apple.WebKit.WebContent.CaptivePortal", not "com.apple.WebKit.WebContentX"). Only
+    /// the executable name is used: nothing is looked up.
+    static func helperLabel(_ name: String) -> String? {
+        let known: [(prefix: String, en: String, zh: String)] = [
+            ("com.apple.WebKit.WebContent", "WebKit (Web Content)", "WebKit（网页内容）"),
+            ("com.apple.WebKit.Networking", "WebKit (Networking)", "WebKit（网络）"),
+            ("com.apple.WebKit.GPU", "WebKit (GPU)", "WebKit（GPU）"),
+            ("com.apple.WebKit.Model", "WebKit (Model)", "WebKit（模型）"),
+            ("com.apple.Virtualization.VirtualMachine", "Virtualization (Virtual Machine)", "虚拟化（虚拟机）"),
+            ("com.apple.appkit.xpc.openAndSavePanelService", "Open and Save Panel", "打开与存储面板"),
+            ("com.apple.quicklook.ThumbnailsAgent", "Quick Look (Thumbnails)", "快速查看（缩略图）"),
+            ("com.apple.dock.extra", "Dock (Extra)", "程序坞（扩展）"),
+        ]
+        for entry in known where name == entry.prefix || name.hasPrefix(entry.prefix + ".") {
+            return L10n.tr(en: entry.en, zh: entry.zh)
+        }
+        return nil
     }
 
     /// One `DSProcessApp` per group of the snapshot; its members are folded by name into the

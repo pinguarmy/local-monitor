@@ -2,9 +2,9 @@ import Foundation
 import Darwin
 
 /// Facts about this Mac that do not change while the app runs: core counts by kind, the
-/// installed memory, the chip's name, the model identifier and the macOS version, read once
-/// with a few sysctls (microseconds, no root) so the header chip has them before the first
-/// system sample. Nothing else about the machine is read here.
+/// installed memory, the chip's name and the macOS version, read once with a few sysctls
+/// (microseconds, no root) so the header chip has them before the host summary
+/// (`HostSummary.make`) arrives. Nothing else about the machine is read here.
 struct MachineFacts: Equatable {
     var performanceCores: Int?
     var efficiencyCores: Int?
@@ -13,12 +13,8 @@ struct MachineFacts: Equatable {
     /// "Apple M2" (`machdep.cpu.brand_string`). Only an Apple chip's name is kept: an Intel
     /// brand string is a long marketing line that does not fit the header chip.
     var chipName: String?
-    /// "Mac14,2" (`hw.model`).
-    var modelIdentifier: String?
-    /// "27.0.1": major.minor, and .patch when it is not 0.
+    /// "27.0.1": major.minor, and .patch when it is not 0 (`operatingSystemVersion`).
     var osVersion: String?
-    /// "25A123" (`kern.osversion`).
-    var osBuild: String?
 
     static let current = MachineFacts.read()
 
@@ -38,9 +34,7 @@ struct MachineFacts: Equatable {
                             logicalCores: ProcessInfo.processInfo.processorCount,
                             memoryBytes: memory > 0 ? memory : nil,
                             chipName: appleChipName(string("machdep.cpu.brand_string")),
-                            modelIdentifier: string("hw.model"),
-                            osVersion: osVersionText(ProcessInfo.processInfo.operatingSystemVersion),
-                            osBuild: string("kern.osversion"))
+                            osVersion: osVersionText(ProcessInfo.processInfo.operatingSystemVersion))
     }
 
     /// A short sysctl string, trimmed; nil when the kernel does not answer or the text is empty.
@@ -66,26 +60,20 @@ struct MachineFacts: Equatable {
         let base = "\(version.majorVersion).\(version.minorVersion)"
         return version.patchVersion > 0 ? base + ".\(version.patchVersion)" : base
     }
-
-    /// "27.0.1 (25A123)": what the machine summary says after "macOS".
-    var osSummary: String? {
-        guard let osVersion else { return nil }
-        return osBuild.map { "\(osVersion) (\($0))" } ?? osVersion
-    }
 }
 
-// MARK: - Inputs that the host-info / telemetry work (part B of the core rework) will provide
+// MARK: - Inputs from the part B readers of the core
 
-/// Every reading below comes from part B of the core work, which is not in the app yet. Each
-/// is an optional input of the page models (`SystemPageModel`, `PowerPageModel`,
-/// `DevicesPageModel`, `PanelChromeModel`), nil today, so wiring a reader in later means
-/// writing a value into `ExtrasStore`, not changing a view. Field meanings follow the
-/// FINAL-SPEC sections named on each type.
+/// Every reading below comes from a part B reader of the core (`ExtraReaders.swift` maps the
+/// snapshots and `MonitorModel` decides when each is read). Each is an optional input of the
+/// page models (`SystemPageModel`, `PowerPageModel`, `DevicesPageModel`, `PanelChromeModel`):
+/// nil until read, and nil again when a read found nothing, so the element is absent. Field
+/// meanings follow the FINAL-SPEC sections named on each type.
 struct HostSummary: Equatable {
     /// "Apple M2" (FINAL-SPEC O3 header chip).
     var chipName: String?
     /// The one-line summary the header chip copies when clicked (chip, cores, RAM, macOS
-    /// version and build, model id); nil: the chip is not a button.
+    /// version); nil: the chip copies the summary built from `MachineFacts`.
     var copyText: String?
 }
 
@@ -123,7 +111,7 @@ struct AccessoryReading: Equatable, Identifiable {
     var parts: [Part]
 }
 
-/// All part B inputs together. `none` is what the app has today.
+/// All part B inputs together. `none`: nothing read yet.
 struct ExtraReadings: Equatable {
     var host: HostSummary?
     var wifi: WiFiLinkReading?

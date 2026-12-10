@@ -153,7 +153,7 @@ private func runMemoryTableChecks(_ check: (Bool, String) -> Void) {
     }
     check(MemoryPageModel.table(apps: onlyApps, state: DSProcessListState(), unreadableCount: 0).other?.name == DSStrings.otherApps,
           "a bucket of apps alone stays Other apps")
-    check(MemoryPageModel.displayName("com.apple.WebKit.WebContent", isApp: false) == "WebKit.WebContent"
+    check(MemoryPageModel.displayName("com.apple.CoreServices.UIAgent", isApp: false) == "CoreServices.UIAgent"
             && MemoryPageModel.displayName("com.apple.Safari", isApp: true) == "com.apple.Safari"
             && MemoryPageModel.displayName("com.apple.", isApp: false) == "com.apple.",
           "executables drop a leading com.apple. for display")
@@ -164,8 +164,8 @@ private func runMemoryTableChecks(_ check: (Bool, String) -> Void) {
     let exeSnapshot = ProcessSnapshot(timestamp: Date(), groups: [exe], groupCount: 1, readableProcessCount: 1,
                                       unreadableProcessCount: 0, readableFootprintBytes: mib, readableCPUPercent: 0,
                                       intervalSeconds: nil, limitations: [])
-    check(MemoryPageModel.apps(exeSnapshot).first?.name == "WebKit.WebContent"
-            && MemoryPageModel.apps(exeSnapshot).first?.id == exe.id, "the row's name is shortened, its id kept")
+    check(MemoryPageModel.apps(exeSnapshot).first?.name == "WebKit (Web Content)"
+            && MemoryPageModel.apps(exeSnapshot).first?.id == exe.id, "the row's name is readable, its id kept")
 
     // Context menu: a process-group row copies its own name and PIDs.
     let snapshot = PreviewFixtures.processes
@@ -215,10 +215,10 @@ private func runMachineFactChecks(_ check: (Bool, String) -> Void) {
             && MachineFacts.osVersionText(OperatingSystemVersion(majorVersion: 15, minorVersion: 1, patchVersion: 0)) == "15.1",
           "macOS version text")
     let facts = MachineFacts(performanceCores: 4, efficiencyCores: 4, logicalCores: 8, memoryBytes: 8 * 1024 * mib,
-                             chipName: "Apple M2", modelIdentifier: "Mac14,2", osVersion: "27.0.1", osBuild: "25A123")
+                             chipName: "Apple M2", osVersion: "27.0.1")
     check(PanelChromeModel.chip(facts: facts, host: nil) == "Apple M2 · 4P+4E · 8 GB", "the chip names the chip without host info")
-    check(PanelChromeModel.copySummary(facts: facts, host: nil) == "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1 (25A123) · Mac14,2",
-          "the summary: chip, cores, RAM, macOS version and build, model")
+    check(PanelChromeModel.copySummary(facts: facts, host: nil) == "Apple M2 · 4P+4E · 8 GB · macOS 27.0.1",
+          "the summary: chip, cores, RAM, macOS version; no build")
     let current = MachineFacts.current
     check(!PanelChromeModel.copySummary(facts: current, host: nil).contains("Version"), "no doubled Version in the summary")
     #if arch(arm64)

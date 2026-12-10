@@ -73,13 +73,13 @@ enum PanelChromeModel {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// What clicking the chip copies: the host's own summary when there is one, else the chip,
-    /// "macOS 27.0.1 (25A123)" and the model identifier. `osVersion` replaces the version and
-    /// build text in the checks.
+    /// What clicking the chip copies: the host's own summary when there is one, else the chip
+    /// and "macOS 27.0.1" ("Apple M2 · 4P+4E · 8 GB · macOS 27.0.1"). Nothing personal and no
+    /// build string. `osVersion` replaces the version text in the checks.
     static func copySummary(facts: MachineFacts, host: HostSummary?, osVersion: String? = nil) -> String {
         if let text = host?.copyText, !text.isEmpty { return text }
-        let os = (osVersion ?? facts.osSummary).map { "macOS " + $0 }
-        return [chip(facts: facts, host: host), os, facts.modelIdentifier].compactMap { $0 }.joined(separator: " · ")
+        let os = (osVersion ?? facts.osVersion).map { "macOS " + $0 }
+        return [chip(facts: facts, host: host), os].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The reads behind the visible tab, as the header says them; nil when nothing reads on a
