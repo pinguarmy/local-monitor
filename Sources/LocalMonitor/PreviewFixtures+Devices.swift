@@ -25,9 +25,11 @@ extension PreviewFixtures {
         return [hub, drive, keyboard]
     }
 
-    /// The built-in display and a 5K external one.
+    /// The built-in display and a 5K external one. macOS names its built-in devices in the
+    /// system's language; the fixture does the same in the app's.
     static var displays: [DisplayInfo] {
-        let builtIn: DisplayInfo = DisplayInfo(id: "display-1", name: "Built-in Retina Display", isBuiltIn: true, isMain: true,
+        let builtInName: String = L10n.tr(en: "Built-in Retina Display", zh: "内建视网膜显示器")
+        let builtIn: DisplayInfo = DisplayInfo(id: "display-1", name: builtInName, isBuiltIn: true, isMain: true,
                                                pointWidth: 1470, pointHeight: 956, pixelWidth: 2940, pixelHeight: 1912,
                                                refreshHertz: 60)
         let external: DisplayInfo = DisplayInfo(id: "display-2", name: "27-inch Display", isBuiltIn: false,
@@ -38,9 +40,11 @@ extension PreviewFixtures {
 
     /// The built-in speakers and microphone (the defaults), the display's speakers and earbuds.
     static var audioDevices: [AudioDeviceInfo] {
-        let speakers: AudioDeviceInfo = AudioDeviceInfo(id: "audio-1", name: "MacBook Air Speakers", transport: .builtIn,
+        let speakerName: String = L10n.tr(en: "MacBook Air Speakers", zh: "MacBook Air扬声器")
+        let microphoneName: String = L10n.tr(en: "MacBook Air Microphone", zh: "MacBook Air麦克风")
+        let speakers: AudioDeviceInfo = AudioDeviceInfo(id: "audio-1", name: speakerName, transport: .builtIn,
                                                         outputChannels: 2, sampleRateHertz: 48_000, isDefaultOutput: true)
-        let microphone: AudioDeviceInfo = AudioDeviceInfo(id: "audio-2", name: "MacBook Air Microphone", transport: .builtIn,
+        let microphone: AudioDeviceInfo = AudioDeviceInfo(id: "audio-2", name: microphoneName, transport: .builtIn,
                                                           inputChannels: 1, sampleRateHertz: 48_000, isDefaultInput: true)
         let display: AudioDeviceInfo = AudioDeviceInfo(id: "audio-3", name: "27-inch Display Audio", transport: .usb,
                                                        outputChannels: 2, sampleRateHertz: 48_000)

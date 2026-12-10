@@ -96,7 +96,7 @@ private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
         let drive = page.usb.count > 1 ? DSMetaLine.spoken(page.usb[1].values) : ""
         check(drive.contains("10 Gb/s") && drive.contains("896 / 900 mA") && drive.contains(L10n.busCurrentKey),
               "USB: link speed and bus current (\(tag)): \(drive)")
-        check(page.displays.map { $0.name } == ["Built-in Retina Display", "27-inch Display"]
+        check(page.displays.map { $0.name } == [PreviewFixtures.displays[0].name ?? "", "27-inch Display"]
                 && page.displays.first?.tag == L10n.mainDisplayTag && page.displays.last?.tag == nil,
               "displays: built-in first, the main one tagged (\(tag))")
         let screen = page.displays.first.map { DSMetaLine.spoken($0.values) } ?? ""
@@ -135,7 +135,7 @@ private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
                   "the iPhone's own name is its title, the model its detail (\(tag)): \(phone.detail ?? "")")
         }
         let long = DevicesPageModel.laidOut(DevicesPage.Row(
-            id: "long", name: String(repeating: "Long name ", count: 6), tag: L10n.audioTransport(.builtIn),
+            id: "long", name: String(repeating: "Long name ", count: 4), tag: L10n.audioTransport(.builtIn),
             values: [.reading(nil, "1512×982 pt"), .reading(nil, "3024×1964 px"), .reading(nil, "120 Hz")], copyText: ""))
         check(long.wraps && DevicesPageModel.nameWidth(long) <= DSGrid.column,
               "a name too long for its readings puts them on their own line, and then fits (\(tag))")
@@ -145,7 +145,7 @@ private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
                                            peripherals: peripherals, hidesNames: true, showsAllBluetooth: true)
         let hiddenRows = hidden.accessories + hidden.bluetoothDevices + hidden.usb + hidden.displays + hidden.audio + hidden.controllers
         let names = ["Travel", "Desk", "Trackpad", "Kitchen", "USB3 Hub", "Generic", "Portable SSD", "Wired Keyboard", "Retina",
-                     "27-inch", "MacBook", "Wireless Controller", "Work iPhone", "Studio iPad"]
+                     "视网膜", "27-inch", "MacBook", "Wireless Controller", "Work iPhone", "Studio iPad"]
         let leaks = hiddenRows.flatMap { row in
             names.filter { row.name.contains($0) || (row.tag ?? "").contains($0) || row.copyText.contains($0) }
         }
