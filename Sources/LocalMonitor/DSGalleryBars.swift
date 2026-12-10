@@ -12,7 +12,8 @@ extension DSGallery {
         let kind = DSComposition(app: 3.59 * sampleGB, compressed: 0.72 * sampleGB, wired: 1.40 * sampleGB,
                                  cached: 1.49 * sampleGB, free: 0.80 * sampleGB, total: 8 * sampleGB)
         let partial = DSComposition(app: 3.59 * sampleGB, wired: 1.40 * sampleGB, free: 0.80 * sampleGB, total: 8 * sampleGB)
-        let wide = (0..<16).map { Double(($0 * 37 + 11) % 97) } + (0..<8).map { Double(($0 * 13 + 3) % 23) }
+        let manyPerformance: [Double] = (0..<16).map { (index: Int) -> Double in Double((index * 37 + 11) % 97) }
+        let manyEfficiency: [Double] = (0..<8).map { (index: Int) -> Double in Double((index * 13 + 3) % 23) }
         let content = VStack(alignment: .leading, spacing: 0) {
             DSSection(showsRule: false) {
                 DSSectionHeader("CPU", meta: [.note("DSCoreStrip")])
@@ -22,7 +23,7 @@ extension DSGallery {
                 DSGalleryNote("no P/E split: C1…Cn in two balanced columns")
                 DSCoreStrip(performance: [88, 76, 64, 52, 41, 33, 27, 18, 12, 6], efficiency: [9, 7, 4, 3])
                 DSGalleryNote("10P + 4E: more than 8 rows in a column, rows shrink to 12 pt")
-                DSCoreStrip(performance: Array(wide.prefix(16)), efficiency: Array(wide.suffix(8)))
+                DSCoreStrip(performance: manyPerformance, efficiency: manyEfficiency)
                 DSGalleryNote("16P + 8E (> 16 cores): one row of cells per cluster, 5 opacity steps, cluster mean")
                 DSCoreStrip(performance: [], efficiency: [])
                 DSGalleryNote("(no per-core data: nothing above this line)")
