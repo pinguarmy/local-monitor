@@ -144,6 +144,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var changeObserver: AnyCancellable?
     private var metricObserver: AnyCancellable?
     private var loadObserver: AnyCancellable?
+    private var pageObserver: AnyCancellable?
+    private var occlusionObserver: NSObjectProtocol?
+    /// The shown panel's window is entirely hidden: a pinned panel left on another Space,
+    /// behind a full-screen app or under the screen saver. Set only from the window's own
+    /// occlusion notifications while the panel is shown.
+    private(set) var panelOccluded = false
     private(set) var powerSource: CFRunLoopSource?
     private var pendingPowerRefresh: DispatchWorkItem?
 
@@ -179,6 +185,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         loadObserver = loadSampler.$reading.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.updateStatus() }
         }
+        pageObserver = monitor.$page.removeDuplicates().dropFirst().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.pages.pointerLeft() }
+        }
         powerSource = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
             let delegate = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
@@ -210,8 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        stopObservingOcclusion()
         monitor.stop()
         pages.memory.releaseOrder()
+        pages.pointerLeft()
     }
 
     /// Sleep, display sleep, screen lock and fast user switching: while any of them holds,
@@ -248,12 +259,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         applyVisibility()
     }
 
-    /// Sampling follows what can really be seen: the panel only while it is shown and nothing
-    /// suspends the session, the menu bar item only while nothing does.
+    /// Sampling follows what can really be seen: the panel only while it is shown, its window
+    /// is not entirely hidden and nothing suspends the session; the menu bar item only while
+    /// nothing does.
     private func applyVisibility() {
         let suspended = suspension.isSuspended
-        monitor.updateVisibility(popover.isShown && !suspended, sleeping: suspended)
+        monitor.updateVisibility(PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended),
+                                 sleeping: suspended)
         loadSampler.setSleeping(suspended)
+    }
+
+    /// Follows the shown panel's window: a pinned panel stays "shown" on another Space, behind
+    /// a full-screen app or under the screen saver, and must not keep reading there
+    /// (FINAL-SPEC O4). Only a change reported by the window counts, so the panel is never
+    /// stopped by a state read before the window server has drawn it.
+    private func observeOcclusion() {
+        stopObservingOcclusion()
+        guard let window = popover.contentViewController?.view.window else { return }
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let window = self.popover.contentViewController?.view.window else { return }
+                let occluded = !window.occlusionState.contains(.visible)
+                guard occluded != self.panelOccluded else { return }
+                self.panelOccluded = occluded
+                // A panel opened while the app launches is never shown (`togglePanel`); its
+                // sampling is the harness's to measure, not the window's to stop.
+                if self.popover.isShown { self.applyVisibility() }
+            }
+        }
+    }
+
+    private func stopObservingOcclusion() {
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = nil
+        panelOccluded = false
     }
 
     /// ⌘P: a pinned panel does not close when it loses focus. Sampling still follows visibility.
@@ -338,6 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+        observeOcclusion()
         panelIsWarm = true
         // `popover.isShown` is deliberately not consulted here. `--sampling-test` opens the
         // panel while the app is still launching, when AppKit does not show the popover at all

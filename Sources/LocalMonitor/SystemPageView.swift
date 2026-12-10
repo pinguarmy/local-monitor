@@ -16,7 +16,7 @@ struct SystemPageView: View {
 
     var body: some View {
         let page = SystemPageModel.make(snapshot: store.snapshot, carried: store.carried, history: store.history,
-                                        processes: processes.snapshot, extras: extras.readings)
+                                        tops: state.tops(from: processes), extras: extras.readings)
         VStack(alignment: .leading, spacing: 0) {
             if store.snapshot == nil {
                 DSSection(showsRule: false) { PageStatement(title: store.isSampling ? L10n.sampling : L10n.systemNotSampled) }

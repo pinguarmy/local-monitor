@@ -6,8 +6,24 @@ import SystemCore
 fileprivate final class SerialProcessReader: @unchecked Sendable {
     private let injected: (() -> ProcessSnapshot)?
     private lazy var reader = ProcessReader()
+    /// The sampler's generation as of its latest `stop()`, set on the main thread before the
+    /// reset is queued; a joined sweep of an older generation is not taken (`JoinedProcessRead`).
+    private let lock = NSLock()
+    private var liveGeneration = 0
 
     init(read: (() -> ProcessSnapshot)?) { injected = read }
+
+    func setLiveGeneration(_ generation: Int) {
+        lock.lock()
+        liveGeneration = generation
+        lock.unlock()
+    }
+
+    func isLive(_ generation: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return liveGeneration == generation
+    }
 
     func read() -> ProcessSnapshot {
         if let injected { return injected() }
@@ -32,8 +48,15 @@ struct JoinedProcessRead: Sendable {
 
     /// The sweep, on the process queue (the reader is touched nowhere else); the caller's
     /// queue waits for it. Never call this on the main thread.
-    func run() -> (snapshot: ProcessSnapshot, milliseconds: Double) {
+    ///
+    /// Nil, without sweeping, when the sampler stopped after this read began: `stop()` queues
+    /// the reader's reset before this sweep reaches the process queue (it waits behind the
+    /// system read), and a sweep after the reset would leave the reader a fresh baseline and
+    /// name cache while nothing is shown, which the next session's first read would then
+    /// measure against.
+    func run() -> (snapshot: ProcessSnapshot, milliseconds: Double)? {
         queue.sync {
+            guard reader.isLive(generation) else { return nil }
             let start = DispatchTime.now().uptimeNanoseconds
             let snapshot = reader.read()
             return (snapshot, Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
@@ -94,20 +117,24 @@ final class ProcessSampler {
         return JoinedProcessRead(reader: reader, queue: queue, generation: generation)
     }
 
-    /// Publishes a joined read, unless the tabs were hidden (or the session restarted) since it began.
-    func finishJoinedRead(_ read: JoinedProcessRead, snapshot: ProcessSnapshot, milliseconds: Double) {
+    /// Publishes a joined read, unless the tabs were hidden (or the session restarted) since it
+    /// began. `result` is nil when the sweep was skipped for that reason (`JoinedProcessRead.run`).
+    func finishJoinedRead(_ read: JoinedProcessRead, result: (snapshot: ProcessSnapshot, milliseconds: Double)?) {
         inFlight = false
+        guard let result else { return }
         readCount += 1
         guard generation == read.generation, isActive else { return }
-        store.publish(snapshot, milliseconds: milliseconds)
+        store.publish(result.snapshot, milliseconds: result.milliseconds)
     }
 
     /// The tabs that show processes are hidden: a read in flight is discarded and the reader
-    /// drops its baseline and its cache of names.
+    /// drops its baseline and its cache of names. A joined sweep that has not reached the
+    /// process queue yet is not taken at all.
     func stop() {
         guard isActive else { return }
         isActive = false
         generation += 1
+        reader.setLiveGeneration(generation)
         queue.async { [reader] in reader.reset() }
     }
 }

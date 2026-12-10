@@ -85,6 +85,14 @@ final class PanelPageStates {
     let system = SystemPageState()
     let memory = MemoryPageState()
     let hover = ChartHoverState()
+
+    /// The pointer is no longer over what it was over: the panel closed or the tab changed.
+    /// Hover read-outs and the hovered table row are cleared (the views get no "ended" event
+    /// for a pointer that rests while its chart or row leaves the screen).
+    func pointerLeft() {
+        hover.clear()
+        memory.setHovered(nil)
+    }
 }
 
 /// "Local Monitor", the machine chip (click copies a summary) and the live state.
@@ -113,7 +121,7 @@ private struct PanelHeader: View {
                     .help(L10n.copyMachineSummary)
             }
             Spacer(minLength: 4)
-            LiveStateView(page: page, lowPower: lowPower, system: system, battery: battery, devices: devices)
+            LiveStateView(page: page, lowPower: lowPower, sampling: system.sampling, battery: battery, devices: devices)
         }
         .padding(.horizontal, DSGrid.inset)
         .padding(.top, 4)
@@ -121,12 +129,13 @@ private struct PanelHeader: View {
 }
 
 /// A 6 × 6 square (accent while reading, ink3 when paused) and "live · 2 s". Observes the
-/// stores whose state decides it; the square never pulses.
+/// state that decides it (the sampling flag, not the system store, which publishes every
+/// sample); the square never pulses.
 @MainActor
 private struct LiveStateView: View {
     let page: MonitorPage
     let lowPower: Bool
-    @ObservedObject var system: SystemStore
+    @ObservedObject var sampling: SamplingFlag
     let battery: BatteryModel
     @ObservedObject var devices: DeviceStore
     @DSTheme() private var palette
@@ -135,7 +144,7 @@ private struct LiveStateView: View {
         let interval: TimeInterval? = {
             switch page {
             case .system, .memory:
-                return system.isSampling
+                return sampling.isOn
                     ? PanelChromeModel.liveInterval(page: page, lowPower: lowPower, hasBattery: false, deviceIssue: nil) : nil
             case .power:
                 return PanelChromeModel.liveInterval(page: page, lowPower: lowPower,

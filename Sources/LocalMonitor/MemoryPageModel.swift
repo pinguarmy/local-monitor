@@ -32,17 +32,21 @@ enum MemoryPageModel {
     /// Cells of the treemap before the rest is merged into one "other" cell.
     static let treemapLimit = 12
 
-    static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?) -> MemoryPage {
-        make(snapshot: snapshot, history: history, processes: processes, apps: processes.map { MemoryPageModel.apps($0) } ?? [])
+    static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?,
+                     carried: DeltaValues = .none) -> MemoryPage {
+        make(snapshot: snapshot, history: history, processes: processes, apps: processes.map { MemoryPageModel.apps($0) } ?? [],
+             carried: carried)
     }
 
     /// The same with the app rows already built from `processes` (the view keeps them per
-    /// process snapshot, see `MemoryPageState.apps(from:)`).
+    /// process snapshot, see `MemoryPageState.apps(from:)`). `carried` supplies the memory
+    /// activity across a sampling restart (`SnapshotContinuity`).
     static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?,
-                     apps: [DSProcessApp]) -> MemoryPage {
+                     apps: [DSProcessApp], carried: DeltaValues = .none) -> MemoryPage {
         var page = MemoryPage.empty
         if let memory = snapshot?.memory {
-            page.header = header(memory, history: history)
+            page.header = header(memory, history: history,
+                                 activity: memory.activity ?? SnapshotContinuity.displayed(snapshot, carried: carried).memoryActivity)
             page.composition = SystemPageModel.composition(memory)
         }
         if let processes {
@@ -53,7 +57,7 @@ enum MemoryPageModel {
         return page
     }
 
-    static func header(_ memory: MemoryStats, history: SystemHistory) -> MemoryPage.Header {
+    static func header(_ memory: MemoryStats, history: SystemHistory, activity: MemoryActivity? = nil) -> MemoryPage.Header {
         let total = memory.totalBytes > 0 ? Double(memory.totalBytes) : nil
         let used = Double(memory.usedBytes)
         var sub: String?
@@ -74,7 +78,7 @@ enum MemoryPageModel {
         if let ratio = memory.compressionRatio, ratio.isFinite, ratio >= 1 {
             activityItems.append(.reading(L10n.compressionKey, String(format: "%.1f×", ratio)))
         }
-        activityItems += activity(memory.activity)
+        activityItems += Self.activity(activity ?? memory.activity)
         return MemoryPage.Header(value: DSFormat.gigabytes(used), sub: sub, meta: meta,
                                  activity: activityItems, samples: ChartTime.display(history.memoryUsedBytes.values),
                                  times: history.memoryUsedBytes.timestamps,
@@ -143,8 +147,9 @@ enum MemoryPageModel {
     ].map { (prefix: $0.0, dotted: $0.0 + ".", en: $0.1, zh: $0.2) }
 
     /// One `DSProcessApp` per group of the snapshot; its members are folded by name into the
-    /// rows shown when the app is expanded ("Renderer × 12").
-    static func apps(_ snapshot: ProcessSnapshot) -> [DSProcessApp] {
+    /// rows shown when the app is expanded ("Renderer × 12"). `carriedCPU` stands in for the
+    /// CPU of a group that has none yet (`ProcessStore.carriedCPU`).
+    static func apps(_ snapshot: ProcessSnapshot, carriedCPU: [String: Double] = [:]) -> [DSProcessApp] {
         snapshot.groups.map { group in
             let groupIsApp = isApp(group.id)
             var byName: [String: DSProcessGroup] = [:]
@@ -166,7 +171,8 @@ enum MemoryPageModel {
             let groups = order.compactMap { byName[$0] }
             let disclosed = groups.count == 1 && groups[0].count == 1 ? [] : groups
             return DSProcessApp(id: group.id, name: displayName(group.name, isApp: groupIsApp), processCount: group.processCount,
-                                cpuPercent: group.cpuPercent, memoryBytes: Double(group.footprintBytes), groups: disclosed)
+                                cpuPercent: group.cpuPercent ?? carriedCPU[group.id], memoryBytes: Double(group.footprintBytes),
+                                groups: disclosed)
         }
     }
 

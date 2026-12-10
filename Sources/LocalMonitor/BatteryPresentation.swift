@@ -50,11 +50,16 @@ enum BatteryPresentation {
         }
     }
 
-    /// Menu bar title next to the glyph: nothing for a Mac without a battery.
+    /// Menu bar title next to the glyph: nothing for a Mac without a battery. One-digit values
+    /// are padded to two digits like the CPU and memory titles
+    /// (`StatusItemPresentation.paddedPercent`), so the item keeps its width from 10 % down to
+    /// 0 %. A read failure keeps its em dash: it is a state of its own, not a number on its way.
     static func statusItemTitle(_ snapshot: BatterySnapshot) -> String {
         switch snapshot.availability {
         case .absent: return ""
-        case .present, .unknown: return " " + (percentage(snapshot) ?? "—")
+        case .present, .unknown:
+            guard snapshot.isPresent, let value = snapshot.percentage else { return " —" }
+            return " " + StatusItemPresentation.paddedPercent(min(100, max(0, value)))
         }
     }
 

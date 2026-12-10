@@ -63,15 +63,37 @@ final class ChartHoverState: ObservableObject {
     }
 
     func slot(_ chart: Chart) -> Int? { slots[chart] }
+
+    /// Forgets every pointer position. A chart that leaves the screen under a resting pointer
+    /// (the panel closes, ⌘1–⌘4) gets no "ended" hover phase, and its header would show the
+    /// frozen read-out instead of its meta when it comes back.
+    func clear() {
+        if !slots.isEmpty { slots = [:] }
+    }
 }
 
-/// The System tab's per-core block: segmented bars now, or the heat strip of the window.
+/// The System tab's per-core block: segmented bars now, or the heat strip of the window. It
+/// also keeps the "Top" lines it built (not published), once per process snapshot: the
+/// processes change every third system sample, and sorting a few hundred groups twice on
+/// every sample is wasted work.
 @MainActor
 final class SystemPageState: ObservableObject {
     @Published private(set) var showsCoreHistory = false
+    private var topsCache: (store: ObjectIdentifier, revision: Int, tops: SystemTops)?
+    /// How many times the "Top" lines were built (the checks count them).
+    private(set) var topBuilds = 0
 
     func setCoreHistory(_ shows: Bool) {
         if shows != showsCoreHistory { showsCoreHistory = shows }
+    }
+
+    func tops(from store: ProcessStore) -> SystemTops {
+        let key = ObjectIdentifier(store)
+        if let cache = topsCache, cache.store == key, cache.revision == store.revision { return cache.tops }
+        let tops = SystemPageModel.tops(store.snapshot, carriedCPU: store.carriedCPU)
+        topsCache = (store: key, revision: store.revision, tops: tops)
+        topBuilds += 1
+        return tops
     }
 }
 
@@ -129,7 +151,7 @@ final class MemoryPageState: ObservableObject {
     func apps(from store: ProcessStore) -> [DSProcessApp] {
         let key = ObjectIdentifier(store)
         if let cache = appsCache, cache.store == key, cache.revision == store.revision { return cache.apps }
-        let apps = store.snapshot.map(MemoryPageModel.apps) ?? []
+        let apps = store.snapshot.map { MemoryPageModel.apps($0, carriedCPU: store.carriedCPU) } ?? []
         appsCache = (store: key, revision: store.revision, apps: apps)
         appBuilds += 1
         return apps

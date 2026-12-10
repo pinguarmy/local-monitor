@@ -267,7 +267,8 @@ private func runMenuBarVariantChecks(_ check: (Bool, String) -> Void) {
     let absent = BatterySnapshot(isPresent: false, availability: .absent)
     for metric in MenuBarMetric.allCases where metric.isGraphic {
         let waiting = StatusItemPresentation.content(metric: metric, battery: absent, reading: nil)
-        check(waiting.symbols.isEmpty && waiting.title.isEmpty && waiting.graphic != nil,
+        let expectedTitle = metric == .cpuGraph ? StatusItemPresentation.placeholderTitle : ""
+        check(waiting.symbols.isEmpty && waiting.title == expectedTitle && waiting.graphic != nil,
               "graphic variant shows its placeholder image (\(metric.rawValue))")
         check(!waiting.toolTip.isEmpty && !waiting.accessibilityValue.isEmpty, "graphic variant has spoken text (\(metric.rawValue))")
     }

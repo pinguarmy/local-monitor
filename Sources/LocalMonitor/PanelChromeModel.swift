@@ -21,21 +21,33 @@ struct PanelTabValues: Equatable {
     }
 }
 
+/// CPU and memory for the tab strip while neither System nor Memory is sampled: the light
+/// load read `MonitorModel` takes on the Power and Devices tabs (`SystemLoadReader`, about
+/// 30 µs), so the strip stays a four-number summary on every tab (FINAL-SPEC O4).
+struct LightLoad: Equatable {
+    var cpuPercent: Double?
+    var memoryPercent: Double?
+}
+
 /// Pure rules of the panel chrome: header chip, live state, tab strip and footer.
 enum PanelChromeModel {
     ///
-    /// `systemLive` and `devicesLive` say whether those reads are running now. A store keeps its
-    /// last snapshot after its tab stops being sampled; that value is not current, so its tab
-    /// shows none (FINAL-SPEC O7) instead of an hours-old CPU % next to a live battery value.
+    /// `systemLive` and `devicesLive` say whether those reads are running now (for devices:
+    /// whether the count is from this panel session). A store keeps its last snapshot after its
+    /// tab stops being sampled; that value is not current, so it is not shown (FINAL-SPEC O7)
+    /// instead of an hours-old CPU % next to a live battery value. While the system is not
+    /// sampled, CPU % and memory % come from `light`, the light read of the tab shown.
     static func tabValues(system: SystemSnapshot?, carried: DeltaValues, battery: BatterySnapshot?,
-                          devices: DeviceSnapshot?, systemLive: Bool = true, devicesLive: Bool = true) -> PanelTabValues {
+                          devices: DeviceSnapshot?, systemLive: Bool = true, devicesLive: Bool = true,
+                          light: LightLoad? = nil) -> PanelTabValues {
         let system = systemLive ? system : nil
         let carried = systemLive ? carried : .none
         let devices = devicesLive ? devices : nil
+        let light = systemLive ? nil : light
         let displayed = SnapshotContinuity.displayed(system, carried: carried)
         let memory = system?.memory.flatMap { memory -> Double? in
             memory.totalBytes > 0 ? Double(memory.usedBytes) / Double(memory.totalBytes) * 100 : nil
-        }
+        } ?? light?.memoryPercent
         let batteryPercent = battery.flatMap { $0.availability == .present ? $0.percentage : nil }
         // A count is a reading only when the device interface answered.
         let deviceCount = devices.flatMap { snapshot -> Int? in
@@ -44,7 +56,7 @@ enum PanelChromeModel {
             case .requiresUnlockAndTrust, .unavailable, .timedOut: return snapshot.devices.isEmpty ? nil : snapshot.devices.count
             }
         }
-        return PanelTabValues(cpuPercent: StatusItemPresentation.wholePercentValue(displayed.cpuUsagePercent),
+        return PanelTabValues(cpuPercent: StatusItemPresentation.wholePercentValue(displayed.cpuUsagePercent ?? light?.cpuPercent),
                               memoryPercent: StatusItemPresentation.wholePercentValue(memory),
                               batteryPercent: batteryPercent.map { min(100, max(0, $0)) },
                               deviceCount: deviceCount)

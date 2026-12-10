@@ -194,31 +194,44 @@ extension AppDelegate {
         }
     }
 
+    /// `--sampling-test`: the panel samples the System tab for 3.2 s, then closes, and nothing
+    /// may be read afterwards. With `--preview-page power` or `devices` the live panel then
+    /// visits that tab long enough for its own reads (three battery samples, the accessory and
+    /// device reads) before the preview is rendered, so live accessory rows and the battery
+    /// power history can be seen; `accessoryRows` and `batteryHistory` count them.
     private func runSamplingTest(_ options: HarnessOptions) {
         togglePanel()
         let initialBatteryReads = model.readCount
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
-            let visibleReads = monitor.systemReadCount
-            let processReads = monitor.processReadCount
-            var success = visibleReads >= 2 && monitor.system != nil && processReads >= 1
-            if let path = options.previewPath {
-                success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture,
+            let sampled = monitor.systemReadCount >= 2 && monitor.system != nil && monitor.processReadCount >= 1
+            let visit = options.previewPage.flatMap { $0 == .power || $0 == .devices ? $0 : nil }
+            if let visit { monitor.select(visit) }
+            let dwell: TimeInterval = visit == .power ? 11 : visit == .devices ? 4 : 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + dwell) { [self] in
+                let visibleReads = monitor.systemReadCount
+                let processReads = monitor.processReadCount
+                var success = sampled
+                if let path = options.previewPath {
+                    success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture,
                                             dark: options.previewDark) && success
-            }
-            popover.performClose(nil)
-            monitor.stop()
-            let checks = success
-            // Requested reads; one requested just before the close may still come back.
-            let extrasRequested = monitor.extras.lastLinkReadAt
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
-                let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
-                    && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
-                    && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
-                    && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
-                    && monitor.extras.lastLinkReadAt == extrasRequested
-                // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
-                print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil)")
-                finishSmoke(success: checks && stopped)
+                }
+                let accessoryRows = monitor.extrasStore.readings.accessories.map { String($0.count) } ?? "none"
+                let batteryHistory = monitor.powerStore.history.values.compactMap { $0 }.count
+                popover.performClose(nil)
+                monitor.stop()
+                let checks = success
+                // Requested reads; one requested just before the close may still come back.
+                let extrasRequested = monitor.extras.lastLinkReadAt
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
+                    let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
+                        && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
+                        && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
+                        && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
+                        && monitor.extras.lastLinkReadAt == extrasRequested
+                    // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
+                    print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory)")
+                    finishSmoke(success: checks && stopped)
+                }
             }
         }
     }

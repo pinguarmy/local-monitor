@@ -24,6 +24,21 @@ private final class SerialSystemReader: @unchecked Sendable {
     }
 }
 
+/// The light load reader of the tab strip, on the system queue (idle while it is used: it
+/// reads only while neither System nor Memory is sampled).
+private final class SerialLightLoadReader: @unchecked Sendable {
+    private let injected: (() -> SystemLoadSample)?
+    private lazy var reader = SystemLoadReader()
+
+    init(read: (() -> SystemLoadSample)?) { injected = read }
+
+    func read(resetting: Bool) -> SystemLoadSample {
+        if let injected { return injected() }
+        if resetting { reader.resetBaseline() }
+        return reader.read()
+    }
+}
+
 /// Where device reads come from: `DeviceMonitor` in the app, a fake in the checks.
 protocol DeviceSource: AnyObject, Sendable {
     var isRunning: Bool { get }
@@ -94,6 +109,18 @@ final class MonitorModel: ObservableObject {
     /// sampling queue). Nil from a baseline reset until the session's first read is back.
     private var lastReadAt: TimeInterval?
     private var batteryTimer: Timer?
+    /// The tab strip's light load read on the Power tab of a Mac without a battery, where no
+    /// battery timer runs for it to ride on.
+    private var stripTimer: Timer?
+    private let lightReader: SerialLightLoadReader
+    /// The latest light read of this session; nil while the system is sampled or the panel is hidden.
+    private var lightLoad: LightLoad?
+    private var lightSession = 0
+    private var lightActive = false
+    private(set) var lightReadCount = 0
+    /// A device count was read in this panel session: the strip keeps it on the other tabs
+    /// until the panel closes.
+    private var devicesReadThisSession = false
     private var deviceTimer: Timer?
     private var accessoryTimer: Timer?
     private var deviceRetry: Timer?
@@ -124,8 +151,9 @@ final class MonitorModel: ObservableObject {
          initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
          devices: DeviceSource? = nil, extraSources: ExtraSources? = nil, usesDeviceMonitor: Bool = true,
-         previewSampling: Bool? = nil) {
+         previewSampling: Bool? = nil, lightRead: (() -> SystemLoadSample)? = nil) {
         reader = SerialSystemReader(read: systemRead)
+        lightReader = SerialLightLoadReader(read: lightRead)
         systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
@@ -164,6 +192,7 @@ final class MonitorModel: ObservableObject {
     func updateVisibility(_ visible: Bool, sleeping: Bool = false) {
         panelVisible = visible
         self.sleeping = sleeping
+        if !visible || sleeping { devicesReadThisSession = false }
         // The header chip is on every tab: the host facts are read the first time it shows.
         if visible && !sleeping { extras.readHostOnce() }
         configureSampling()
@@ -188,6 +217,7 @@ final class MonitorModel: ObservableObject {
         configureBatteryTimer()
         configureDevices()
         configureAccessories()
+        configureLightLoad()
         configureTemperatureReset()
         // A tab that stopped being sampled drops its value from the strip.
         updateTabValues()
@@ -306,15 +336,19 @@ final class MonitorModel: ObservableObject {
         if let wifi = systemExtrasDue(opening: opening) { readLink(wifi: wifi) }
     }
 
-    /// Nil when no link read is due now; otherwise whether it includes the Wi-Fi link.
+    /// Nil when no link read is due now; otherwise whether it includes the Wi-Fi link. When
+    /// Wi-Fi has become the interface the Network section names since the last read (turned
+    /// on, or another interface went quiet), the read is due as soon as on opening the tab.
     private func systemExtrasDue(opening: Bool) -> Bool? {
         guard panelVisible, !sleeping, systemInterval != nil else { return nil }
+        let primary = systemStore.snapshot?.network.flatMap(SystemPageModel.primaryInterface)
+        let wifi = SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)
         let since = extras.lastLinkReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let opening = opening || (wifi && !extras.lastLinkHadWiFi)
         guard SamplingPolicy.readsSystemExtras(page: page, sinceLastRead: since, lowPower: lowPower, opening: opening) else {
             return nil
         }
-        let primary = systemStore.snapshot?.network.flatMap(SystemPageModel.primaryInterface)
-        return SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)
+        return wifi
     }
 
     private func readLink(wifi: Bool) {
@@ -379,8 +413,8 @@ final class MonitorModel: ObservableObject {
                 self.inFlight = false
                 self.systemReadCount += 1
                 // Published in this same turn as the system snapshot below: one panel update.
-                if let join, let swept {
-                    self.processes.finishJoinedRead(join, snapshot: swept.snapshot, milliseconds: swept.milliseconds)
+                if let join {
+                    self.processes.finishJoinedRead(join, result: swept)
                 }
                 if let linkJoin, let linked {
                     self.extras.finishJoinedLink(linkJoin, result: linked, isWanted: self.wantsLink)
@@ -444,7 +478,10 @@ final class MonitorModel: ObservableObject {
         powerStore.beginSession()
         battery?.refresh()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.battery?.refresh() }
+            Task { @MainActor [weak self] in
+                self?.battery?.refresh()
+                self?.readLightLoad()
+            }
         }
         timer.tolerance = SamplingPolicy.tolerance(interval: interval)
         RunLoop.main.add(timer, forMode: .common)
@@ -474,7 +511,10 @@ final class MonitorModel: ObservableObject {
         guard let interval else { return }
         if appeared { readAccessories() }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.readAccessories() }
+            Task { @MainActor [weak self] in
+                self?.readAccessories()
+                self?.readLightLoad()
+            }
         }
         timer.tolerance = SamplingPolicy.tolerance(interval: interval)
         RunLoop.main.add(timer, forMode: .common)
@@ -556,6 +596,7 @@ final class MonitorModel: ObservableObject {
                 return
             }
             self.deviceStore.publish(result)
+            self.devicesReadThisSession = true
             self.updateTabValues()
             self.configureDeviceTimer()
             if afterChange, SamplingPolicy.retriesDeviceRead(status: result.status, issue: result.issue) {
@@ -583,7 +624,59 @@ final class MonitorModel: ObservableObject {
         tabValues.update(PanelChromeModel.tabValues(
             system: systemStore.snapshot, carried: systemStore.carried,
             battery: snapshot ?? battery?.snapshot, devices: deviceStore.snapshot,
-            systemLive: isPreview || systemInterval != nil, devicesLive: isPreview || devicesMonitored))
+            systemLive: isPreview || systemInterval != nil,
+            devicesLive: isPreview || devicesMonitored || devicesReadThisSession,
+            light: lightLoad))
+    }
+
+    /// The strip's CPU % and memory % on the Power and Devices tabs: a light load read when
+    /// the tab appears, one a second later (a CPU percentage needs two reads), then on the
+    /// ticks the tab already has (battery every 5 s, accessories every 30 s). Only a Power tab
+    /// without a battery gets a timer of its own, at the battery cadence.
+    private func configureLightLoad() {
+        let active = panelVisible && !sleeping && systemInterval == nil && (page == .power || page == .devices)
+        let ownInterval = active && page == .power && batteryTimer == nil ? (lowPower ? 10.0 : 5.0) : nil
+        if stripTimer?.timeInterval != ownInterval {
+            stripTimer?.invalidate()
+            stripTimer = nil
+            if let ownInterval {
+                let timer = Timer(timeInterval: ownInterval, repeats: true) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.readLightLoad() }
+                }
+                timer.tolerance = SamplingPolicy.tolerance(interval: ownInterval)
+                RunLoop.main.add(timer, forMode: .common)
+                stripTimer = timer
+            }
+        }
+        guard active != lightActive else { return }
+        lightActive = active
+        lightSession += 1
+        lightLoad = nil
+        guard active else { return }
+        readLightLoad(resetting: true)
+        let session = lightSession
+        let settle = Timer(timeInterval: SamplingPolicy.settledReadDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.lightSession == session else { return }
+                self.readLightLoad()
+            }
+        }
+        RunLoop.main.add(settle, forMode: .common)
+    }
+
+    private func readLightLoad(resetting: Bool = false) {
+        guard lightActive else { return }
+        let session = lightSession
+        queue.async { [lightReader, weak self] in
+            let sample = lightReader.read(resetting: resetting)
+            Task { @MainActor [weak self] in
+                guard let self, self.lightActive, self.lightSession == session else { return }
+                self.lightReadCount += 1
+                self.lightLoad = LightLoad(cpuPercent: sample.cpuUsagePercent ?? self.lightLoad?.cpuPercent,
+                                           memoryPercent: sample.memoryUsedPercent)
+                self.updateTabValues()
+            }
+        }
     }
 
     func stop() { updateVisibility(false) }

@@ -116,7 +116,8 @@ enum DevicesPageModel {
            let text = DSFormat.watts(power) {
             watts = text + " W"
         }
-        if tone != .normal { state.append(DSStrings.low) }
+        // The word matches the tone: "very low" in the critical red, "low" in the warning one.
+        if tone == .critical { state.append(DSStrings.veryLow) } else if tone != .normal { state.append(DSStrings.low) }
         var tiles: [DSTile] = []
         if let value = device.temperatureCelsius.flatMap(MonitorFormat.oneDecimal) {
             tiles.append(DSTile(label: L10n.temperatureTile, value: .number(value, unit: "°C")))

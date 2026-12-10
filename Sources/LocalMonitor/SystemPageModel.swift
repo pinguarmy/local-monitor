@@ -72,30 +72,78 @@ struct SystemPage: Equatable {
     static let empty = SystemPage(tiles: [])
 }
 
+/// The System tab's two "Top" lines, built from one process snapshot (`SystemPageState` keeps
+/// them per snapshot, so a system sample does not sort a few hundred groups again).
+struct SystemTops: Equatable {
+    var cpu: [DSTopItem] = []
+    var memory: [DSTopItem] = []
+
+    static let empty = SystemTops()
+}
+
 enum SystemPageModel {
     static let maxVolumes = 3
 
     static func make(snapshot: SystemSnapshot?, carried: DeltaValues, history: SystemHistory,
                      processes: ProcessSnapshot?, extras: ExtraReadings) -> SystemPage {
+        make(snapshot: snapshot, carried: carried, history: history, tops: tops(processes), extras: extras)
+    }
+
+    /// The same with the "Top" lines already built (`tops`).
+    static func make(snapshot: SystemSnapshot?, carried: DeltaValues, history: SystemHistory,
+                     tops: SystemTops, extras: ExtraReadings) -> SystemPage {
         guard let snapshot else { return .empty }
         let displayed = SnapshotContinuity.displayed(snapshot, carried: carried)
-        return SystemPage(cpu: cpu(snapshot.cpu, displayed: displayed, history: history, processes: processes),
-                          memory: memory(snapshot.memory, processes: processes),
+        return SystemPage(cpu: cpu(snapshot.cpu, displayed: displayed, history: history, processes: nil, top: tops.cpu),
+                          memory: memory(snapshot.memory, processes: nil, top: tops.memory),
                           network: network(snapshot.network, displayed: displayed, history: history, wifi: extras.wifi),
                           gpu: gpu(snapshot.gpu, history: history),
-                          disk: disk(snapshot),
+                          disk: disk(snapshot, displayed: displayed),
                           tiles: tiles(snapshot, temperatures: extras.temperatures))
+    }
+
+    /// The "Top" lines of a process snapshot. `carriedCPU` stands in for the CPU of a group
+    /// that has none yet (the first sweep of a session is a baseline, `ProcessStore.carriedCPU`).
+    static func tops(_ processes: ProcessSnapshot?, carriedCPU: [String: Double] = [:]) -> SystemTops {
+        guard let processes else { return .empty }
+        return SystemTops(cpu: cpuTop(processes, carriedCPU: carriedCPU), memory: memoryTop(processes))
+    }
+
+    static func cpuTop(_ snapshot: ProcessSnapshot, carriedCPU: [String: Double] = [:]) -> [DSTopItem] {
+        snapshot.groups.compactMap { group -> (String, Double)? in
+            guard let cpu = group.cpuPercent ?? carriedCPU[group.id], cpu.isFinite, cpu > 0 else { return nil }
+            return (MemoryPageModel.displayName(group.name, isApp: MemoryPageModel.isApp(group.id)), cpu)
+        }
+        .sorted { $0.1 > $1.1 }
+        .prefix(3)
+        .compactMap { DSTopItem.cpu(name: $0.0, percent: $0.1) }
+    }
+
+    static func memoryTop(_ snapshot: ProcessSnapshot) -> [DSTopItem] {
+        snapshot.groups.sorted { $0.footprintBytes > $1.footprintBytes }.prefix(3)
+            .compactMap { DSTopItem.memory(name: MemoryPageModel.displayName($0.name, isApp: MemoryPageModel.isApp($0.id)),
+                                           bytes: Double($0.footprintBytes)) }
     }
 
     // MARK: CPU
 
-    /// `interval` is the sampling interval the history is recorded at now.
+    /// `interval` is the sampling interval the history is recorded at now. `top`, when given,
+    /// replaces the "Top" line built from `processes`.
+    ///
+    /// A core's load is the snapshot's own or, on the first read of a session, the one carried
+    /// from the screen before (`DeltaValues.coreUsage`), so the block does not vanish for a
+    /// quarter of a second on every open. Loads are whole percentages, as they are drawn: the
+    /// strip is Equatable, and a change below what it shows does not redraw it.
     static func cpu(_ cpu: CPUStats?, displayed: DeltaValues, history: SystemHistory,
-                    processes: ProcessSnapshot?, interval: TimeInterval = SamplingPolicy.systemSampleInterval) -> SystemPage.CPU? {
+                    processes: ProcessSnapshot?, interval: TimeInterval = SamplingPolicy.systemSampleInterval,
+                    top: [DSTopItem]? = nil) -> SystemPage.CPU? {
         guard let cpu else { return nil }
         let cores = (cpu.cores ?? []).sorted { $0.index < $1.index }
         func now(_ kind: CPUCoreKind) -> [Double] {
-            cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan }
+            cores.filter { $0.kind == kind }.map { core in
+                guard let value = core.usagePercent ?? displayed.coreUsage[core.index], value.isFinite else { return .nan }
+                return value.rounded()
+            }
         }
         // Heat rows follow the history's own core order (sorted by index), split by kind.
         func heat(_ kind: CPUCoreKind) -> [[Double?]] {
@@ -109,15 +157,7 @@ enum SystemPageModel {
             let values = loads.compactMap { $0 }.enumerated().map { DSMetaItem.Value(text: $0.element, strong: $0.offset == 0) }
             load = DSMetaItem(key: L10n.loadKey(windows: windows), values: values)
         }
-        let top = processes.map { snapshot in
-            snapshot.groups.compactMap { group -> (String, Double)? in
-                guard let cpu = group.cpuPercent, cpu.isFinite, cpu > 0 else { return nil }
-                return (MemoryPageModel.displayName(group.name, isApp: MemoryPageModel.isApp(group.id)), cpu)
-            }
-            .sorted { $0.1 > $1.1 }
-            .prefix(3)
-            .compactMap { DSTopItem.cpu(name: $0.0, percent: $0.1) }
-        } ?? []
+        let top = top ?? processes.map { cpuTop($0) } ?? []
         let times = history.cpuUsagePercent.timestamps
         let window = ChartTime.windowSeconds(times: times, capacity: history.cpuUsagePercent.capacity, interval: interval)
         return SystemPage.CPU(value: displayed.cpuUsagePercent.flatMap(MonitorFormat.wholeNumber),
@@ -151,31 +191,45 @@ enum SystemPageModel {
         return DSMetaItem(values: [.init(text: used, strong: true), .init(text: "/ \(total) GB")])
     }
 
+    /// The legend's resolution: values are printed in GB with two decimals (`DSFormat.gigabytes`).
+    static let compositionStep: Double = 1_073_741_824 / 100
+
+    /// The parts are rounded to what the legend prints (0.01 GB; the bar moves by under half a
+    /// point per step), so the Equatable bar is redrawn only when something it shows changed,
+    /// not for the few pages that move between two samples of an idle Mac.
     static func composition(_ memory: MemoryStats) -> DSComposition? {
         guard let parts = memory.composition else { return nil }
         let total = Double(parts.usableBytes ?? memory.totalBytes)
-        return DSComposition(app: Double(parts.appBytes), compressed: Double(parts.compressedBytes),
-                             wired: Double(parts.wiredBytes), cached: Double(parts.cachedFilesBytes),
-                             free: Double(parts.freeBytes), total: total > 0 ? total : nil)
+        func shown(_ bytes: UInt64) -> Double { (Double(bytes) / compositionStep).rounded() * compositionStep }
+        return DSComposition(app: shown(parts.appBytes), compressed: shown(parts.compressedBytes),
+                             wired: shown(parts.wiredBytes), cached: shown(parts.cachedFilesBytes),
+                             free: shown(parts.freeBytes), total: total > 0 ? total : nil)
     }
 
-    static func memory(_ memory: MemoryStats?, processes: ProcessSnapshot?) -> SystemPage.Memory? {
+    static func memory(_ memory: MemoryStats?, processes: ProcessSnapshot?, top: [DSTopItem]? = nil) -> SystemPage.Memory? {
         guard let memory else { return nil }
-        let top = processes.map { snapshot in
-            snapshot.groups.sorted { $0.footprintBytes > $1.footprintBytes }.prefix(3)
-                .compactMap { DSTopItem.memory(name: MemoryPageModel.displayName($0.name, isApp: MemoryPageModel.isApp($0.id)),
-                                               bytes: Double($0.footprintBytes)) }
-        } ?? []
+        let top = top ?? processes.map { memoryTop($0) } ?? []
         return SystemPage.Memory(meta: [pressureItem(memory.pressure), usedOfTotal(memory)].compactMap { $0 },
                                  composition: composition(memory), top: top)
     }
 
     // MARK: Network
 
-    /// The interface the header names: the busiest Wi-Fi or Ethernet interface.
+    /// The interface the header names: the Wi-Fi or Ethernet interface carrying the most
+    /// traffic now (its current rates), so Ethernet plugged in after a day on Wi-Fi is named
+    /// as soon as it moves more. Without rates (the first read of a session) or when no
+    /// interface moves, the one with the most bytes since boot.
     static func primaryInterface(_ network: NetworkStats) -> NetworkInterfaceStats? {
-        (network.interfaces ?? []).filter { $0.kind != .other }
-            .max { ($0.receivedBytes &+ $0.sentBytes) < ($1.receivedBytes &+ $1.sentBytes) }
+        let eligible = (network.interfaces ?? []).filter { $0.kind != .other }
+        func rate(_ interface: NetworkInterfaceStats) -> Double {
+            let total = (interface.downloadBytesPerSecond ?? 0) + (interface.uploadBytesPerSecond ?? 0)
+            return total.isFinite ? total : 0
+        }
+        func bytes(_ interface: NetworkInterfaceStats) -> UInt64 { interface.receivedBytes &+ interface.sentBytes }
+        return eligible.max { a, b in
+            let (ra, rb) = (rate(a), rate(b))
+            return ra != rb ? ra < rb : bytes(a) < bytes(b)
+        }
     }
 
     static func network(_ network: NetworkStats?, displayed: DeltaValues, history: SystemHistory,
@@ -233,7 +287,10 @@ enum SystemPageModel {
         return DSFormat.percent(value)
     }
 
-    static func disk(_ snapshot: SystemSnapshot) -> SystemPage.Disk? {
+    /// `displayed` supplies the read and write rates carried across a restart
+    /// (`DeltaValues`) where the snapshot has none yet. A bar's used fraction is rounded to 1/400,
+    /// under a cell of the widest fine bar, so the bar is not redrawn for every write.
+    static func disk(_ snapshot: SystemSnapshot, displayed: DeltaValues = .none) -> SystemPage.Disk? {
         typealias Entry = (id: String, name: String, total: UInt64, available: UInt64, isRoot: Bool)
         var entries: [Entry] = (snapshot.volumes ?? []).filter { $0.totalBytes > 0 }
             .map { ($0.id, $0.name, $0.totalBytes, $0.availableBytes, $0.isRoot) }
@@ -243,15 +300,20 @@ enum SystemPageModel {
         }
         // The root volume first, the others in the reader's order.
         entries = entries.filter { $0.isRoot } + entries.filter { !$0.isRoot }
-        let read = snapshot.diskIO?.readBytesPerSecond.flatMap(MonitorFormat.cellRate)
-        let write = snapshot.diskIO?.writeBytesPerSecond.flatMap(MonitorFormat.cellRate)
+        let read = snapshot.diskIO.flatMap { $0.readBytesPerSecond ?? displayed.diskReadBytesPerSecond }
+            .flatMap(MonitorFormat.cellRate)
+        let write = snapshot.diskIO.flatMap { $0.writeBytesPerSecond ?? displayed.diskWriteBytesPerSecond }
+            .flatMap(MonitorFormat.cellRate)
         guard !entries.isEmpty || read != nil || write != nil else { return nil }
         let shown = entries.prefix(maxVolumes).map { entry -> SystemPage.Volume in
             let used = entry.total - min(entry.total, entry.available)
-            return SystemPage.Volume(id: entry.id, name: entry.name, usedFraction: Double(used) / Double(entry.total),
+            let fraction = (Double(used) / Double(entry.total) * 400).rounded() / 400
+            return SystemPage.Volume(id: entry.id, name: entry.name, usedFraction: fraction,
                                      usage: "\(MonitorFormat.diskGigabytes(used)) / \(MonitorFormat.diskGigabytes(entry.total)) GB")
         }
-        return SystemPage.Disk(value: shown.first?.usedFraction.flatMap { DSFormat.percent($0 * 100) },
+        // The value is printed from the exact fraction; only the bar's is rounded.
+        let rootFraction = entries.first.map { Double($0.total - min($0.total, $0.available)) / Double($0.total) }
+        return SystemPage.Disk(value: rootFraction.flatMap { DSFormat.percent($0 * 100) },
                                volumes: Array(shown), moreVolumes: max(0, entries.count - maxVolumes),
                                read: read, write: write)
     }

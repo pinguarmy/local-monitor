@@ -183,6 +183,15 @@ enum SamplingPolicy {
     }
 }
 
+/// Whether the panel's reads run: it is shown, its window is not entirely hidden (a pinned
+/// panel on another Space, behind a full-screen app, under the screen saver) and nothing
+/// suspends the session (`PanelSuspension`).
+enum PanelVisibility {
+    static func samples(shown: Bool, occluded: Bool, suspended: Bool) -> Bool {
+        shown && !occluded && !suspended
+    }
+}
+
 /// Why nothing on screen can be seen even though the popover may still be "shown": the Mac is
 /// asleep, its display is asleep, the screen is locked, or the login session is not the active
 /// one (fast user switching). Any of them suspends every read, panel and menu bar alike, until

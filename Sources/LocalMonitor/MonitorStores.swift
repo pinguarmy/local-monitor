@@ -14,13 +14,17 @@ import DeviceCore
 final class SystemStore: ObservableObject {
     /// The latest snapshot, exactly as the reader returned it.
     @Published private(set) var snapshot: SystemSnapshot?
-    /// CPU usage and network rates to show where `snapshot` has none yet: set for the first
+    /// Delta values (CPU, per-core, network, disk, memory activity) to show where `snapshot` has
+    /// none yet: set for the first
     /// snapshot of a sampling session, from what was on screen before (`SnapshotContinuity`),
     /// and empty for every later one. Not `@Published` on its own: it only changes together
     /// with `snapshot` and is written first. `history` never contains carried values.
     private(set) var carried = DeltaValues.none
     /// True while the System or Memory tab is being sampled on a timer.
     @Published private(set) var isSampling = false
+    /// The same flag in an object of its own, for a view that needs only it (the header's
+    /// live state), so it is not re-evaluated by every sample.
+    let sampling = SamplingFlag()
     /// Recent traces, as measured. Not `@Published` on its own: it only changes together with
     /// `snapshot` and is updated first, so an observer woken by `snapshot` always reads the
     /// matching history. Kept when the panel closes, bounded by its capacity.
@@ -42,6 +46,7 @@ final class SystemStore: ObservableObject {
         if sampling { sessionHasSnapshot = false }
         // Assigning an unchanged value would still notify every observer.
         if isSampling != sampling { isSampling = sampling }
+        self.sampling.set(sampling)
     }
 
     /// Records a measured sample and publishes it unchanged; called for every sample of a
@@ -60,6 +65,16 @@ final class SystemStore: ObservableObject {
     }
 }
 
+/// Whether the System or Memory tab is sampled (`SystemStore.sampling`).
+@MainActor
+final class SamplingFlag: ObservableObject {
+    @Published private(set) var isOn = false
+
+    func set(_ on: Bool) {
+        if on != isOn { isOn = on }
+    }
+}
+
 /// The process list (Memory tab, and the System tab's "Top" lines) and what reading it cost.
 @MainActor
 final class ProcessStore: ObservableObject {
@@ -69,6 +84,12 @@ final class ProcessStore: ObservableObject {
     /// Counts published snapshots, so a page can keep what it built from one snapshot until
     /// the next arrives instead of comparing snapshots of a few hundred processes.
     private(set) var revision = 0
+    /// CPU per group id as shown before, for a snapshot that has none yet: the first sweep of
+    /// a session is the reader's baseline, and without these the CPU column, the CPU sort and
+    /// the System tab's CPU "Top" line would vanish on every open until the settled read a
+    /// second later (`SnapshotContinuity` does the same for the system values). Empty for
+    /// every other snapshot; never recorded anywhere.
+    private(set) var carriedCPU: [String: Double] = [:]
 
     init(initialSnapshot: ProcessSnapshot? = nil) {
         snapshot = initialSnapshot
@@ -76,8 +97,21 @@ final class ProcessStore: ObservableObject {
 
     func publish(_ snapshot: ProcessSnapshot, milliseconds: Double) {
         cost.record(milliseconds)
+        carriedCPU = Self.carriedCPU(for: snapshot, previous: self.snapshot, previouslyCarried: carriedCPU)
         revision += 1
         self.snapshot = snapshot
+    }
+
+    /// What to carry under `snapshot`: the CPU shown before for each group, when no group of
+    /// `snapshot` has a CPU value of its own (a baseline sweep); nothing otherwise.
+    nonisolated static func carriedCPU(for snapshot: ProcessSnapshot, previous: ProcessSnapshot?,
+                                       previouslyCarried: [String: Double]) -> [String: Double] {
+        guard let previous, !snapshot.groups.contains(where: { $0.cpuPercent != nil }) else { return [:] }
+        var carried: [String: Double] = [:]
+        for group in previous.groups {
+            if let cpu = group.cpuPercent ?? previouslyCarried[group.id], cpu.isFinite { carried[group.id] = cpu }
+        }
+        return carried
     }
 }
 

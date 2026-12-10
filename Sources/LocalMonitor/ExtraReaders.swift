@@ -182,6 +182,8 @@ final class ExtrasSampler {
     private(set) var accessoryReadCount = 0
     /// When the latest Wi-Fi / temperature read was requested (system uptime).
     private(set) var lastLinkReadAt: TimeInterval?
+    /// Whether that read included the Wi-Fi link.
+    private(set) var lastLinkHadWiFi = false
 
     init(store: ExtrasStore, sources: ExtraSources) {
         self.store = store
@@ -205,8 +207,9 @@ final class ExtrasSampler {
         }
     }
 
-    /// One Wi-Fi link and temperature read. `wifi` false leaves the Wi-Fi value as it is (the
-    /// Network section does not show it then). `isWanted` decides, when the result is back,
+    /// One Wi-Fi link and temperature read. `wifi` false clears the Wi-Fi value (the Network
+    /// section does not show it then, and a value kept from before would reappear stale when
+    /// Wi-Fi is the named interface again). `isWanted` decides, when the result is back,
     /// whether its tab is still shown; a result for a hidden tab is dropped.
     func readLink(wifi: Bool, isWanted: @escaping @MainActor () -> Bool) {
         guard let read = beginJoinedLink(wifi: wifi) else { return }
@@ -228,6 +231,7 @@ final class ExtrasSampler {
         cancelTemperatureReset()
         linkInFlight = true
         lastLinkReadAt = ProcessInfo.processInfo.systemUptime
+        lastLinkHadWiFi = wifi
         if temperatures { temperaturesOpen = true }
         return JoinedLinkRead(sources: sources, queue: queue, wifi: wifi, temperatures: temperatures)
     }
@@ -239,7 +243,7 @@ final class ExtrasSampler {
         if result.sensors?.status == .unsupported { temperaturesUnsupported = true }
         guard isWanted else { return }
         store.update { readings in
-            if read.wifi { readings.wifi = result.link }
+            readings.wifi = read.wifi ? result.link : nil
             if read.temperatures { readings.temperatures = result.sensors.flatMap(TemperatureReadings.make) }
         }
     }

@@ -117,7 +117,8 @@ struct StatusItemContent: Equatable {
     let accessibilityValue: String
     /// Battery mode only: compose a separate bolt next to the battery glyph.
     let showsChargingIndicator: Bool
-    /// Graphic styles: the whole item is this image (`symbols` is empty, `title` too).
+    /// Graphic styles: the item's image (`symbols` is empty). Only the sparkline has a title
+    /// after it (the percentage); the other graphic styles are the image alone.
     var graphic: MenuBarGraphic? = nil
 }
 
@@ -207,8 +208,12 @@ enum StatusItemPresentation {
                 showsChargingIndicator: false)
         case .cpuGraph, .cores:
             let percentage = reading?.cpuPercent.map { MonitorFormat.integerPercent($0) }
+            // The sparkline rescales to 25 / 50 / 100 %, so its height alone does not say how
+            // busy the Mac is: the percentage follows it as the ordinary title (FINAL-SPEC O5,
+            // "23%" after the line). The core bars carry their own scale and have no title.
+            let title = metric == .cpuGraph ? reading?.cpuPercent.map { " " + paddedPercent($0) } ?? placeholderTitle : ""
             return StatusItemContent(
-                symbols: [], title: "",
+                symbols: [], title: title,
                 toolTip: L10n.statusItemCPUToolTip(percentage: percentage),
                 accessibilityValue: L10n.statusItemCPUAccessibilityValue(percentage: percentage),
                 showsChargingIndicator: false,

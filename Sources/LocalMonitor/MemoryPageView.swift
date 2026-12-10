@@ -25,7 +25,7 @@ struct MemoryPageView: View {
     var body: some View {
         let apps = state.apps(from: processes)
         let page = MemoryPageModel.make(snapshot: store.snapshot, history: store.history, processes: processes.snapshot,
-                                        apps: apps)
+                                        apps: apps, carried: store.carried)
         let content = state.table(from: processes)
         VStack(alignment: .leading, spacing: 0) {
             if let header = page.header {
