@@ -347,12 +347,21 @@ enum MobileDeviceBackend {
     }
 
     /// Decodes one device's answer. A device that is not an iPhone or iPad is `unsupported`;
-    /// one that answered no product key at all could not really be read.
-    static func decode(_ raw: DeviceRawRead, ordinal: Int, readAt: Date?) -> DeviceReadOutcome {
+    /// one that answered nothing at all could not really be read.
+    ///
+    /// "Nothing at all" has to be judged by what came back in this exchange. With
+    /// `productWasCached` the product facts in `raw` are the ones kept from an earlier read
+    /// (`readDevice` passes them through), so they say nothing about this one: a device whose
+    /// session died after it was opened, or whose cable was pulled before the detach event
+    /// was handled, answers no battery key and no diagnostics. That is a failed read, to be
+    /// shown as the previous card marked stale, not a fresh card with every value missing.
+    static func decode(_ raw: DeviceRawRead, ordinal: Int, readAt: Date?,
+                       productWasCached: Bool = false) -> DeviceReadOutcome {
         switch raw {
         case .failure(let status):
             return .failure(status)
         case .values(let product, let battery, let diagnostics):
+            if productWasCached, battery.isEmpty, !diagnostics.hasValues { return .failure(.unavailable) }
             guard let decoded = DeviceDecoder.decode(product: product.dictionary, battery: battery,
                                                      diagnostics: diagnostics, ordinal: ordinal,
                                                      readAt: readAt) else {

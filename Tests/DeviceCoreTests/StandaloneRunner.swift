@@ -72,15 +72,20 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("transport skips only Wi-Fi", reader.testTransportPolicySkipsOnlyWiFi),
             ("interface type symbol optional", reader.testInterfaceTypeSymbolIsOptional),
             ("gate quarantine from outside a read", reader.testGateQuarantineFromOutsideARead),
+            ("gate tells a refused observer when released", reader.testGateTellsRefusedObserverWhenReleased),
             ("monitor start/stop idempotent", monitor.testMonitorStartStopIdempotent),
             ("monitor stop during start", monitor.testMonitorStopDuringStart),
+            ("monitor stop block inside subscribe", monitor.testMonitorStopBlockInsideSubscribeStillUnsubscribes),
             ("monitor restarts after stop", monitor.testMonitorRestartsAfterStop),
             ("monitor handle retain/release balance", monitor.testMonitorHandleRetainReleaseBalance),
             ("monitor ignores code 3 and unknown events", monitor.testMonitorIgnoresCode3AndUnknownEvents),
             ("monitor ignores events after stop", monitor.testMonitorIgnoresEventsAfterStop),
             ("monitor deinit while running", monitor.testMonitorDeinitWhileRunningTearsDown),
             ("change ledger coalesces and defers to reads", monitor.testChangeLedgerCoalescesAndDefersToReads),
+            ("change ledger owes a retry after a refusal", monitor.testChangeLedgerOwesRetryAfterRefusal),
+            ("change pacing grows while changes keep coming", monitor.testChangePacingGrowsWhileChangesKeepComing),
             ("monitor coalesces onChange", monitor.testMonitorCoalescesOnChange),
+            ("monitor paces onChange for a flapping device", monitor.testMonitorPacesOnChangeForFlappingDevice),
             ("stale policy rules", monitor.testStalePolicyRules),
             ("snapshot assembly rules", monitor.testSnapshotAssemblyRules),
             ("product facts keep only short strings", monitor.testProductFactsKeepOnlyShortStrings)
@@ -90,6 +95,7 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("success and quarantine", reader.testSuccessfulReadAndQuarantinedGate),
             ("gate refusal reasons", reader.testGateRefusalReasonsInSnapshots),
             ("read timeout is cancellable", reader.testReadTimeoutIsCancellable),
+            ("back-to-back reads are never refused", reader.testBackToBackReadsAreNeverRefused),
             ("monitor unsubscribe failure quarantines", monitor.testMonitorUnsubscribeFailureQuarantines),
             ("monitor missing framework and refused subscription", monitor.testMonitorReportsMissingFrameworkAndRefusedSubscription),
             ("monitor read when not running", monitor.testMonitorReadWhenNotRunning),
@@ -98,7 +104,10 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("monitor caches product facts until detach", monitor.testMonitorCachesProductFactsUntilDetach),
             ("monitor keeps last good card as stale", monitor.testMonitorKeepsLastGoodCardAsStale),
             ("monitor deadline and busy gate return stale cards", monitor.testMonitorDeadlineAndBusyGateReturnStaleCards),
-            ("monitor read retains handles across detach", monitor.testMonitorReadRetainsHandlesAcrossDetach)
+            ("monitor read retains handles across detach", monitor.testMonitorReadRetainsHandlesAcrossDetach),
+            ("monitor announces after a refused read", monitor.testMonitorAnnouncesAfterRefusedRead),
+            ("monitor stop cancels the read in flight", monitor.testMonitorStopCancelsReadInFlight),
+            ("monitor back-to-back reads are never refused", monitor.testMonitorBackToBackReadsAreNeverRefused)
         ]
         for (name, test) in tests {
             let before = failures

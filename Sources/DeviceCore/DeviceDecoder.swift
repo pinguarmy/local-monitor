@@ -11,6 +11,12 @@ enum BatteryDiagnostics {
 
     /// Short human-readable source path. Never a URL, never device-specific.
     static let sourceName = "diagnostics_relay IORegistry AppleSmartBatteryPack.BatteryData"
+
+    /// True when the device answered the query with at least one allowlisted number.
+    var hasValues: Bool {
+        if case .values(let values) = self { return !values.isEmpty }
+        return false
+    }
 }
 
 /// Parses only the allowlisted lockdown product and battery keys, plus the whitelisted

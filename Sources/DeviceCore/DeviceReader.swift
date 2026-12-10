@@ -40,19 +40,27 @@ enum GatedDeviceRead {
     }
 
     /// - Parameters:
+    ///   - observer: told once, after a refusal as busy, when the read that held the gate
+    ///     has released it (see `DeviceReadGateObserver`).
     ///   - refused: maps the snapshot for a busy or quarantined gate; called synchronously.
     ///   - timedOut: maps the deadline snapshot; called only when the deadline wins.
     ///   - operation: the native work; receives the clamped timeout.
     ///   - finished: called once when the operation is over (or was skipped because the
-    ///     deadline had already passed), with whether its result reached the caller.
+    ///     deadline had already passed), with whether its result is the caller's answer.
+    ///
+    /// Order at the end of the operation: the gate is released, then `finished` runs, and only
+    /// then is the caller resumed. A caller that awaits one read and issues the next at once
+    /// therefore finds the gate free and the bookkeeping of the first read settled. With the
+    /// caller resumed first, up to three in a thousand back-to-back reads were refused as busy.
     static func run(gate: DeviceReadGate, timeout: TimeInterval,
+                    observer: DeviceReadGateObserver? = nil,
                     refused: (DeviceSnapshot) -> DeviceSnapshot = { $0 },
                     timedOut: @escaping (DeviceSnapshot) -> DeviceSnapshot = { $0 },
                     operation: @escaping (TimeInterval, DeviceReadProgress) -> DeviceSnapshot,
                     finished: @escaping (Bool) -> Void = { _ in }) async -> DeviceSnapshot {
         let duration = clamp(timeout)
         let progress: DeviceReadProgress
-        switch gate.attempt() {
+        switch gate.attempt(notifying: observer) {
         case .acquired(let acquired):
             progress = acquired
         case .busy:
@@ -75,13 +83,19 @@ enum GatedDeviceRead {
                 }
             })
             DispatchQueue.global(qos: .utility).async {
+                // A safety net only: both paths below have already released the gate, and a
+                // second release of the same progress does nothing.
                 defer { gate.release(progress) }
                 guard !progress.isCancelled else {
+                    gate.release(progress)
                     finished(false)
                     return
                 }
                 let result = operation(duration, progress)
-                finished(completion.finish { result })
+                gate.release(progress)
+                let caller = completion.claim()
+                finished(caller != nil)
+                caller?.resume(returning: result)
             }
         }
     }
@@ -155,6 +169,8 @@ final class DeviceReadGate: @unchecked Sendable {
     private var active: DeviceReadProgress?
     private var lastLoaded = false
     private var quarantined = false
+    /// Observers refused as busy since the gate was last taken, by identity.
+    private var waiting: [ObjectIdentifier: WaitingObserver] = [:]
     var frameworkLoaded: Bool {
         lock.lock(); defer { lock.unlock() }
         return active?.frameworkLoaded ?? lastLoaded
@@ -174,12 +190,17 @@ final class DeviceReadGate: @unchecked Sendable {
     }
     /// Atomically takes the gate, or reports why it is held: a read still running (`busy`), or
     /// a failed unsubscribe that quarantined the gate (`quarantined`, permanent).
+    /// With an `observer`, a refusal as busy also registers it, in the same critical section,
+    /// to be told when the read that holds the gate releases it; a release can therefore not
+    /// slip in between the refusal and the registration.
     /// Lock order is always gate lock, then progress lock; progress never takes the gate lock.
-    func attempt() -> DeviceReadGateAttempt {
+    func attempt(notifying observer: DeviceReadGateObserver? = nil) -> DeviceReadGateAttempt {
         lock.lock(); defer { lock.unlock() }
         if quarantined { return .quarantined }
         if let active {
-            return active.isUnsafeToRepeat ? .quarantined : .busy
+            if active.isUnsafeToRepeat { return .quarantined }
+            if let observer { waiting[ObjectIdentifier(observer)] = WaitingObserver(observer) }
+            return .busy
         }
         let progress = DeviceReadProgress()
         active = progress
@@ -189,13 +210,44 @@ final class DeviceReadGate: @unchecked Sendable {
         if case .acquired(let progress) = attempt() { return progress }
         return nil
     }
+    /// Gives the gate back and tells the observers that were refused while it was held.
+    /// Does nothing for a progress that does not hold the gate (a second release included).
     func release(_ progress: DeviceReadProgress) {
-        lock.lock(); defer { lock.unlock() }
-        if active === progress {
-            lastLoaded = progress.frameworkLoaded
-            if !progress.isUnsafeToRepeat { active = nil }
+        lock.lock()
+        guard active === progress else {
+            lock.unlock()
+            return
         }
+        lastLoaded = progress.frameworkLoaded
+        // A read that quarantined itself keeps the gate for good; nobody is waiting for that.
+        guard !progress.isUnsafeToRepeat else {
+            waiting.removeAll()
+            lock.unlock()
+            return
+        }
+        active = nil
+        let observers = waiting.values.compactMap { $0.observer }
+        waiting.removeAll()
+        lock.unlock()
+        for observer in observers { observer.gateWasReleased() }
     }
+}
+
+/// Learns that the read which made the gate refuse it as busy is over. The gate cannot say
+/// what a retry will get (another read may already have taken it), only that the reason for
+/// the refusal is gone. A read that hangs in native code never releases the gate, so its
+/// observers are never called: nothing here can turn a hang into a retry loop.
+protocol DeviceReadGateObserver: AnyObject {
+    /// Called once per release, however many reads of this observer were refused, on the
+    /// thread that released the gate and with no lock of the gate held.
+    func gateWasReleased()
+}
+
+/// Held weakly: a session that was stopped and dropped must not live on in the gate's list
+/// behind a read that never returns.
+private struct WaitingObserver {
+    weak var observer: DeviceReadGateObserver?
+    init(_ observer: DeviceReadGateObserver) { self.observer = observer }
 }
 
 /// Resumes the caller exactly once, with the operation's result or the deadline's, whichever
@@ -214,9 +266,18 @@ private final class DeviceReadCompletion: @unchecked Sendable {
         if alreadyFinished { timeout.cancel() }
     }
 
-    /// Returns true when this call answered the caller. `result` is evaluated only then.
+    /// Returns true when this call answered the caller. `result` is evaluated only then, and
+    /// before the caller is resumed.
     @discardableResult
     func finish(_ result: () -> DeviceSnapshot) -> Bool {
+        guard let pending = claim() else { return false }
+        pending.resume(returning: result())
+        return true
+    }
+
+    /// Takes the right to answer the caller and withdraws the deadline. Nil when the caller
+    /// was already answered. Whoever gets the continuation must resume it.
+    func claim() -> CheckedContinuation<DeviceSnapshot, Never>? {
         lock.lock()
         let pending = continuation
         continuation = nil
@@ -224,9 +285,7 @@ private final class DeviceReadCompletion: @unchecked Sendable {
         timeout = nil
         lock.unlock()
         timer?.cancel()
-        guard let pending else { return false }
-        pending.resume(returning: result())
-        return true
+        return pending
     }
 }
 

@@ -170,6 +170,99 @@ final class DeviceReaderTests: XCTestCase {
         XCTAssertEqual(GatedDeviceRead.clamp(60), 15)
     }
 
+    /// The gate is released, and `finished` has run, before the caller is resumed. A caller
+    /// that awaits one read and issues the next at once is therefore never refused as busy;
+    /// with the release after the resume, a few in every thousand were.
+    func testBackToBackReadsAreNeverRefused() async {
+        let gate = DeviceReadGate()
+        let reader = DeviceReader(gate: gate) { _, _ in DeviceSnapshot(status: .noDevice, message: "fixture") }
+        var refused = 0
+        for _ in 0..<5_000 {
+            let snapshot = await reader.read(timeout: 2)
+            if snapshot.status != .noDevice || snapshot.issue != nil { refused += 1 }
+        }
+        XCTAssertEqual(refused, 0)
+
+        let ended = LockedCounter()
+        var unsettled = 0
+        var busy = 0
+        for round in 1...2_000 {
+            _ = await GatedDeviceRead.run(
+                gate: gate, timeout: 2,
+                operation: { _, _ in DeviceSnapshot(status: .noDevice, message: "fixture") },
+                finished: { delivered in if delivered { ended.increment() } })
+            if ended.value != round { unsettled += 1 }
+            if let progress = gate.acquire() { gate.release(progress) } else { busy += 1 }
+        }
+        XCTAssertEqual(unsettled, 0)
+        XCTAssertEqual(busy, 0)
+    }
+
+    /// An observer that was refused as busy is told once when the gate is released, and only
+    /// then: this is what lets the monitor follow a refused read with `onChange`.
+    func testGateTellsRefusedObserverWhenReleased() {
+        let gate = DeviceReadGate()
+        let observer = ReleaseObserver()
+        func attempt(_ observer: DeviceReadGateObserver?) -> String {
+            switch gate.attempt(notifying: observer) {
+            case .acquired(let progress):
+                gate.release(progress)
+                return "acquired"
+            case .busy: return "busy"
+            case .quarantined: return "quarantined"
+            }
+        }
+        // A free gate registers nobody.
+        XCTAssertEqual(attempt(observer), "acquired")
+        XCTAssertEqual(observer.calls, 0)
+        guard let first = gate.acquire() else {
+            XCTAssertTrue(false)
+            return
+        }
+        XCTAssertEqual(attempt(observer), "busy")
+        XCTAssertEqual(attempt(observer), "busy")
+        XCTAssertEqual(attempt(nil), "busy")
+        XCTAssertEqual(observer.calls, 0)
+        // Refused twice, told once; a second release of the same progress does nothing.
+        gate.release(first)
+        XCTAssertEqual(observer.calls, 1)
+        gate.release(first)
+        XCTAssertEqual(observer.calls, 1)
+        // The next read was not in anybody's way.
+        if let second = gate.acquire() { gate.release(second) }
+        XCTAssertEqual(observer.calls, 1)
+        // Observers are held weakly; one that is gone is skipped.
+        if let third = gate.acquire() {
+            do {
+                let shortLived = ReleaseObserver()
+                XCTAssertEqual(attempt(shortLived), "busy")
+            }
+            XCTAssertEqual(attempt(observer), "busy")
+            gate.release(third)
+        }
+        XCTAssertEqual(observer.calls, 2)
+        // A read that quarantined itself never gives the gate back, and a quarantined gate
+        // refuses without registering: nobody is told, ever.
+        if let fourth = gate.acquire() {
+            XCTAssertEqual(attempt(observer), "busy")
+            fourth.quarantine()
+            XCTAssertEqual(attempt(observer), "quarantined")
+            gate.release(fourth)
+        }
+        XCTAssertEqual(attempt(observer), "quarantined")
+        XCTAssertEqual(observer.calls, 2)
+        // Quarantined from outside while a read runs: the refused observer hears of the
+        // release and its retry learns why it cannot read.
+        let other = DeviceReadGate()
+        if let running = other.acquire() {
+            if case .busy = other.attempt(notifying: observer) {} else { XCTAssertTrue(false) }
+            other.quarantine()
+            other.release(running)
+        }
+        XCTAssertEqual(observer.calls, 3)
+        if case .quarantined = other.attempt(notifying: observer) {} else { XCTAssertTrue(false) }
+    }
+
     /// A quarantine from outside a read (the monitor's notification thread) closes the gate for
     /// good and asks a running read to stop.
     func testGateQuarantineFromOutsideARead() {
@@ -268,6 +361,13 @@ private final class ProgressBox: @unchecked Sendable {
     private var progress: DeviceReadProgress?
     var value: DeviceReadProgress? { lock.lock(); defer { lock.unlock() }; return progress }
     func set(_ progress: DeviceReadProgress) { lock.lock(); self.progress = progress; lock.unlock() }
+}
+
+private final class ReleaseObserver: DeviceReadGateObserver, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
+    func gateWasReleased() { lock.lock(); count += 1; lock.unlock() }
 }
 
 private final class LockedCounter: @unchecked Sendable {

@@ -19,6 +19,8 @@ final class DeviceMonitorTests: XCTestCase {
         tuning.maximumScan = 0.02
         tuning.quietPeriod = 0.01
         tuning.changeCoalescing = 0.1
+        // No pacing either; the tests about pacing set their own floors.
+        tuning.changeFloors = []
         return tuning
     }
 
@@ -109,6 +111,38 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertEqual(racing.subscribeCount, racing.discardCount)
         XCTAssertEqual(racing.retainCount(phoneA), racing.releaseCount(phoneA))
         XCTAssertFalse(third.isRunning)
+    }
+
+    /// A framework that services the run loop inside its subscribe call runs the stop block
+    /// before the subscription exists. The block must leave everything alone there (the
+    /// framework's own wait included), and the subscription is given back when the call
+    /// returns: exactly one unsubscribe, on the subscribing thread.
+    func testMonitorStopBlockInsideSubscribeStillUnsubscribes() {
+        let backend = FakeDeviceBackend()
+        backend.runLoopInsideSubscribe = 0.3
+        backend.initialDevices = [phoneA]
+        let monitor = makeMonitor(backend)
+        monitor.start(deliver: { _ in })
+        XCTAssertTrue(waitUntil { backend.subscribeEntered })
+        monitor.stop()
+        XCTAssertFalse(monitor.isRunning)
+        XCTAssertTrue(waitUntil { backend.discardCount == 1 })
+        XCTAssertEqual(backend.subscribeCount, 1)
+        XCTAssertEqual(backend.unsubscribeCount, 1)
+        XCTAssertTrue(backend.unsubscribedOnSubscribingThread)
+        // The run loop inside the call ran its full time: the stop block did not stop it.
+        XCTAssertTrue(backend.runLoopInsideSubscribeTimedOut)
+        // The attach events the call delivered after the stop were ignored.
+        XCTAssertEqual(backend.retainCount(phoneA), 0)
+        XCTAssertEqual(backend.releaseCount(phoneA), 0)
+        // And the monitor starts again afterwards.
+        backend.runLoopInsideSubscribe = 0
+        monitor.start(deliver: { _ in })
+        XCTAssertTrue(waitUntil { backend.isSubscribed })
+        monitor.stop()
+        XCTAssertTrue(waitUntil { backend.discardCount == 2 })
+        XCTAssertEqual(backend.unsubscribeCount, 2)
+        XCTAssertEqual(backend.totalRetains, backend.totalReleases)
     }
 
     func testMonitorRestartsAfterStop() {
@@ -317,7 +351,7 @@ final class DeviceMonitorTests: XCTestCase {
         var covered = DeviceChangeLedger()
         covered.readBegan()
         XCTAssertFalse(covered.recordEvent())
-        XCTAssertFalse(covered.readEnded(observedEvents: covered.eventCount))
+        XCTAssertFalse(covered.readEnded(ordinal: 1, observedEvents: covered.eventCount))
         XCTAssertFalse(covered.timerFired())
 
         // An event after the read copied the set still has to be announced.
@@ -326,14 +360,14 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertFalse(late.recordEvent())
         let copiedAt = late.eventCount
         XCTAssertFalse(late.recordEvent())
-        XCTAssertTrue(late.readEnded(observedEvents: copiedAt))
+        XCTAssertTrue(late.readEnded(ordinal: 1, observedEvents: copiedAt))
         XCTAssertTrue(late.timerFired())
 
         // A read whose result never reached the caller covers nothing.
         var lost = DeviceChangeLedger()
         lost.readBegan()
         XCTAssertFalse(lost.recordEvent())
-        XCTAssertTrue(lost.readEnded(observedEvents: nil))
+        XCTAssertTrue(lost.readEnded(ordinal: 1, observedEvents: nil))
         XCTAssertTrue(lost.timerFired())
 
         // A timer armed before a read began stays quiet while the read runs.
@@ -341,21 +375,137 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertTrue(overlapping.recordEvent())
         overlapping.readBegan()
         XCTAssertFalse(overlapping.timerFired())
-        XCTAssertFalse(overlapping.readEnded(observedEvents: overlapping.eventCount))
+        XCTAssertFalse(overlapping.readEnded(ordinal: 1, observedEvents: overlapping.eventCount))
         // ... and is re-armed at the end of a read that did not cover the event.
         var uncovered = DeviceChangeLedger()
         XCTAssertTrue(uncovered.recordEvent())
         uncovered.readBegan()
         XCTAssertFalse(uncovered.timerFired())
-        XCTAssertTrue(uncovered.readEnded(observedEvents: nil))
-        XCTAssertFalse(uncovered.readEnded(observedEvents: nil))
+        XCTAssertTrue(uncovered.readEnded(ordinal: 1, observedEvents: nil))
+        XCTAssertFalse(uncovered.readEnded(ordinal: 1, observedEvents: nil))
         XCTAssertTrue(uncovered.timerFired())
 
         // No events: nothing to announce.
         var idle = DeviceChangeLedger()
         idle.readBegan()
-        XCTAssertFalse(idle.readEnded(observedEvents: 0))
+        XCTAssertFalse(idle.readEnded(ordinal: 1, observedEvents: 0))
         XCTAssertFalse(idle.timerFired())
+    }
+
+    /// A read that was refused because another read held the gate is owed one announcement
+    /// once the gate has been released, whatever became of the other read's answer.
+    func testChangeLedgerOwesRetryAfterRefusal() {
+        // The reported interleaving: A in flight, an attach, B refused, A answers its caller.
+        var ledger = DeviceChangeLedger()
+        let a = ledger.readBegan()
+        XCTAssertFalse(ledger.recordEvent())
+        let b = ledger.readBegan()
+        XCTAssertEqual(b, a + 1)
+        XCTAssertFalse(ledger.readEnded(ordinal: b, observedEvents: nil))
+        XCTAssertFalse(ledger.gateReleasedAfterRefusal())
+        XCTAssertTrue(ledger.readEnded(ordinal: a, observedEvents: ledger.eventCount))
+        XCTAssertTrue(ledger.timerFired())
+        XCTAssertNil(ledger.retryOwedThrough)
+        XCTAssertFalse(ledger.timerFired())
+
+        // The release can be reported before the refused read has been settled (it comes
+        // from another thread): the debt is recorded all the same.
+        var racing = DeviceChangeLedger()
+        let first = racing.readBegan()
+        let second = racing.readBegan()
+        XCTAssertFalse(racing.gateReleasedAfterRefusal())
+        XCTAssertFalse(racing.readEnded(ordinal: first, observedEvents: 0))
+        XCTAssertTrue(racing.readEnded(ordinal: second, observedEvents: nil))
+        XCTAssertTrue(racing.timerFired())
+
+        // A read issued after the refusal that answers its caller pays the debt ...
+        var paid = DeviceChangeLedger()
+        var held = paid.readBegan()
+        var turnedAway = paid.readBegan()
+        XCTAssertFalse(paid.readEnded(ordinal: turnedAway, observedEvents: nil))
+        XCTAssertFalse(paid.gateReleasedAfterRefusal())
+        XCTAssertTrue(paid.readEnded(ordinal: held, observedEvents: 0))
+        var later = paid.readBegan()
+        XCTAssertFalse(paid.timerFired())
+        XCTAssertFalse(paid.readEnded(ordinal: later, observedEvents: 0))
+        XCTAssertFalse(paid.timerFired())
+        // ... but not when its own answer never reached its caller.
+        var unpaid = DeviceChangeLedger()
+        held = unpaid.readBegan()
+        turnedAway = unpaid.readBegan()
+        XCTAssertFalse(unpaid.readEnded(ordinal: turnedAway, observedEvents: nil))
+        XCTAssertFalse(unpaid.gateReleasedAfterRefusal())
+        XCTAssertTrue(unpaid.readEnded(ordinal: held, observedEvents: 0))
+        later = unpaid.readBegan()
+        XCTAssertFalse(unpaid.timerFired())
+        XCTAssertTrue(unpaid.readEnded(ordinal: later, observedEvents: nil))
+        XCTAssertTrue(unpaid.timerFired())
+
+        // A read that hangs past its deadline keeps the gate. The reads refused meanwhile
+        // must not cause announcements (each would be answered by another refused read);
+        // only the release does, once.
+        var hung = DeviceChangeLedger()
+        let slow = hung.readBegan()
+        XCTAssertFalse(hung.readEnded(ordinal: slow, observedEvents: nil))
+        for _ in 0..<3 {
+            let refused = hung.readBegan()
+            XCTAssertFalse(hung.readEnded(ordinal: refused, observedEvents: nil))
+        }
+        XCTAssertFalse(hung.timerFired())
+        XCTAssertTrue(hung.gateReleasedAfterRefusal())
+        XCTAssertFalse(hung.gateReleasedAfterRefusal())
+        XCTAssertTrue(hung.timerFired())
+        XCTAssertFalse(hung.timerFired())
+    }
+
+    /// The gap between announcements grows while they keep coming and resets after a quiet
+    /// period; an announcement is delayed, never dropped. All times are quarters of a second,
+    /// so the arithmetic is exact.
+    func testChangePacingGrowsWhileChangesKeepComing() {
+        XCTAssertEqual(DeviceChangePacing.standardFloors, [2, 5, 10])
+        XCTAssertTrue(DeviceChangePacing.standardQuietReset > (DeviceChangePacing.standardFloors.max() ?? 0))
+        var pacing = DeviceChangePacing()
+        XCTAssertEqual(pacing.delay(now: 100, coalescing: 0.25), 0.25)
+        pacing.announced(now: 100.25)
+        XCTAssertEqual(pacing.run, 1)
+        // The second of a run: no sooner than 2 s after the first.
+        XCTAssertEqual(pacing.delay(now: 100.5, coalescing: 0.25), 1.75)
+        // Due when the floor has already passed: only the coalescing delay.
+        XCTAssertEqual(pacing.delay(now: 103, coalescing: 0.25), 0.25)
+        XCTAssertEqual(pacing.delay(now: 102.125, coalescing: 0.25), 0.25)
+        pacing.announced(now: 102.25)
+        XCTAssertEqual(pacing.delay(now: 102.5, coalescing: 0.25), 4.75)
+        pacing.announced(now: 107.25)
+        XCTAssertEqual(pacing.delay(now: 107.25, coalescing: 0.25), 10)
+        pacing.announced(now: 117.25)
+        // The last floor repeats for as long as the run lasts.
+        XCTAssertEqual(pacing.delay(now: 118.25, coalescing: 0.25), 9)
+        pacing.announced(now: 127.25)
+        XCTAssertEqual(pacing.run, 5)
+        XCTAssertEqual(pacing.delay(now: 127.5, coalescing: 0.25), 9.75)
+        // Just inside the quiet period the run goes on; after it, it starts over.
+        XCTAssertEqual(pacing.delay(now: 157, coalescing: 0.25), 0.25)
+        XCTAssertEqual(pacing.delay(now: 157.25, coalescing: 0.25), 0.25)
+        pacing.announced(now: 157.5)
+        XCTAssertEqual(pacing.run, 1)
+        XCTAssertEqual(pacing.delay(now: 158, coalescing: 0.25), 1.5)
+        pacing.announced(now: 187.25)
+        XCTAssertEqual(pacing.run, 2)
+        // A clock that went backwards is treated as a new start, not as a negative gap.
+        XCTAssertEqual(pacing.delay(now: 50, coalescing: 0.25), 0.25)
+        pacing.announced(now: 50)
+        XCTAssertEqual(pacing.run, 1)
+        // No floors: coalescing only, whatever came before.
+        var free = DeviceChangePacing(floors: [], quietReset: 30)
+        free.announced(now: 10)
+        free.announced(now: 10.25)
+        XCTAssertEqual(free.delay(now: 10.5, coalescing: 0.25), 0.25)
+        // One floor repeats from the first gap on.
+        var single = DeviceChangePacing(floors: [4], quietReset: 30)
+        single.announced(now: 10)
+        XCTAssertEqual(single.delay(now: 11, coalescing: 0.25), 3)
+        single.announced(now: 14)
+        XCTAssertEqual(single.delay(now: 15, coalescing: 0.25), 3)
     }
 
     func testMonitorCoalescesOnChange() {
@@ -384,6 +534,50 @@ final class DeviceMonitorTests: XCTestCase {
         monitor.stop()
         pause(0.5)
         XCTAssertEqual(changes.value, 2)
+    }
+
+    /// A handle that keeps attaching and detaching (a bad cable): the announcements, and so
+    /// the reads of a handler that reads on each, are spaced out, and the last change still
+    /// arrives.
+    func testMonitorPacesOnChangeForFlappingDevice() {
+        let backend = FakeDeviceBackend()
+        let stamps = TimeLog()
+        var tuning = quickTuning()
+        tuning.changeCoalescing = 0.05
+        tuning.changeFloors = [0.5, 1.0]
+        tuning.changeQuietReset = 5
+        let monitor = makeMonitor(backend, tuning: tuning)
+        monitor.start(deliver: { stillWanted in if stillWanted() { stamps.add() } })
+        XCTAssertTrue(waitUntil { backend.isSubscribed })
+        // An event every 0.1 s for 2.4 s. Coalescing alone would announce some 16 of them.
+        var attached = false
+        var lastEventAt = 0.0
+        let began = ProcessInfo.processInfo.systemUptime
+        while ProcessInfo.processInfo.systemUptime - began < 2.4 {
+            attached.toggle()
+            lastEventAt = ProcessInfo.processInfo.systemUptime
+            XCTAssertTrue(backend.emit(phoneA, attached ? 1 : 2))
+            pause(0.1)
+        }
+        // Nominally at 0.05, 0.55, 1.55 and 2.55 s.
+        pause(1.5)
+        let times = stamps.values
+        XCTAssertTrue(times.count >= 3)
+        XCTAssertTrue(times.count <= 5)
+        if times.count >= 3 {
+            // The stamps are taken a little after the monitor's own, hence the margins.
+            XCTAssertTrue(times[1] - times[0] >= 0.4)
+            for index in 2..<times.count {
+                XCTAssertTrue(times[index] - times[index - 1] >= 0.8)
+            }
+            XCTAssertTrue((times.last ?? 0) >= lastEventAt)
+        }
+        // One more change, whose announcement is still pending at the stop: it is withdrawn.
+        let settled = stamps.values.count
+        XCTAssertTrue(backend.emit(phoneA, attached ? 2 : 1))
+        monitor.stop()
+        pause(1.3)
+        XCTAssertEqual(stamps.values.count, settled)
     }
 
     func testMonitorDeliversOnChangeOnMainActor() async {
@@ -577,6 +771,18 @@ final class DeviceMonitorTests: XCTestCase {
         let fresh = await monitor.read(timeout: 2)
         XCTAssertEqual(fresh.devices.first?.batteryPercentage, 81)
         XCTAssertFalse(fresh.hasStaleDevices)
+        // A device that answers nothing at all on a refresh (its session died, the cable is
+        // half out). Its product facts are cached, so they are no evidence of an answer:
+        // this is a failed read and the good card stays, marked.
+        backend.setReader { _, known in
+            .values(product: known ?? DeviceProductFacts(values: [:]), battery: [:], diagnostics: .failed)
+        }
+        let mute = await monitor.read(timeout: 2)
+        XCTAssertEqual(mute.status, .available)
+        XCTAssertEqual(mute.devices.count, 1)
+        XCTAssertEqual(mute.devices.first?.staleReason, .unavailable)
+        XCTAssertEqual(mute.devices.first?.batteryPercentage, 81)
+        XCTAssertEqual(mute.devices.first?.lastReadAt, fresh.devices.first?.lastReadAt)
         backend.setReader { _, _ in .failure(.timedOut) }
         let timedOut = await monitor.read(timeout: 2)
         XCTAssertEqual(timedOut.status, .available)
@@ -595,6 +801,25 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertEqual(back.status, .timedOut)
         XCTAssertTrue(back.devices.isEmpty)
         monitor.stop()
+
+        // The same mute device when the truth was asked for: unreadable, and the card is gone.
+        let silent = FakeDeviceBackend()
+        silent.initialDevices = [phoneA]
+        let asked = makeMonitor(silent)
+        asked.start(deliver: { _ in })
+        let heard = await asked.read(timeout: 2)
+        XCTAssertEqual(heard.devices.first?.batteryPercentage, 80)
+        silent.setReader { _, known in
+            .values(product: known ?? DeviceProductFacts(values: [:]), battery: [:], diagnostics: .notAttempted)
+        }
+        let truth = await asked.read(timeout: 2, staleFallback: false)
+        XCTAssertEqual(truth.status, .unavailable)
+        XCTAssertEqual(truth.issue, .deviceUnreadable)
+        XCTAssertTrue(truth.devices.isEmpty)
+        let afterwards = await asked.read(timeout: 2)
+        XCTAssertEqual(afterwards.status, .unavailable)
+        XCTAssertTrue(afterwards.devices.isEmpty)
+        asked.stop()
 
         // A stale card expires.
         let aging = FakeDeviceBackend()
@@ -705,6 +930,160 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertEqual(backend.totalRetains, backend.totalReleases)
     }
 
+    /// The reported interleaving, through the monitor: the view opens and reads, a refresh
+    /// 100 ms later is refused because that read is still running, and the app shows the
+    /// refusal (it cancelled the first read's task and drops its answer). The first read
+    /// answers and covers the attach event, so no change is left to announce; the refused
+    /// caller must still hear from the monitor.
+    func testMonitorAnnouncesAfterRefusedRead() async {
+        let backend = FakeDeviceBackend()
+        backend.initialDevices = [phoneA]
+        let changes = Counter()
+        var tuning = quickTuning()
+        tuning.changeCoalescing = 0.4
+        let monitor = makeMonitor(backend, tuning: tuning)
+        let entered = Counter()
+        let release = DispatchSemaphore(value: 0)
+        let blocking: FakeDeviceBackend.Reader = { handle, known in
+            entered.increment()
+            _ = release.wait(timeout: .now() + 5)
+            return FakeDeviceBackend.goodRead(percentage: 80)(handle, known)
+        }
+        backend.setReader(blocking)
+        monitor.start(deliver: { stillWanted in if stillWanted() { changes.increment() } })
+        let first = Task { await monitor.read(timeout: 4) }
+        XCTAssertTrue(waitUntil { entered.value == 1 })
+        let refused = await monitor.read(timeout: 4, staleFallback: false)
+        XCTAssertEqual(refused.status, .timedOut)
+        XCTAssertEqual(refused.issue, .readInProgress)
+        // Nothing is announced while the first read still holds the gate.
+        pause(0.6)
+        XCTAssertEqual(changes.value, 0)
+        release.signal()
+        let answered = await first.value
+        XCTAssertEqual(answered.status, .available)
+        XCTAssertEqual(answered.devices.count, 1)
+        XCTAssertTrue(waitUntil { changes.value == 1 })
+        // The read the handler then issues is a normal one, and it is the only announcement.
+        backend.setReader(FakeDeviceBackend.goodRead(percentage: 81))
+        let retried = await monitor.read(timeout: 2)
+        XCTAssertEqual(retried.devices.first?.batteryPercentage, 81)
+        XCTAssertFalse(retried.hasStaleDevices)
+        pause(0.8)
+        XCTAssertEqual(changes.value, 1)
+
+        // A read issued after the refusal that answers its caller is the retry: nothing more
+        // is announced.
+        backend.setReader(blocking)
+        let second = Task { await monitor.read(timeout: 4) }
+        XCTAssertTrue(waitUntil { entered.value == 2 })
+        let refusedAgain = await monitor.read(timeout: 4)
+        XCTAssertEqual(refusedAgain.devices.first?.staleReason, .timedOut)
+        backend.setReader(FakeDeviceBackend.goodRead(percentage: 82))
+        release.signal()
+        _ = await second.value
+        let followUp = await monitor.read(timeout: 2)
+        XCTAssertEqual(followUp.devices.first?.batteryPercentage, 82)
+        pause(0.8)
+        XCTAssertEqual(changes.value, 1)
+
+        // A read that hangs past its deadline keeps the gate. Reads refused meanwhile are not
+        // followed by announcements (each would only be refused again); the release is.
+        backend.setReader(blocking)
+        let late = await monitor.read(timeout: 0.2)
+        XCTAssertEqual(late.devices.first?.staleReason, .timedOut)
+        for _ in 0..<3 {
+            let busy = await monitor.read(timeout: 2, staleFallback: false)
+            XCTAssertEqual(busy.issue, .readInProgress)
+        }
+        pause(0.8)
+        XCTAssertEqual(changes.value, 1)
+        release.signal()
+        XCTAssertTrue(waitUntil { changes.value == 2 })
+        pause(0.8)
+        XCTAssertEqual(changes.value, 2)
+        monitor.stop()
+        XCTAssertTrue(waitUntil { backend.discardCount == 1 })
+    }
+
+    /// A stop cancels the read in flight: the devices it had not reached are not connected
+    /// to, it answers "not running", and the gate is free for the next session as soon as the
+    /// native call it was in returns. The read that the next session issued too early is
+    /// followed by an announcement.
+    func testMonitorStopCancelsReadInFlight() async {
+        let backend = FakeDeviceBackend()
+        backend.initialDevices = [phoneA, phoneB]
+        let monitor = makeMonitor(backend)
+        monitor.start(deliver: { _ in })
+        let both = await monitor.read(timeout: 2)
+        XCTAssertEqual(both.devices.count, 2)
+        XCTAssertEqual(backend.readCount(phoneA), 1)
+        XCTAssertEqual(backend.readCount(phoneB), 1)
+
+        let entered = Counter()
+        let release = DispatchSemaphore(value: 0)
+        backend.setReader { handle, known in
+            entered.increment()
+            _ = release.wait(timeout: .now() + 5)
+            return FakeDeviceBackend.goodRead(percentage: 80)(handle, known)
+        }
+        let reading = Task { await monitor.read(timeout: 4) }
+        XCTAssertTrue(waitUntil { entered.value == 1 })
+        monitor.stop()
+        // The view is shown again at once. The new session announces the devices it found;
+        // wait for that, so that the announcement checked below can only be the retry.
+        let changes = Counter()
+        monitor.start(deliver: { stillWanted in if stillWanted() { changes.increment() } })
+        XCTAssertTrue(waitUntil { changes.value == 1 })
+        let early = await monitor.read(timeout: 2, staleFallback: false)
+        XCTAssertEqual(early.issue, .readInProgress)
+        pause(0.3)
+        XCTAssertEqual(changes.value, 1)
+        // The native call returns: the stopped read ends without touching the second device.
+        release.signal()
+        let stopped = await reading.value
+        XCTAssertEqual(stopped.status, .unavailable)
+        XCTAssertNil(stopped.issue)
+        XCTAssertEqual(stopped.message, DeviceMessage.monitorNotRunning)
+        XCTAssertEqual(entered.value, 1)
+        XCTAssertEqual(backend.readCount(phoneA) + backend.readCount(phoneB), 3)
+        XCTAssertTrue(waitUntil { changes.value == 2 })
+        backend.setReader(FakeDeviceBackend.goodRead(percentage: 83))
+        let fresh = await monitor.read(timeout: 2)
+        XCTAssertEqual(fresh.status, .available)
+        XCTAssertEqual(fresh.devices.count, 2)
+        XCTAssertEqual(fresh.devices.first?.batteryPercentage, 83)
+        XCTAssertFalse(fresh.hasStaleDevices)
+        monitor.stop()
+        XCTAssertTrue(waitUntil { backend.discardCount == 2 })
+        XCTAssertTrue(waitUntil { backend.totalRetains == backend.totalReleases })
+    }
+
+    /// The gate is free and the read's bookkeeping settled before its caller is resumed, so a
+    /// caller that reads again at once is never told that a read is still running.
+    func testMonitorBackToBackReadsAreNeverRefused() async {
+        let backend = FakeDeviceBackend()
+        backend.initialDevices = [phoneA]
+        let monitor = makeMonitor(backend)
+        monitor.start(deliver: { _ in })
+        let rounds = 3_000
+        var notFresh = 0
+        for _ in 0..<rounds {
+            let snapshot = await monitor.read(timeout: 2)
+            if snapshot.status != .available || snapshot.hasStaleDevices || snapshot.devices.count != 1 { notFresh += 1 }
+        }
+        XCTAssertEqual(notFresh, 0)
+        var refused = 0
+        for _ in 0..<rounds {
+            let snapshot = await monitor.read(timeout: 2, staleFallback: false)
+            if snapshot.issue == .readInProgress { refused += 1 }
+        }
+        XCTAssertEqual(refused, 0)
+        XCTAssertEqual(backend.readCount(phoneA), 2 * rounds)
+        XCTAssertEqual(backend.productRequests(phoneA), 1)
+        monitor.stop()
+    }
+
     // MARK: Pure rules
 
     func testStalePolicyRules() {
@@ -801,6 +1180,30 @@ final class DeviceMonitorTests: XCTestCase {
         if case .unsupported = MobileDeviceBackend.decode(.values(product: tv, battery: [:], diagnostics: .notAttempted),
                                                           ordinal: 1, readAt: nil) { unsupported = true }
         XCTAssertTrue(unsupported)
+
+        // Cached facts are no evidence that the device answered this time: without a battery
+        // value and without diagnostics values the read failed. Anything the device did
+        // answer makes a card, and the uncached path (the one-shot reader) is unchanged.
+        func outcome(battery: [String: Any], diagnostics: BatteryDiagnostics, cached: Bool) -> String {
+            switch MobileDeviceBackend.decode(.values(product: complete, battery: battery, diagnostics: diagnostics),
+                                              ordinal: 1, readAt: nil, productWasCached: cached) {
+            case .fresh: return "fresh"
+            case .failure(let status): return "failure-\(status.rawValue)"
+            case .unsupported: return "unsupported"
+            case .stale, .skippedNonUSB: return "other"
+            }
+        }
+        XCTAssertEqual(outcome(battery: [:], diagnostics: .failed, cached: true), "failure-unavailable")
+        XCTAssertEqual(outcome(battery: [:], diagnostics: .notAttempted, cached: true), "failure-unavailable")
+        XCTAssertEqual(outcome(battery: [:], diagnostics: .values([:]), cached: true), "failure-unavailable")
+        XCTAssertEqual(outcome(battery: [:], diagnostics: .values(["CycleCount": 3]), cached: true), "fresh")
+        XCTAssertEqual(outcome(battery: ["BatteryCurrentCapacity": 50], diagnostics: .failed, cached: true), "fresh")
+        XCTAssertEqual(outcome(battery: [:], diagnostics: .failed, cached: false), "fresh")
+        XCTAssertEqual(outcome(battery: [:], diagnostics: .notAttempted, cached: false), "fresh")
+        XCTAssertTrue(BatteryDiagnostics.values(["CycleCount": 3]).hasValues)
+        XCTAssertFalse(BatteryDiagnostics.values([:]).hasValues)
+        XCTAssertFalse(BatteryDiagnostics.failed.hasValues)
+        XCTAssertFalse(BatteryDiagnostics.notAttempted.hasValues)
     }
 }
 
@@ -824,6 +1227,13 @@ private final class Counter: @unchecked Sendable {
     func increment() { lock.lock(); count += 1; lock.unlock() }
 }
 
+private final class TimeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stamps: [TimeInterval] = []
+    var values: [TimeInterval] { lock.lock(); defer { lock.unlock() }; return stamps }
+    func add() { lock.lock(); stamps.append(ProcessInfo.processInfo.systemUptime); lock.unlock() }
+}
+
 /// Stands in for the MobileDevice framework. Handles are never dereferenced.
 final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     typealias Reader = (DeviceHandle, DeviceProductFacts?) -> DeviceRawRead
@@ -838,6 +1248,9 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     /// When set, `prepare` / `subscribe` block until it is signalled.
     var prepareGate: DispatchSemaphore?
     var subscribeGate: DispatchSemaphore?
+    /// When positive, `subscribe` runs the calling thread's run loop for this long before it
+    /// returns: a framework that services the run loop inside its subscribe call.
+    var runLoopInsideSubscribe: TimeInterval = 0
 
     private let lock = NSLock()
     private var prepares = 0
@@ -858,6 +1271,7 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     private var subscribingThread: Thread?
     private var subscribingThreadName: String?
     private var unsubscribedThere = false
+    private var insideSubscribeResult: CFRunLoopRunResult?
 
     private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
 
@@ -871,6 +1285,9 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     var isSubscribed: Bool { locked { runLoop != nil } }
     var subscribeThreadName: String? { locked { subscribingThreadName } }
     var unsubscribedOnSubscribingThread: Bool { locked { unsubscribedThere } }
+    /// True when the run loop inside the last such subscribe call ran until its time was up,
+    /// rather than being stopped or finding nothing to wait for.
+    var runLoopInsideSubscribeTimedOut: Bool { locked { insideSubscribeResult == .timedOut } }
     var totalRetains: Int { locked { retains.values.reduce(0, +) } }
     var totalReleases: Int { locked { releases.values.reduce(0, +) } }
     func retainCount(_ handle: DeviceHandle) -> Int { locked { retains[handle] ?? 0 } }
@@ -921,6 +1338,10 @@ final class FakeDeviceBackend: DeviceMonitorBackend, @unchecked Sendable {
     func subscribe(deliver: @escaping (DeviceHandle, UInt32) -> Void) -> DeviceSubscription? {
         locked { subscribesEntered += 1 }
         if let subscribeGate { _ = subscribeGate.wait(timeout: .now() + 5) }
+        if runLoopInsideSubscribe > 0 {
+            let result = CFRunLoopRunInMode(.defaultMode, runLoopInsideSubscribe, false)
+            locked { insideSubscribeResult = result }
+        }
         locked {
             subscribes += 1
             subscribingThread = Thread.current

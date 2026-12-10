@@ -20,10 +20,16 @@ import CoreFoundation
 ///     late callback must not find freed memory), the run loop is stopped so that nothing more
 ///     can be delivered on it, and the process-wide gate is quarantined exactly as a failed
 ///     unsubscribe in the one-shot read does. No device is read again until the app restarts.
+///   - Whether the framework services the subscribing thread's run loop inside the subscribe
+///     call was measured only with no device attached (it did not). The stop block therefore
+///     does nothing when it finds itself inside that call; the thread tears down when the call
+///     has returned and the subscription exists.
 ///
 /// Reads do not run on this thread: a lockdown call that hangs must not hold up notifications
 /// or the teardown. A read copies the handle set under the lock and retains every handle for
-/// its own duration, so neither a detach nor a stop can free a handle that is in use.
+/// its own duration, so neither a detach nor a stop can free a handle that is in use. A stop
+/// cancels the read in flight: it ends after the native call it is in, without connecting to
+/// the devices it had not reached yet, and gives the gate back.
 final class DeviceNotificationSession: @unchecked Sendable {
     typealias ChangeDelivery = @Sendable (_ stillWanted: @escaping @Sendable () -> Bool) -> Void
 
@@ -43,9 +49,12 @@ final class DeviceNotificationSession: @unchecked Sendable {
 
     /// One call to `read`, from before the gate is tried until its result is settled.
     final class ReadTicket {
+        /// `DeviceChangeLedger.readBegan`'s number for this read.
+        fileprivate let ordinal: UInt64
         fileprivate var closed = false
         /// `DeviceChangeLedger.eventCount` when the read copied the handle set.
         fileprivate var observedEvents: UInt64?
+        fileprivate init(ordinal: UInt64) { self.ordinal = ordinal }
     }
 
     private struct Attached {
@@ -82,10 +91,17 @@ final class DeviceNotificationSession: @unchecked Sendable {
     /// True once a read has waited out the initial scan; later reads do not wait.
     private var settled = false
     private var ledger = DeviceChangeLedger()
+    private var pacing: DeviceChangePacing
+    /// The one pending `onChange` timer, kept so that a stop can withdraw it.
+    private var changeTimer: DeviceReadTimeout?
+    /// The read of this session that is running under the gate, so that a stop can cancel it.
+    private var readInFlight: DeviceReadProgress?
 
     // Notification thread only.
     private var subscription: DeviceSubscription?
     private var tornDown = false
+    /// True while the subscribe call is on this thread's stack.
+    private var subscribing = false
 
     init(backend: DeviceMonitorBackend, gate: DeviceReadGate, tuning: DeviceMonitorTuning,
          deliverChange: @escaping ChangeDelivery) {
@@ -93,6 +109,7 @@ final class DeviceNotificationSession: @unchecked Sendable {
         self.gate = gate
         self.tuning = tuning
         self.deliverChange = deliverChange
+        pacing = DeviceChangePacing(floors: tuning.changeFloors, quietReset: tuning.changeQuietReset)
     }
 
     private static func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -116,7 +133,8 @@ final class DeviceNotificationSession: @unchecked Sendable {
     }
 
     /// Asks the notification thread to unsubscribe and exit, and returns. Idempotent.
-    /// From this moment callbacks are ignored, waiting reads give up and no change is delivered.
+    /// From this moment callbacks are ignored, waiting reads give up, the read that is talking
+    /// to a device stops after the native call it is in, and no change is delivered.
     func requestStop() {
         condition.lock()
         guard !stopRequested else {
@@ -126,12 +144,25 @@ final class DeviceNotificationSession: @unchecked Sendable {
         stopRequested = true
         ignoringEvents = true
         let loop = runLoop
+        let timer = changeTimer
+        changeTimer = nil
+        let reading = readInFlight
         condition.broadcast()
         condition.unlock()
+        timer?.cancel()
+        // The read's result is thrown away from here on (it answers "not running"), so it must
+        // not go on to open sessions on the remaining devices, nor keep the process-wide gate
+        // from the next session's first read for longer than the call it is in.
+        reading?.cancel()
         // No run loop yet: the thread has not started and will see the flag before it does
         // anything. No run loop any more: the thread has already cleaned up.
         guard let loop else { return }
         CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [self] in
+            // A framework that services this run loop inside its subscribe call would run this
+            // block before the subscription exists. Tearing down here would find nothing to
+            // unsubscribe and use up the one teardown; stopping the run loop here would end the
+            // framework's own wait. The thread sees `stopRequested` when the call returns.
+            guard !subscribing else { return }
             teardown(loopEndedByItself: false)
             CFRunLoopStop(CFRunLoopGetCurrent())
         }
@@ -168,9 +199,11 @@ final class DeviceNotificationSession: @unchecked Sendable {
         defer { CFRunLoopSourceInvalidate(keepAlive) }
 
         // Attach events for devices that are already connected may be delivered inside this call.
+        subscribing = true
         let subscription = DeviceNotificationRegistration.exclusively {
             backend.subscribe(deliver: { [self] handle, event in receive(handle, event) })
         }
+        subscribing = false
         guard let subscription else { return finish(.failed(.subscriptionFailed)) }
         self.subscription = subscription
         condition.lock()
@@ -180,7 +213,8 @@ final class DeviceNotificationSession: @unchecked Sendable {
         condition.broadcast()
         condition.unlock()
         if stopDuringSubscribe {
-            // The stop block was queued on a run loop that will never run; tear down here.
+            // The stop block was queued on a run loop that will never run again (or it ran
+            // inside the subscribe call and left the work to this line); tear down here.
             return teardown(loopEndedByItself: false)
         }
         CFRunLoopRun()
@@ -227,8 +261,11 @@ final class DeviceNotificationSession: @unchecked Sendable {
         phase = outcome
         ignoringEvents = true
         runLoop = nil
+        let reading = readInFlight
         condition.broadcast()
         condition.unlock()
+        // Without a subscription a read's result is not reported; see requestStop.
+        reading?.cancel()
         if releasingHandles {
             for handle in handles { backend.release(handle) }
         }
@@ -263,25 +300,28 @@ final class DeviceNotificationSession: @unchecked Sendable {
             detached = attached.remove(at: index).handle
         }
         lastEventAt = DeviceNotificationSession.uptime()
-        let armTimer = ledger.recordEvent()
+        if ledger.recordEvent() { armChangeTimer() }
         condition.broadcast()
         condition.unlock()
         // The set's own reference. A read in flight holds another one.
         if let detached { backend.release(detached) }
-        if armTimer { armChangeTimer() }
     }
 
     // MARK: Change announcements
 
+    /// Call with the lock held, when the ledger said the timer must be armed. The ledger arms
+    /// one timer at a time; `DeviceChangePacing` says how far away it is.
     private func armChangeTimer() {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + tuning.changeCoalescing) { [weak self] in
-            self?.changeTimerFired()
-        }
+        guard !stopRequested else { return }
+        let delay = pacing.delay(now: DeviceNotificationSession.uptime(), coalescing: tuning.changeCoalescing)
+        changeTimer = DeviceReadTimeout(after: delay) { [weak self] in self?.changeTimerFired() }
     }
 
     private func changeTimerFired() {
         condition.lock()
+        changeTimer = nil
         let deliver = ledger.timerFired() && !stopRequested
+        if deliver { pacing.announced(now: DeviceNotificationSession.uptime()) }
         condition.unlock()
         if deliver {
             deliverChange { [weak self] in self?.wantsChanges ?? false }
@@ -295,21 +335,17 @@ final class DeviceNotificationSession: @unchecked Sendable {
 
     private func beginRead() -> ReadTicket {
         condition.lock(); defer { condition.unlock() }
-        ledger.readBegan()
-        return ReadTicket()
+        return ReadTicket(ordinal: ledger.readBegan())
     }
 
     /// Settles a read once, by whichever comes first: its own result or the deadline.
     private func endRead(_ ticket: ReadTicket, delivered: Bool) {
-        condition.lock()
-        guard !ticket.closed else {
-            condition.unlock()
-            return
-        }
+        condition.lock(); defer { condition.unlock() }
+        guard !ticket.closed else { return }
         ticket.closed = true
-        let armTimer = ledger.readEnded(observedEvents: delivered ? ticket.observedEvents : nil) && !stopRequested
-        condition.unlock()
-        if armTimer { armChangeTimer() }
+        if ledger.readEnded(ordinal: ticket.ordinal, observedEvents: delivered ? ticket.observedEvents : nil) {
+            armChangeTimer()
+        }
     }
 
     // MARK: Reading
@@ -317,7 +353,7 @@ final class DeviceNotificationSession: @unchecked Sendable {
     func read(timeout: TimeInterval, staleFallback: Bool) async -> DeviceSnapshot {
         let ticket = beginRead()
         return await GatedDeviceRead.run(
-            gate: gate, timeout: timeout,
+            gate: gate, timeout: timeout, observer: self,
             refused: { failure in
                 self.endRead(ticket, delivered: false)
                 return self.staleOrFailure(failure, staleFallback: staleFallback)
@@ -338,6 +374,14 @@ final class DeviceNotificationSession: @unchecked Sendable {
         let deadline = DeviceNotificationSession.uptime() + timeout
         let waitEnd = deadline - DeviceNotificationSession.deadlineMargin
         condition.lock()
+        // 0. From here until it returns, a stop cancels this read. A stop that came earlier is
+        //    seen by the checks below.
+        readInFlight = progress
+        defer {
+            condition.lock()
+            if readInFlight === progress { readInFlight = nil }
+            condition.unlock()
+        }
         // 1. The subscription must exist. On first use this covers the dlopen and the subscribe.
         while phase == .starting, !stopRequested, !progress.isCancelled {
             let remaining = waitEnd - DeviceNotificationSession.uptime()
@@ -422,7 +466,8 @@ final class DeviceNotificationSession: @unchecked Sendable {
             } else {
                 answeredProduct = nil
             }
-            switch MobileDeviceBackend.decode(raw, ordinal: target.sequence, readAt: Date()) {
+            switch MobileDeviceBackend.decode(raw, ordinal: target.sequence, readAt: Date(),
+                                              productWasCached: target.product != nil) {
             case .fresh(let card):
                 results.append((sequence: target.sequence, outcome: .fresh(card)))
                 remember(target.sequence) {
@@ -493,5 +538,14 @@ final class DeviceNotificationSession: @unchecked Sendable {
         guard !cards.isEmpty else { return failure }
         return DeviceSnapshot(capturedAt: now, status: .available, devices: cards,
                               frameworkLoaded: failure.frameworkLoaded, message: DeviceMessage.staleShown)
+    }
+}
+
+extension DeviceNotificationSession: DeviceReadGateObserver {
+    /// On the thread of the read that held the gate (this session's own, an older session's
+    /// or a one-shot `DeviceReader`'s), after it refused a read of this session as busy.
+    func gateWasReleased() {
+        condition.lock(); defer { condition.unlock() }
+        if ledger.gateReleasedAfterRefusal() { armChangeTimer() }
     }
 }
