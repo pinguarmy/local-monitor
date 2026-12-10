@@ -67,10 +67,10 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
                 && content.toolTip.contains("7%") && content.accessibilityValue.contains("7%"),
               "tooltip and accessibility value are not padded (\(tag))")
     }
-    // Battery mode keeps its format.
+    // Battery mode pads like the other percentages, so the item keeps its width from 5% to 50%.
     let low = BatterySnapshot(isPresent: true, percentage: 5, powerSource: "Battery Power", isCharging: false)
-    check(StatusItemPresentation.content(metric: .battery, battery: low, reading: nil).title == " 5%",
-          "battery title is not padded")
+    check(StatusItemPresentation.content(metric: .battery, battery: low, reading: nil).title == " \u{2007}5%",
+          "battery title is padded like the others")
     check(StatusItemPresentation.content(metric: .iconOnly, battery: low, reading: nil).title == "", "icon only has no title")
 
     // The reading a sample is reduced to: only a change of it needs the main thread.
