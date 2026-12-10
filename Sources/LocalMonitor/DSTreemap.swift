@@ -19,7 +19,9 @@ enum DSTreemapLayout {
     /// the same for the same input. Values that are not finite or not positive are dropped
     /// (they have no area to show). The cells tile `rect` exactly: the last cell of a row and
     /// the last row take what is left, so rounding never leaves a sliver or an overlap.
-    static func squarify(values: [Double], in rect: CGRect) -> [DSTreemapCell] {
+    static func squarify(values: [Double], in bounds: CGRect) -> [DSTreemapCell] {
+        // A rectangle given with a negative size is the same area with its origin moved.
+        let rect = bounds.standardized
         guard rect.width > 0, rect.height > 0, rect.width.isFinite, rect.height.isFinite,
               rect.minX.isFinite, rect.minY.isFinite else { return [] }
         let items = values.enumerated()

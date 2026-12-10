@@ -91,9 +91,14 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
     check(Layout.squarify(values: [0, Double.nan, -1], in: mapRect).isEmpty && Layout.squarify(values: [], in: mapRect).isEmpty,
           "ds treemap of nothing is empty")
     check(Layout.squarify(values: [1, 2], in: CGRect(x: 0, y: 0, width: 0, height: 100)).isEmpty
-          && Layout.squarify(values: [1, 2], in: CGRect(x: 0, y: 0, width: 100, height: -5)).isEmpty
+          && Layout.squarify(values: [1, 2], in: CGRect(x: 0, y: 0, width: 100, height: 0)).isEmpty
+          && Layout.squarify(values: [1, 2], in: CGRect.null).isEmpty
           && Layout.squarify(values: [1, 2], in: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 5)).isEmpty,
           "ds treemap in an empty rectangle is empty")
+
+    let flipped = CGRect(x: 0, y: 0, width: 100, height: -50)
+    check(Layout.squarify(values: [1, 2], in: flipped) == Layout.squarify(values: [1, 2], in: flipped.standardized)
+          && isSound(Layout.squarify(values: [1, 2], in: flipped), in: flipped.standardized), "ds a rectangle with a negative size is standardized")
 
     // Many tiny items next to a huge one: every cell is still a valid rectangle.
     var crowd: [Double] = [1_000_000]
