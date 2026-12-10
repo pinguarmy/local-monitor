@@ -10,7 +10,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "BatteryCore", linkerSettings: [.linkedFramework("IOKit")]),
-        .target(name: "SystemCore", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("Metal")]),
+        .target(name: "SystemCore", linkerSettings: [.linkedFramework("IOKit")]),
         .target(name: "DeviceCore"),
         .executableTarget(name: "MonitorCLI", dependencies: ["BatteryCore", "SystemCore", "DeviceCore"]),
         .executableTarget(name: "LocalMonitor", dependencies: ["BatteryCore", "SystemCore", "DeviceCore"], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI")]),

@@ -15,9 +15,9 @@ shopt -s nullglob
 "$SWIFTC" "${COMMON[@]}" -parse-as-library -enable-testing -emit-library -static -emit-module -module-name BatteryCore \
   "$ROOT"/Sources/BatteryCore/*.swift \
   -emit-module-path "$OUT/BatteryCore.swiftmodule" -o "$OUT/libBatteryCore.a"
-# SystemCore: static library + module (IOKit, Metal).
+# SystemCore: static library + module (IOKit).
 "$SWIFTC" "${COMMON[@]}" -parse-as-library -enable-testing -emit-library -static -emit-module -module-name SystemCore \
-  -framework IOKit -framework Metal \
+  -framework IOKit \
   "$ROOT"/Sources/SystemCore/*.swift \
   -emit-module-path "$OUT/SystemCore.swiftmodule" -o "$OUT/libSystemCore.a"
 # DeviceCore: static library + module (dlopen-based native backend, no extra frameworks).
@@ -26,7 +26,7 @@ shopt -s nullglob
   -emit-module-path "$OUT/DeviceCore.swiftmodule" -o "$OUT/libDeviceCore.a"
 # CLI: main.swift uses `@main ... static func main() async`, so -parse-as-library is required.
 "$SWIFTC" "${COMMON[@]}" -parse-as-library -I "$OUT" -L "$OUT" \
-  -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit -framework Metal \
+  -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit \
   "$ROOT/Sources/MonitorCLI/main.swift" -o "$OUT/local-monitor-cli"
 # UI: glob all Sources/LocalMonitor/*.swift so newly added files are never missed.
 ui_sources=("$ROOT"/Sources/LocalMonitor/*.swift)
@@ -36,6 +36,6 @@ if ((${#ui_sources[@]} == 0)); then
 fi
 "$SWIFTC" "${COMMON[@]}" -parse-as-library -I "$OUT" -L "$OUT" \
   -lBatteryCore -lSystemCore -lDeviceCore \
-  -framework IOKit -framework Metal -framework AppKit -framework SwiftUI \
+  -framework IOKit -framework AppKit -framework SwiftUI \
   "${ui_sources[@]}" -o "$OUT/LocalMonitor"
 printf 'Direct native build complete (%s): %s\n' "$ARCH" "$OUT"

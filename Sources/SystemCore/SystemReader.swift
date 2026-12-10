@@ -1,200 +1,179 @@
 import Foundation
 import Darwin
-import IOKit
-import Metal
 
 /// A synchronous, read-only collector. Own one instance on the parent's serial sampling queue.
 /// There is no timer, background work, process enumeration, shell command or hardware write.
 /// The class is deliberately not Sendable: read/reset must not be called concurrently.
+///
+/// What never changes while the Mac is up (core counts and kinds, RAM size, page size, sysctl
+/// MIBs) is resolved once in `init`; registry handles and the interface buffer are kept
+/// between reads. A read is then a handful of kernel calls and no name lookups.
 public final class SystemReader {
-    private var previousCPU: CPUTicks?
-    private var previousNetwork: NetworkBaseline?
-    private let logicalCoreCount: Int
-    private let physicalCoreCount: Int?
-    private let gpuName: String?
-    /// Method notes that apply to every sample. Built once, not on every read.
-    private static let baseLimitations: [String] = [
-        "CPU usage is the busy share of the Mach tick delta between two samples; the 1/5/15-minute load averages are not percentages.",
-        "Memory used = max(anonymous resident pages - purgeable pages, 0) + wired + compressor pages; available = total - used, a reclaimable estimate. Pressure is read separately from the kernel, not derived from the used ratio.",
-        "Disk capacity comes from statfs(\"/\"); APFS volumes share space. No directories are scanned and no file sizes are computed.",
-        "Network totals count only active physical enN interfaces, deduplicated by interface index; loopback, VPN, bridge, AWDL and other overlay interfaces are excluded. They are not internet billing totals."
+    /// The shortest window, in seconds, over which a percentage or a rate is computed. A read
+    /// that comes sooner after its baseline reports nil for those values and leaves the
+    /// baseline alone, so the following read still measures a full window instead of noise.
+    public static let minimumDeltaInterval: TimeInterval = SystemMetrics.minimumDeltaInterval
+
+    /// Disk capacity changes slowly and listing volumes is the dearest part of a sample, so
+    /// `disk` and `volumes` are refreshed at most this often, in seconds, and reused in between.
+    public static let volumeRefreshInterval: TimeInterval = 10
+
+    /// Method notes that apply to every sample. Built once; every snapshot shares this array.
+    public static let limitations: [String] = [
+        "CPU usage is the busy share of the Mach tick delta between two samples at least 0.1 s apart: the first sample after creation or resetBaselines(), and a sample taken sooner than that after its baseline, has no percentage. Per-core rows use the kernel's CPU numbers; core kinds come from the device tree on Apple Silicon and are unknown elsewhere. The 1/5/15-minute load averages are not percentages.",
+        "Memory used = max(anonymous resident pages - purgeable pages, 0) + wired + compressor pages; available = total - used, a reclaimable estimate. The composition (app, wired, compressed, cached files, free) adds up to the RAM the kernel manages, which is less than the installed RAM. Pressure is read separately from the kernel, not derived from the used ratio.",
+        "GPU name, core count, utilization and memory are allowlisted values of one IOAccelerator registry entry; the driver does not document the utilization counter's sampling window, and values it does not publish are omitted. sudo, powermetrics, Metal and the SMC are not used.",
+        "Disk capacity comes from statfs and is refreshed at most every 10 seconds; APFS volumes share space. Volumes are the root volume and local volumes mounted under /Volumes that Finder shows. No directories are scanned and no file sizes are computed. Disk I/O sums the byte counters of all block-storage drivers, so a mounted disk image counts in addition to the drive that stores it.",
+        "Network totals count only active physical enN interfaces, deduplicated by interface index; loopback, VPN, bridge, AWDL and other overlay interfaces are excluded. Rates add up the counter deltas of the interfaces present in both samples. They are not internet billing totals."
     ]
 
+    private struct CPUBaseline {
+        let uptime: Double
+        let aggregate: CPUTicks
+        let cores: [CPUTicks]?
+    }
+
+    private let host: host_t
+    private let logicalCoreCount: Int
+    private let physicalCoreCount: Int?
+    private let coreKinds: [CPUCoreKind]?
+    private let performanceCoreCount: Int?
+    private let efficiencyCoreCount: Int?
+    private let memoryReader = MemoryReader()
+    private let networkReader = NetworkReader()
+    private let gpuReader = GPUReader()
+    private let volumeReader = VolumeReader()
+    private let diskIOReader = DiskIOReader()
+
+    private var cpuBaseline: CPUBaseline?
+    private var memoryBaseline: (uptime: Double, counters: VMActivityCounters)?
+    private var networkBaseline: NetworkBaseline?
+    private var diskIOBaseline: DiskIOBaseline?
+    private var volumeCache: (uptime: Double, root: DiskStats?, volumes: [VolumeStats]?)?
+
     public init() {
-        logicalCoreCount = max(1, Int(Self.sysctlInt32("hw.logicalcpu") ?? Int32(ProcessInfo.processInfo.processorCount)))
-        physicalCoreCount = Self.sysctlInt32("hw.physicalcpu").flatMap { $0 > 0 ? Int($0) : nil }
-        gpuName = MTLCreateSystemDefaultDevice()?.name
+        host = mach_host_self()
+        let logical = max(1, Int(Sysctl.int32("hw.logicalcpu") ?? Int32(ProcessInfo.processInfo.processorCount)))
+        logicalCoreCount = logical
+        physicalCoreCount = Sysctl.int32("hw.physicalcpu").flatMap { $0 > 0 ? Int($0) : nil }
+        let kinds = CPUReader.coreKinds(logicalCount: logical)
+        coreKinds = kinds
+        performanceCoreCount = kinds.map { $0.filter { $0 == .performance }.count }
+        efficiencyCoreCount = kinds.map { $0.filter { $0 == .efficiency }.count }
+    }
+
+    deinit {
+        mach_port_deallocate(mach_task_self_, host)
     }
 
     /// Call when the panel closes, changes tab or sleeps, and before sampling resumes.
-    /// The next CPU percentage and network rates will be nil until the following read.
+    /// The next CPU percentages and every rate (network, disk I/O, memory activity) will be nil
+    /// until the following read. Disk capacity is not a delta and keeps its refresh schedule.
     public func resetBaselines() {
-        previousCPU = nil
-        previousNetwork = nil
+        cpuBaseline = nil
+        memoryBaseline = nil
+        networkBaseline = nil
+        diskIOBaseline = nil
     }
 
     public func read() -> SystemSnapshot {
         let timestamp = Date()
         let process = ProcessInfo.processInfo
         let uptime = process.systemUptime
-        var limitations = Self.baseLimitations
+        let cpu = readCPU(uptime: uptime)
+        let gpu = gpuReader.read(uptime: uptime)
+        let memory = readMemory(uptime: uptime)
+        let storage = readVolumes(uptime: uptime)
+        let diskIO = readDiskIO(uptime: uptime)
+        let network = readNetwork(uptime: uptime)
+        // The continuous clock keeps counting while the Mac sleeps; systemUptime does not.
+        let sinceBoot = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+        return SystemSnapshot(timestamp: timestamp, cpu: cpu, gpu: gpu, memory: memory, disk: storage.root, network: network,
+                              thermalState: Self.thermalState(process.thermalState), isLowPowerModeEnabled: process.isLowPowerModeEnabled,
+                              uptimeSeconds: uptime, limitations: Self.limitations,
+                              secondsSinceBoot: sinceBoot > 0 ? Double(sinceBoot) / 1_000_000_000 : nil,
+                              volumes: storage.volumes, diskIO: diskIO)
+    }
 
-        let host = mach_host_self()
-        defer { mach_port_deallocate(mach_task_self_, host) }
-        let ticks = Self.readCPUTicks(host: host)
-        let usage = ticks?.utilization(since: previousCPU)
-        previousCPU = ticks
+    private func readCPU(uptime: Double) -> CPUStats {
+        var usage: Double?
+        var cores: [CPUCoreStats]?
+        // The per-core call also yields the aggregate; the host-wide call is only a fallback.
+        let perCore = CPUReader.perCoreTicks(host: host)
+        if let aggregate = perCore.map(CPUTicks.aggregate) ?? CPUReader.aggregateTicks(host: host) {
+            let window = SystemMetrics.deltaWindow(now: uptime, baseline: cpuBaseline?.uptime)
+            let baseline = window.elapsed == nil ? nil : cpuBaseline
+            if let elapsed = window.elapsed, let baseline {
+                usage = aggregate.utilization(since: baseline.aggregate, maximumTotalTicks: SystemMetrics.maximumTicks(elapsed: elapsed, cores: logicalCoreCount))
+            }
+            if let perCore {
+                cores = SystemMetrics.cores(current: perCore, previous: baseline?.cores, kinds: coreKinds,
+                                            maximumTicksPerCore: window.elapsed.map { SystemMetrics.maximumTicks(elapsed: $0, cores: 1) })
+            }
+            if window.replacesBaseline { cpuBaseline = CPUBaseline(uptime: uptime, aggregate: aggregate, cores: perCore) }
+        } else {
+            cpuBaseline = nil
+        }
         var averages = [Double](repeating: 0, count: 3)
         let loadCount = getloadavg(&averages, 3)
-        let cpu = CPUStats(logicalCoreCount: logicalCoreCount, physicalCoreCount: physicalCoreCount, usagePercent: usage,
-                           loadAverage1: loadCount >= 1 ? averages[0] : nil,
-                           loadAverage5: loadCount >= 2 ? averages[1] : nil,
-                           loadAverage15: loadCount >= 3 ? averages[2] : nil)
-        if ticks == nil { limitations.append("Reading Mach CPU ticks failed; CPU usage is unavailable.") }
-        else if usage == nil { limitations.append("CPU usage needs two valid samples; the first sample after creation, resetBaselines() or a counter reset has no percentage.") }
-
-        let gpuUtilization = Self.readGPUUtilization()
-        let gpu: GPUStats? = gpuName != nil || gpuUtilization != nil ? GPUStats(name: gpuName, utilizationPercent: gpuUtilization) : nil
-        if gpuUtilization == nil { limitations.append("The GPU does not expose an allowlisted IOAccelerator PerformanceStatistics percentage, so utilization is unavailable; sudo, powermetrics and the SMC are not used.") }
-        else { limitations.append("GPU utilization reads a known percentage key from IOAccelerator PerformanceStatistics; the driver does not document that counter's sampling window.") }
-
-        let memory = Self.readMemory(host: host)
-        if memory == nil { limitations.append("Reading Mach memory statistics failed; memory metrics are unavailable.") }
-        else {
-            if memory?.swapUsedBytes == nil { limitations.append("Reading vm.swapusage failed; swap usage is unavailable.") }
-            if memory?.pressure == .unknown { limitations.append("The kernel did not report a recognized memory pressure level; memory pressure is unknown.") }
-        }
-        let disk = Self.readDisk()
-        if disk == nil { limitations.append("statfs on the root filesystem failed; disk capacity is unavailable.") }
-
-        var network: NetworkStats?
-        if let interfaces = Self.readNetworkInterfaces() {
-            network = SystemMetrics.network(interfaces: interfaces, uptime: uptime, previous: previousNetwork)
-            previousNetwork = NetworkBaseline(uptime: uptime, interfaces: interfaces)
-            if interfaces.isEmpty {
-                // Without this, an offline Mac would be told forever that it needs a second sample.
-                limitations.append("No active physical enN interface was found; network totals are 0 and rates are unavailable.")
-            } else if network?.intervalSeconds == nil { limitations.append("Network rates need two valid samples of the same set of interfaces; the baseline is re-established when interfaces change or a counter resets.") }
-        } else {
-            previousNetwork = nil
-            limitations.append("Reading network interface counters failed; traffic totals and rates are unavailable.")
-        }
-        return SystemSnapshot(timestamp: timestamp, cpu: cpu, gpu: gpu, memory: memory, disk: disk, network: network,
-                              thermalState: Self.thermalState(process.thermalState), isLowPowerModeEnabled: process.isLowPowerModeEnabled,
-                              uptimeSeconds: uptime, limitations: limitations)
+        return CPUStats(logicalCoreCount: logicalCoreCount, physicalCoreCount: physicalCoreCount, usagePercent: usage,
+                        loadAverage1: loadCount >= 1 ? averages[0] : nil,
+                        loadAverage5: loadCount >= 2 ? averages[1] : nil,
+                        loadAverage15: loadCount >= 3 ? averages[2] : nil,
+                        cores: cores, performanceCoreCount: performanceCoreCount, efficiencyCoreCount: efficiencyCoreCount)
     }
 
-    /// Internal so `SystemLoadReader` shares the native read instead of duplicating it.
-    static func readCPUTicks(host: host_t) -> CPUTicks? {
-        var info = host_cpu_load_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count) }
+    private func readMemory(uptime: Double) -> MemoryStats? {
+        guard let total = memoryReader.totalBytes, memoryReader.pageSize > 0, let info = MemoryReader.statistics(host: host) else {
+            memoryBaseline = nil
+            return nil
         }
-        guard result == KERN_SUCCESS else { return nil }
-        return CPUTicks(user: info.cpu_ticks.0, system: info.cpu_ticks.1, idle: info.cpu_ticks.2, nice: info.cpu_ticks.3)
+        let counters = MemoryReader.activityCounters(info)
+        let window = SystemMetrics.deltaWindow(now: uptime, baseline: memoryBaseline?.uptime)
+        var activity: MemoryActivity?
+        if let elapsed = window.elapsed, let baseline = memoryBaseline {
+            activity = SystemMetrics.activity(current: counters, previous: baseline.counters, elapsed: elapsed)
+        }
+        if window.replacesBaseline { memoryBaseline = (uptime, counters) }
+        let swap = memoryReader.swapUsage()
+        return SystemMetrics.memory(totalBytes: total, usableBytes: memoryReader.usableBytes, pageSize: memoryReader.pageSize,
+                                    pages: MemoryReader.pageCounts(info), swapTotalBytes: swap?.total, swapUsedBytes: swap?.used,
+                                    pressure: SystemMetrics.pressure(raw: memoryReader.pressureLevel()), activity: activity)
     }
 
-    /// Internal so `SystemLoadReader` shares the native read instead of duplicating it.
-    static func readMemory(host: host_t) -> MemoryStats? {
-        var info = vm_statistics64_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(host, HOST_VM_INFO64, $0, &count) }
+    private func readVolumes(uptime: Double) -> (root: DiskStats?, volumes: [VolumeStats]?) {
+        if let cache = volumeCache, uptime >= cache.uptime, uptime - cache.uptime < Self.volumeRefreshInterval {
+            return (cache.root, cache.volumes)
         }
-        var pageSize: vm_size_t = 0
-        guard result == KERN_SUCCESS, host_page_size(host, &pageSize) == KERN_SUCCESS, pageSize > 0 else { return nil }
-        var total: UInt64 = 0
-        var totalSize = MemoryLayout<UInt64>.size
-        guard sysctlbyname("hw.memsize", &total, &totalSize, nil, 0) == 0, total > 0 else { return nil }
-        var swap = xsw_usage()
-        var swapSize = MemoryLayout<xsw_usage>.size
-        let swapUsed = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0 ? swap.xsu_used : nil
-        return SystemMetrics.memory(totalBytes: total, pageSize: UInt64(pageSize), internalPages: UInt64(info.internal_page_count),
-                                    purgeablePages: UInt64(info.purgeable_count), wiredPages: UInt64(info.wire_count),
-                                    compressorPages: UInt64(info.compressor_page_count), swapUsedBytes: swapUsed,
-                                    pressure: SystemMetrics.pressure(raw: sysctlInt32("kern.memorystatus_vm_pressure_level")))
+        let root = VolumeReader.rootDisk()
+        let volumes = volumeReader.read()
+        volumeCache = (uptime, root, volumes)
+        // A drive may have been attached or removed since the last look.
+        diskIOReader.invalidate()
+        return (root, volumes)
     }
 
-    private static func readDisk() -> DiskStats? {
-        var info = statfs()
-        guard statfs("/", &info) == 0, info.f_bsize > 0 else { return nil }
-        let block = UInt64(info.f_bsize)
-        return DiskStats(totalBytes: SystemMetrics.saturatingMultiply(info.f_blocks, block),
-                         freeBytes: SystemMetrics.saturatingMultiply(info.f_bfree, block),
-                         availableBytes: SystemMetrics.saturatingMultiply(info.f_bavail, block))
+    private func readDiskIO(uptime: Double) -> DiskIOStats? {
+        let drives = diskIOReader.read()
+        let stats = SystemMetrics.diskIO(drives: drives, uptime: uptime, previous: diskIOBaseline)
+        if drives.isEmpty {
+            diskIOBaseline = nil
+        } else if SystemMetrics.deltaWindow(now: uptime, baseline: diskIOBaseline?.uptime).replacesBaseline {
+            diskIOBaseline = DiskIOBaseline(uptime: uptime, drives: drives)
+        }
+        return stats
     }
 
-    private static func readNetworkInterfaces() -> [InterfaceCounters]? {
-        var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0 else { return nil }
-        defer { if let head { freeifaddrs(head) } }
-        var indices = Set<UInt32>()
-        var cursor = head
-        while let node = cursor {
-            let value = node.pointee
-            if let name = value.ifa_name, let address = value.ifa_addr,
-               SystemMetrics.isEligibleInterface(name: String(cString: name), flags: value.ifa_flags, family: address.pointee.sa_family) {
-                let index = if_nametoindex(name)
-                if index > 0 { indices.insert(index) }
-            }
-            cursor = value.ifa_next
+    private func readNetwork(uptime: Double) -> NetworkStats? {
+        guard let interfaces = networkReader.read() else {
+            networkBaseline = nil
+            return nil
         }
-        guard !indices.isEmpty else { return [] }
-        // getifaddrs's if_data contains 32-bit byte counters. Read routing IFINFO2's
-        // 64-bit counters instead, without reading link-layer addresses or hardware IDs.
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
-        var size = 0
-        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0,
-              size > 0, size <= 1_048_576 else { return nil }
-        var bytes = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, u_int(mib.count), &bytes, &size, nil, 0) == 0, size <= bytes.count else { return nil }
-        var interfaces: [UInt32: InterfaceCounters] = [:]
-        let valid = bytes.withUnsafeBytes { buffer -> Bool in
-            var offset = 0
-            while offset + 4 <= size {
-                let length = Int(buffer.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
-                guard length >= 4, offset + length <= size else { return false }
-                let type = buffer[offset + 3]
-                if type == UInt8(RTM_IFINFO2), length >= MemoryLayout<if_msghdr2>.size {
-                    let message = buffer.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    let index = UInt32(message.ifm_index)
-                    if indices.contains(index) {
-                        interfaces[index] = InterfaceCounters(index: index, received: message.ifm_data.ifi_ibytes, sent: message.ifm_data.ifi_obytes)
-                    }
-                }
-                offset += length
-            }
-            return offset == size
+        let stats = SystemMetrics.network(interfaces: interfaces, uptime: uptime, previous: networkBaseline)
+        if SystemMetrics.deltaWindow(now: uptime, baseline: networkBaseline?.uptime).replacesBaseline {
+            networkBaseline = NetworkBaseline(uptime: uptime, interfaces: interfaces)
         }
-        guard valid, Set(interfaces.keys) == indices else { return nil }
-        return interfaces.values.sorted { $0.index < $1.index }
-    }
-
-    private static func readGPUUtilization() -> Double? {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iterator) }
-        var values: [Double] = []
-        var serviceCount = 0
-        while case let service = IOIteratorNext(iterator), service != 0 {
-            serviceCount += 1
-            defer { IOObjectRelease(service) }
-            // Read only this telemetry property, never copy or print the full registry.
-            guard let property = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue(),
-                  let statistics = property as? [String: Any],
-                  let utilization = SystemMetrics.gpuUtilization(statistics: statistics) else { continue }
-            values.append(utilization)
-        }
-        // A single Metal name cannot be safely associated with multiple accelerators.
-        return serviceCount == 1 && values.count == 1 ? values[0] : nil
-    }
-
-    static func sysctlInt32(_ name: String) -> Int32? {
-        var value: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        guard sysctlbyname(name, &value, &size, nil, 0) == 0, size == MemoryLayout<Int32>.size else { return nil }
-        return value
+        return stats
     }
 
     private static func thermalState(_ state: ProcessInfo.ThermalState) -> ThermalState {

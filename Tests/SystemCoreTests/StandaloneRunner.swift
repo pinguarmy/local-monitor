@@ -1,5 +1,5 @@
-// Compile with -D SYSTEM_STANDALONE -parse-as-library alongside SystemCoreTests.swift.
-// --live also performs exactly three native reads, with one 2-second interval and a reset.
+// Compile with -D SYSTEM_STANDALONE -parse-as-library alongside the other files in this folder.
+// --live also reads the real machine: three system reads with one 2-second interval and a reset.
 #if SYSTEM_STANDALONE
 import Foundation
 import Darwin
@@ -31,23 +31,40 @@ func XCTAssertNil(_ actual: Any?, file: StaticString = #filePath, line: UInt = #
 @main
 struct StandaloneRunner {
     static func main() throws {
-        let tests = SystemCoreTests()
+        let system = SystemCoreTests()
         let cases: [(String, () throws -> Void)] = [
-            ("CPU baseline and busy ticks", tests.testCPUNeedsTwoSamplesAndCountsNiceAsBusy),
-            ("CPU reset and wrap", tests.testCPUCounterResetAndWrapCannotUnderflow),
-            ("memory formula", tests.testMemoryFormulaDoesNotDoubleCountFileCacheOrSpeculativePages),
-            ("memory saturation", tests.testMemoryCountersAreClampedWithoutOverflow),
-            ("kernel pressure levels", tests.testPressureUsesKernelLevelsNotUsedPercentage),
-            ("network baseline and interval", tests.testNetworkNeedsBaselineAndUsesInterval),
-            ("per-interface counter reset", tests.testNetworkRejectsResetEvenWhenAggregateIncreases),
-            ("interface changes and invalid time", tests.testNetworkInterfaceChangesAndInvalidTimeRebaseline),
-            ("network deduplication and 64-bit counters", tests.testNetworkDeduplicatesAndRetains64BitCounters),
-            ("network loopback and overlay exclusion", tests.testNetworkFilterExcludesLoopbackAndOverlayDuplicates),
-            ("GPU percentage whitelist", tests.testGPUAcceptsOnlyWhitelistedFinitePercentages),
-            ("saturating arithmetic", tests.testSaturatingArithmeticNeverTraps),
-            ("snapshot Codable, unknowns and privacy", tests.testSnapshotRoundTripKeepsUnknownsAndNoIdentifiers),
-            ("menu bar load sample", tests.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
-            ("menu bar memory percent", tests.testLoadSampleMemoryPercentNeedsPositiveTotal)
+            ("CPU baseline and busy ticks", system.testCPUNeedsTwoSamplesAndCountsNiceAsBusy),
+            ("CPU tick wrap and implausible deltas", system.testCPUTickWrapIsExactAndImplausibleDeltasAreRejected),
+            ("CPU tick bound", system.testMaximumTicksBoundScalesWithIntervalAndCores),
+            ("minimum interval holds the baseline", system.testMinimumIntervalHoldsTheBaseline),
+            ("per-core rows", system.testPerCoreRowsCarryKindsAndUsage),
+            ("core kinds", system.testCoreKindsComeFromDeviceTreeValuesOrPerformanceLevels),
+            ("memory formula", system.testMemoryFormulaDoesNotDoubleCountFileCacheOrSpeculativePages),
+            ("memory saturation", system.testMemoryCountersAreClampedWithoutOverflow),
+            ("memory composition sum", system.testMemoryCompositionAddsUpToEveryManagedPage),
+            ("memory composition saturation", system.testMemoryCompositionSaturatesInsteadOfTrapping),
+            ("memory activity rates", system.testMemoryActivityRatesNeedMonotonicCountersAndAPositiveInterval),
+            ("kernel pressure levels", system.testPressureUsesKernelLevelsNotUsedPercentage),
+            ("network baseline and interval", system.testNetworkNeedsBaselineAndUsesInterval),
+            ("per-interface counter reset", system.testNetworkCounterResetDropsOnlyThatInterface),
+            ("interfaces appearing and disappearing", system.testNetworkRatesSurviveInterfacesAppearingAndDisappearing),
+            ("network minimum interval and clock", system.testNetworkRatesNeedTheMinimumIntervalAndAValidClock),
+            ("network deduplication and 64-bit counters", system.testNetworkDeduplicatesAndRetains64BitCounters),
+            ("network loopback and overlay exclusion", system.testNetworkFilterExcludesLoopbackAndOverlayDuplicates),
+            ("interface kind", system.testInterfaceKindComesFromTheMediaTypeBits),
+            ("counter deltas per key", system.testCounterDeltasUseOnlyKeysPresentInBothSamples),
+            ("disk I/O across drives", system.testDiskIOSumsDrivesAndSurvivesDriveChanges),
+            ("drive statistics allowlist", system.testDriveStatisticsAcceptOnlyTheAllowlistedByteCounters),
+            ("volume filter", system.testVolumeFilterKeepsRootAndBrowsableLocalVolumesUnderVolumes),
+            ("GPU percentage whitelist", system.testGPUAcceptsOnlyWhitelistedFinitePercentages),
+            ("GPU name, cores and memory", system.testGPUNameCoreCountAndMemoryComeFromAllowlistedRegistryValues),
+            ("accelerator choice", system.testAcceleratorChoiceIsDeterministic),
+            ("saturating arithmetic", system.testSaturatingArithmeticNeverTraps),
+            ("snapshot Codable, unknowns and privacy", system.testSnapshotRoundTripKeepsUnknownsAndNoIdentifiers),
+            ("additive snapshot fields", system.testNewSnapshotFieldsAreAdditiveAndRoundTrip),
+            ("compact JSON line", system.testCompactJSONIsOneStableLine),
+            ("menu bar load sample", system.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
+            ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal)
         ]
         for (name, test) in cases {
             let before = failureCount
@@ -70,6 +87,8 @@ struct StandaloneRunner {
         XCTAssertNil(first.cpu?.usagePercent)
         XCTAssertNil(first.network?.downloadBytesPerSecond)
         XCTAssertNil(first.network?.intervalSeconds)
+        XCTAssertNil(first.memory?.activity)
+        XCTAssertNil(first.diskIO?.readBytesPerSecond)
         // This one-shot pause belongs to the validation executable, never to SystemReader.
         Thread.sleep(forTimeInterval: 2)
         let secondStart = ProcessInfo.processInfo.systemUptime
@@ -80,20 +99,53 @@ struct StandaloneRunner {
         if let percent = secondLoad.memoryUsedPercent { XCTAssertTrue((0...100).contains(percent)) }
         XCTAssertTrue((second.cpu?.logicalCoreCount ?? 0) > 0)
         XCTAssertTrue(second.uptimeSeconds > first.uptimeSeconds)
+        XCTAssertTrue((second.secondsSinceBoot ?? 0) >= second.uptimeSeconds - 1)
         if let utilization = second.cpu?.usagePercent { XCTAssertTrue((0...100).contains(utilization)) }
+        if let cores = second.cpu?.cores {
+            XCTAssertEqual(cores.count, second.cpu?.logicalCoreCount ?? -1)
+            XCTAssertEqual(cores.map { $0.index }, Array(0..<cores.count))
+            for core in cores {
+                if let usage = core.usagePercent { XCTAssertTrue((0...100).contains(usage)) }
+            }
+        }
         if let memory = second.memory {
             XCTAssertTrue(memory.totalBytes > 0)
             XCTAssertEqual(memory.usedBytes + memory.availableBytes, memory.totalBytes)
             XCTAssertTrue(memory.compressedBytes <= memory.usedBytes)
+            if let composition = memory.composition, let usable = composition.usableBytes {
+                // The five parts are every page the kernel manages; the counters are read while
+                // the system runs, so allow a few megabytes of drift.
+                let drift = composition.sumBytes > usable ? composition.sumBytes - usable : usable - composition.sumBytes
+                XCTAssertTrue(drift < 64 * 1_048_576)
+                XCTAssertTrue(usable <= memory.totalBytes)
+            }
+            if let activity = memory.activity {
+                XCTAssertTrue(activity.intervalSeconds >= 2)
+                XCTAssertTrue(activity.pageInsPerSecond >= 0 && activity.compressionsPerSecond >= 0)
+            }
         }
         if let disk = second.disk {
             XCTAssertTrue(disk.totalBytes > 0)
             XCTAssertTrue(disk.availableBytes <= disk.freeBytes && disk.freeBytes <= disk.totalBytes)
         }
+        if let volumes = second.volumes {
+            XCTAssertEqual(volumes.filter { $0.isRoot }.count, 1)
+            XCTAssertTrue(volumes.first?.isRoot ?? false)
+            XCTAssertEqual(Set(volumes.map { $0.id }).count, volumes.count)
+            XCTAssertTrue(volumes.allSatisfy { !$0.name.isEmpty && $0.totalBytes > 0 && $0.freeBytes <= $0.totalBytes })
+        }
+        if let io = second.diskIO, let interval = io.intervalSeconds {
+            XCTAssertTrue(interval >= 2)
+            XCTAssertTrue((io.readBytesPerSecond ?? -1) >= 0 && (io.writeBytesPerSecond ?? -1) >= 0)
+        }
         if let network = second.network, let interval = network.intervalSeconds {
             XCTAssertTrue(interval >= 2)
             XCTAssertTrue((network.downloadBytesPerSecond ?? -1) >= 0)
             XCTAssertTrue((network.uploadBytesPerSecond ?? -1) >= 0)
+            if let interfaces = network.interfaces {
+                XCTAssertEqual(Set(interfaces.map { $0.name }).count, interfaces.count)
+                XCTAssertTrue(interfaces.reduce(UInt64(0)) { $0 + $1.receivedBytes } == network.receivedBytes)
+            }
         }
         reader.resetBaselines()
         let reset = reader.read()
@@ -101,10 +153,10 @@ struct StandaloneRunner {
         XCTAssertNil(reset.network?.downloadBytesPerSecond)
         XCTAssertNil(reset.network?.uploadBytesPerSecond)
         XCTAssertNil(reset.network?.intervalSeconds)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(second)
+        XCTAssertNil(reset.memory?.activity)
+        XCTAssertNil(reset.diskIO?.intervalSeconds)
+
+        let data = try SnapshotJSON.pretty(second)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         _ = try decoder.decode(SystemSnapshot.self, from: data)

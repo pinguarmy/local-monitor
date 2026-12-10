@@ -8,7 +8,7 @@ shopt -s nullglob
 # Always rebuild: a pre-existing archive can be older than the sources being tested.
 # build-direct.sh reads the same LOCAL_MONITOR_ARCH from the environment.
 bash "$ROOT/scripts/build-direct.sh"
-COMMON=(-swift-version 5 -sdk "$(xcrun --show-sdk-path)" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$OUT" -L "$OUT" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit -framework Metal)
+COMMON=(-swift-version 5 -sdk "$(xcrun --show-sdk-path)" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$OUT" -L "$OUT" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit)
 # Run a test binary only after checking it is exactly the selected architecture, so an
 # x86_64 pass cannot silently test a native build. A foreign slice runs via `arch`, which
 # fails loudly (instead of falling back) when Rosetta 2 is not installed.
