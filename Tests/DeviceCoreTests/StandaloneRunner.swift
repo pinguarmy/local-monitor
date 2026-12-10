@@ -39,6 +39,7 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
         }
         let decoder = DeviceDecoderTests()
         let reader = DeviceReaderTests()
+        let monitor = DeviceMonitorTests()
         let tests: [(String, () throws -> Void)] = [
             ("phone fixture", decoder.testFixturePhoneBattery),
             ("pad fixture and unknown charging", decoder.testFixturePadFullAndUnknownState),
@@ -71,12 +72,33 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("transport skips only Wi-Fi", reader.testTransportPolicySkipsOnlyWiFi),
             ("interface type symbol optional", reader.testInterfaceTypeSymbolIsOptional),
             ("gate quarantine from outside a read", reader.testGateQuarantineFromOutsideARead),
+            ("monitor start/stop idempotent", monitor.testMonitorStartStopIdempotent),
+            ("monitor stop during start", monitor.testMonitorStopDuringStart),
+            ("monitor restarts after stop", monitor.testMonitorRestartsAfterStop),
+            ("monitor handle retain/release balance", monitor.testMonitorHandleRetainReleaseBalance),
+            ("monitor ignores code 3 and unknown events", monitor.testMonitorIgnoresCode3AndUnknownEvents),
+            ("monitor ignores events after stop", monitor.testMonitorIgnoresEventsAfterStop),
+            ("monitor deinit while running", monitor.testMonitorDeinitWhileRunningTearsDown),
+            ("change ledger coalesces and defers to reads", monitor.testChangeLedgerCoalescesAndDefersToReads),
+            ("monitor coalesces onChange", monitor.testMonitorCoalescesOnChange),
+            ("stale policy rules", monitor.testStalePolicyRules),
+            ("snapshot assembly rules", monitor.testSnapshotAssemblyRules),
+            ("product facts keep only short strings", monitor.testProductFactsKeepOnlyShortStrings)
         ]
         let asyncTests: [(String, () async -> Void)] = [
             ("deadline and reentry", reader.testDeadlineDoesNotAccumulateNativeWork),
             ("success and quarantine", reader.testSuccessfulReadAndQuarantinedGate),
             ("gate refusal reasons", reader.testGateRefusalReasonsInSnapshots),
             ("read timeout is cancellable", reader.testReadTimeoutIsCancellable),
+            ("monitor unsubscribe failure quarantines", monitor.testMonitorUnsubscribeFailureQuarantines),
+            ("monitor missing framework and refused subscription", monitor.testMonitorReportsMissingFrameworkAndRefusedSubscription),
+            ("monitor read when not running", monitor.testMonitorReadWhenNotRunning),
+            ("monitor onChange on the main actor", monitor.testMonitorDeliversOnChangeOnMainActor),
+            ("monitor first read waits, later reads do not", monitor.testMonitorFirstReadWaitsLaterReadsDoNot),
+            ("monitor caches product facts until detach", monitor.testMonitorCachesProductFactsUntilDetach),
+            ("monitor keeps last good card as stale", monitor.testMonitorKeepsLastGoodCardAsStale),
+            ("monitor deadline and busy gate return stale cards", monitor.testMonitorDeadlineAndBusyGateReturnStaleCards),
+            ("monitor read retains handles across detach", monitor.testMonitorReadRetainsHandlesAcrossDetach)
         ]
         for (name, test) in tests {
             let before = failures
