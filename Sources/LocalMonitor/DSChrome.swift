@@ -1,0 +1,680 @@
+import SwiftUI
+
+// Chrome primitives of the panel: sections, header rows, readouts, tiles, ladders, the tab
+// strip and the footer hints. They take plain values only, so a page maps its data onto them
+// and none of them knows a store or a snapshot.
+
+extension View {
+    /// The conventions every instrument follows: it never animates implicitly and VoiceOver
+    /// reads it as one element with a label and a sentence.
+    func dsInstrument(label: String, value: String) -> some View {
+        transaction { $0.animation = nil }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityValue(Text(verbatim: value))
+    }
+}
+
+// MARK: - Section
+
+/// A 1 pt separator in the rule colour.
+struct DSRule: View, Equatable {
+    var ink: DSInk = .rule
+    @DSTheme() private var palette
+
+    var body: some View {
+        Rectangle()
+            .fill(palette.color(ink))
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A section of a page: a 1 pt rule on top, then the content on the 16 pt inset with 10 pt
+/// above and 11 pt below. There are no cards; rules are the only separators.
+struct DSSection<Content: View>: View {
+    private let showsRule: Bool
+    private let topPadding: CGFloat
+    private let bottomPadding: CGFloat
+    private let content: Content
+
+    /// `showsRule` is false for the first section of a page, which sits under the tab strip.
+    init(showsRule: Bool = true,
+         topPadding: CGFloat = DSGrid.sectionTopPadding,
+         bottomPadding: CGFloat = DSGrid.sectionBottomPadding,
+         @ViewBuilder content: () -> Content) {
+        self.showsRule = showsRule
+        self.topPadding = topPadding
+        self.bottomPadding = bottomPadding
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showsRule { DSRule() }
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(.top, topPadding)
+                .padding(.bottom, bottomPadding)
+                .padding(.horizontal, DSGrid.inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Level ladder
+
+/// A coarse level out of a few steps (memory pressure: 3, thermal state: 4).
+struct DSLadderLevel: Equatable {
+    let steps: Int
+    /// Lit steps, counted from the left.
+    let level: Int
+
+    init(steps: Int, level: Int) {
+        self.steps = min(8, max(1, steps))
+        self.level = min(self.steps, max(0, level))
+    }
+
+    static func pressure(level: Int) -> DSLadderLevel { DSLadderLevel(steps: 3, level: level) }
+    static func thermal(level: Int) -> DSLadderLevel { DSLadderLevel(steps: 4, level: level) }
+
+    /// One lit step is the normal state and stays neutral; two warn; three or more are critical.
+    var tone: DSTone {
+        if level >= 3 { return .critical }
+        if level == 2 { return .warning }
+        return .normal
+    }
+
+    /// Ink of the lit steps.
+    var litInk: DSInk { tone.fillInk(normal: .strong) }
+
+    static let stepWidth: CGFloat = 7
+    static let stepHeight: CGFloat = 4
+    static let stepGap: CGFloat = 2
+
+    var size: CGSize {
+        CGSize(width: CGFloat(steps) * (Self.stepWidth + Self.stepGap) - Self.stepGap, height: Self.stepHeight)
+    }
+}
+
+/// The steps of a ladder alone; `DSLevelLadder` adds the word that must always follow them.
+struct DSLadderMark: View, Equatable {
+    let level: DSLadderLevel
+    @DSTheme() private var palette
+
+    var body: some View {
+        // The renderer runs outside `body`, so it gets values, never the environment.
+        let colors = palette
+        let ladder = level
+        Canvas { context, _ in
+            var track = Path()
+            var lit = Path()
+            for index in 0..<ladder.steps {
+                let rect = CGRect(x: CGFloat(index) * (DSLadderLevel.stepWidth + DSLadderLevel.stepGap), y: 0,
+                                  width: DSLadderLevel.stepWidth, height: DSLadderLevel.stepHeight)
+                if index < ladder.level {
+                    lit.addPath(.dsRounded(rect, radius: 0.75))
+                } else {
+                    track.addPath(.dsRounded(rect, radius: 0.75))
+                }
+            }
+            context.fill(track, with: .color(colors.track.color))
+            context.fill(lit, with: .color(colors.color(ladder.litInk)))
+        }
+        .frame(width: ladder.size.width, height: ladder.size.height)
+        .transaction { $0.animation = nil }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A level ladder followed by its word. A status colour never stands alone: the steps may turn
+/// warn or crit, the word says what the state is. With no level nothing is drawn.
+struct DSLevelLadder: View, Equatable {
+    enum Style: Equatable {
+        /// In a header meta line: the word in SF Mono 10, ink2.
+        case meta
+        /// As a tile value: the word in SF Pro 12 medium, ink1.
+        case tile
+    }
+
+    let level: DSLadderLevel?
+    let word: String
+    var style: Style = .tile
+    /// What the ladder measures, for VoiceOver ("Thermal state"); the word is the value.
+    var label: String = ""
+    @DSTheme() private var palette
+
+    var body: some View {
+        if let level {
+            HStack(alignment: .center, spacing: style == .tile ? 7 : 5) {
+                DSLadderMark(level: level)
+                DSType.text(word, style == .tile ? .word : .meta, style == .tile ? .ink1 : .ink2, in: palette)
+                    .dsSingleLine()
+            }
+            .dsInstrument(label: label, value: word)
+        }
+    }
+}
+
+// MARK: - Section header
+
+/// One item of a header's meta line: an optional key, an optional ladder and values.
+/// Items are separated by " · "; an item that is not in the array takes its separator with it,
+/// which is how a missing reading closes up.
+struct DSMetaItem: Equatable {
+    struct Value: Equatable {
+        let text: String
+        /// The one emphasised reading of the line: ink1, medium.
+        var strong = false
+    }
+
+    /// Drawn in ink3 ("load 1·5·15 m", "pressure").
+    var key: String? = nil
+    var ladder: DSLadderLevel? = nil
+    /// Drawn in ink2, joined by single spaces.
+    var values: [Value] = []
+
+    /// A key with one reading: "swap 1.21 GB".
+    static func reading(_ key: String? = nil, _ value: String, strong: Bool = false) -> DSMetaItem {
+        DSMetaItem(key: key, values: [Value(text: value, strong: strong)])
+    }
+
+    /// Text only, all in ink3 ("what the kernel says", "updated 14:32:08").
+    static func note(_ text: String) -> DSMetaItem {
+        DSMetaItem(key: text)
+    }
+
+    /// A ladder with its word: "pressure ▮▯▯ normal".
+    static func level(_ key: String, _ ladder: DSLadderLevel, word: String) -> DSMetaItem {
+        DSMetaItem(key: key, ladder: ladder, values: [Value(text: word)])
+    }
+
+    /// The whole item as a sentence fragment.
+    var spoken: String {
+        ([key].compactMap { $0 } + values.map { $0.text }).joined(separator: " ")
+    }
+}
+
+/// The meta line of a section header: SF Mono 10, keys ink3, values ink2, strong values ink1.
+struct DSMetaLine: View, Equatable {
+    let items: [DSMetaItem]
+    @DSTheme() private var palette
+
+    /// What VoiceOver reads for the line.
+    static func spoken(_ items: [DSMetaItem]) -> String {
+        items.map { $0.spoken }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func valuesText(_ item: DSMetaItem, leadingSpace: Bool) -> Text {
+        var text = Text(verbatim: "")
+        for (index, value) in item.values.enumerated() {
+            let space = index > 0 || leadingSpace ? " " : ""
+            text = text + DSType.text(space + value.text, value.strong ? .metaStrong : .meta,
+                                      value.strong ? .ink1 : .ink2, in: palette)
+        }
+        return text
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                if index > 0 {
+                    DSType.text(DSStrings.separator, .meta, .ink3, in: palette).dsSingleLine()
+                }
+                if let key = item.key {
+                    DSType.text(key, .meta, .ink3, in: palette).lineLimit(1)
+                }
+                if let ladder = item.ladder {
+                    DSLadderMark(level: ladder)
+                        .padding(.leading, item.key == nil ? 0 : 6)
+                        .padding(.trailing, item.values.isEmpty ? 0 : 6)
+                }
+                if !item.values.isEmpty {
+                    valuesText(item, leadingSpace: item.key != nil && item.ladder == nil)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: Self.spoken(items)))
+    }
+}
+
+/// The header row of a section: label on the left, meta on the right, 16 pt high with 6 pt
+/// under it. An accessory (a view toggle) may follow the meta.
+struct DSSectionHeader<Accessory: View>: View {
+    private let label: String
+    private let meta: [DSMetaItem]
+    private let bottomGap: CGFloat
+    private let accessory: Accessory
+    @DSTheme() private var palette
+
+    init(_ label: String, meta: [DSMetaItem] = [], bottomGap: CGFloat = DSGrid.headerGap,
+         @ViewBuilder accessory: () -> Accessory) {
+        self.label = label
+        self.meta = meta
+        self.bottomGap = bottomGap
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            DSType.text(label, .sectionLabel, .ink2, in: palette)
+                .dsSingleLine()
+                .layoutPriority(2)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if !meta.isEmpty { DSMetaLine(items: meta) }
+            accessory
+        }
+        .frame(height: DSGrid.headerHeight)
+        .padding(.bottom, bottomGap)
+    }
+}
+
+extension DSSectionHeader where Accessory == EmptyView {
+    init(_ label: String, meta: [DSMetaItem] = [], bottomGap: CGFloat = DSGrid.headerGap) {
+        self.init(label, meta: meta, bottomGap: bottomGap) { EmptyView() }
+    }
+}
+
+// MARK: - Readout
+
+/// The big number of a section with its unit on the same baseline and an optional sub-line.
+/// Without a value nothing is drawn: a reading that was not obtained has no placeholder.
+struct DSReadout: View, Equatable {
+    enum Size: Equatable {
+        /// 28 pt: CPU, memory.
+        case hero
+        /// 40 pt: Mac charge.
+        case power
+        /// 22 pt: charge of a connected device.
+        case device
+
+        var role: DSTextRole {
+            switch self {
+            case .hero: return .hero
+            case .power: return .heroPower
+            case .device: return .heroDevice
+            }
+        }
+
+        /// Line box of the number; the page's vertical budget is counted with these.
+        var lineHeight: CGFloat {
+            switch self {
+            case .hero: return 30
+            case .power: return 40
+            case .device: return 24
+            }
+        }
+    }
+
+    let value: String?
+    var unit: String = ""
+    var size: Size = .hero
+    /// "of 8.00 GB · 71%": SF Mono 10, ink2.
+    var sub: String? = nil
+    /// Warn or crit colour the number (a low charge); the unit stays ink2.
+    var tone: DSTone = .normal
+    /// Fixed column width (84 pt beside the CPU scope, 132 pt on Memory); nil hugs the text.
+    var width: CGFloat? = nil
+    @DSTheme() private var palette
+
+    var body: some View {
+        if let value {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 2 - size.role.style.tracking) {
+                    DSType.text(value, size.role, tone.textInk, in: palette).dsSingleLine()
+                    if !unit.isEmpty {
+                        DSType.text(unit, .heroUnit, .ink2, in: palette).dsSingleLine()
+                    }
+                }
+                .frame(height: size.lineHeight)
+                if let sub {
+                    DSType.text(sub, .meta, .ink2, in: palette).dsSingleLine()
+                }
+            }
+            .frame(width: width, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: [value + unit, sub].compactMap { $0 }.joined(separator: ", ")))
+        }
+    }
+}
+
+// MARK: - Tiles
+
+/// A run of a tile value: digits in the value style or a unit in the smaller unit style.
+struct DSReadingPart: Equatable {
+    let text: String
+    var isUnit = false
+}
+
+enum DSTileValue: Equatable {
+    /// Digits and units in SF Mono ("4,563" + " mAh", or "3" "d " "04" "h " "12" "m").
+    case reading([DSReadingPart])
+    /// A word in SF Pro 12 medium ("Off").
+    case word(String)
+    /// A ladder followed by its word ("Nominal").
+    case ladder(DSLadderLevel, word: String)
+
+    /// A number with an optional unit; the unit is set off by a space.
+    static func number(_ number: String, unit: String = "") -> DSTileValue {
+        .reading(unit.isEmpty
+            ? [DSReadingPart(text: number)]
+            : [DSReadingPart(text: number), DSReadingPart(text: " " + unit, isUnit: true)])
+    }
+
+    var spoken: String {
+        switch self {
+        case .reading(let parts): return parts.map { $0.text }.joined()
+        case .word(let word): return word
+        case .ladder(_, let word): return word
+        }
+    }
+}
+
+/// A label over a value. Build an array with only the tiles whose reading exists.
+struct DSTile: Equatable, Identifiable {
+    let label: String
+    let value: DSTileValue
+    var tone: DSTone = .normal
+
+    var id: String { label }
+}
+
+struct DSStatTile: View, Equatable {
+    let tile: DSTile
+    @DSTheme() private var palette
+
+    private var valueText: Text {
+        switch tile.value {
+        case .reading(let parts):
+            var text = Text(verbatim: "")
+            for part in parts {
+                text = text + (part.isUnit
+                    ? DSType.text(part.text, .unit, .ink2, in: palette)
+                    : DSType.text(part.text, .value, tile.tone.textInk, in: palette))
+            }
+            return text
+        case .word(let word):
+            return DSType.text(word, .word, tile.tone.textInk, in: palette)
+        case .ladder(_, let word):
+            return DSType.text(word, .word, .ink1, in: palette)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DSType.text(tile.label, .tileLabel, .ink3, in: palette)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            HStack(alignment: .center, spacing: 7) {
+                if case .ladder(let level, _) = tile.value {
+                    DSLadderMark(level: level)
+                }
+                valueText
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(height: 16)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: tile.label))
+        .accessibilityValue(Text(verbatim: tile.value.spoken))
+    }
+}
+
+/// Tiles on the 97 pt pitch, separated by 1 pt rules with a 12 pt inset. Tiles flow left: a
+/// missing tile leaves no hole, and more than `perRow` wrap to a further row. The last tile of
+/// a row may use the rest of the row (the uptime tile needs it).
+struct DSTileRow: View, Equatable {
+    let tiles: [DSTile]
+    var perRow = 4
+    @DSTheme() private var palette
+
+    /// The tiles split into rows of at most `perRow`.
+    static func rows(_ tiles: [DSTile], perRow: Int) -> [[DSTile]] {
+        let size = max(1, perRow)
+        return stride(from: 0, to: tiles.count, by: size).map { Array(tiles[$0..<min(tiles.count, $0 + size)]) }
+    }
+
+    var body: some View {
+        let rows = Self.rows(tiles, perRow: perRow)
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(Array(row.enumerated()), id: \.element.id) { index, tile in
+                            DSStatTile(tile: tile)
+                                .padding(.leading, index == 0 ? 0 : 13)
+                                .frame(minWidth: DSGrid.tilePitch,
+                                       maxWidth: index == row.count - 1 ? .infinity : DSGrid.tilePitch,
+                                       alignment: .leading)
+                                .overlay(alignment: .leading) {
+                                    if index > 0 {
+                                        Rectangle().fill(palette.color(.rule)).frame(width: 1)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Keycap hint
+
+/// A footer hint in the style of a terminal status line: a keycap and what the key does.
+/// It is a real button. `inverted` draws the keycap filled, for a mode that is on (Pin).
+struct DSKeycapHint: View {
+    let key: String
+    let label: String
+    var inverted = false
+    let action: () -> Void
+    @DSTheme() private var palette
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 5) {
+                DSType.text(key, .keycap, inverted ? .surface : .ink2, in: palette)
+                    .dsSingleLine()
+                    .padding(.horizontal, 5)
+                    .frame(height: 16)
+                    .background(RoundedRectangle(cornerRadius: 3.5)
+                        .fill(inverted ? palette.color(.ink1) : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: 3.5)
+                        .strokeBorder(palette.color(inverted ? .ink1 : .rule), lineWidth: 1))
+                DSType.text(label, .hint, .ink2, in: palette).dsSingleLine()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(Text(verbatim: inverted ? DSStrings.pinned : ""))
+    }
+}
+
+// MARK: - Tab strip
+
+struct DSTabItem: Equatable, Identifiable {
+    let id: Int
+    let label: String
+    /// The tab's live value ("23%"); nil when there is none (a Mac without a battery).
+    var value: String? = nil
+}
+
+/// One cell of the tab strip: label and live value, 30 pt high. The selected cell has its
+/// label in ink1 semibold and a 2 pt accent underline across the whole cell.
+struct DSTabCell: View, Equatable {
+    let label: String
+    var value: String? = nil
+    var selected = false
+    @DSTheme() private var palette
+
+    /// What VoiceOver reads: "Memory, 71%".
+    static func spoken(label: String, value: String?) -> String {
+        [label, value].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            DSType.text(label, selected ? .tabLabelSelected : .tabLabel, selected ? .ink1 : .ink2, in: palette)
+                .dsSingleLine()
+            if let value {
+                DSType.text(value, .meta, selected ? .ink2 : .ink3, in: palette).dsSingleLine()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+        .overlay(alignment: .bottom) {
+            if selected {
+                Rectangle().fill(palette.color(.accent)).frame(height: 2)
+            }
+        }
+        .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
+    }
+}
+
+/// The tab strip: equal cells inside the 16 pt inset over a 1 pt rule spanning the panel.
+struct DSTabStrip: View {
+    let tabs: [DSTabItem]
+    let selection: Int
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs) { tab in
+                Button {
+                    onSelect(tab.id)
+                } label: {
+                    DSTabCell(label: tab.label, value: tab.value, selected: tab.id == selection)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: DSTabCell.spoken(label: tab.label, value: tab.value)))
+                .accessibilityAddTraits(tab.id == selection ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, DSGrid.inset)
+        .background(alignment: .bottom) { DSRule() }
+    }
+}
+
+// MARK: - View toggle
+
+/// A two-segment (or more) toggle that fits a header row: "list | map". The choice belongs to
+/// the page and lives for the session only.
+struct DSViewToggle: View {
+    let labels: [String]
+    let selection: Int
+    let onSelect: (Int) -> Void
+    @DSTheme() private var palette
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                Button {
+                    onSelect(index)
+                } label: {
+                    DSType.text(label, index == selection ? .metaStrong : .meta,
+                                index == selection ? .ink1 : .ink3, in: palette)
+                        .dsSingleLine()
+                        .padding(.horizontal, 6)
+                        .frame(height: 14)
+                        .background(RoundedRectangle(cornerRadius: 2.5)
+                            .fill(index == selection ? palette.color(.track) : Color.clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityAddTraits(index == selection ? .isSelected : [])
+            }
+        }
+        .padding(1)
+        .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(palette.color(.rule), lineWidth: 1))
+        .transaction { $0.animation = nil }
+    }
+}
+
+// MARK: - "Top" line
+
+/// One consumer in a "Top" line.
+struct DSTopItem: Equatable, Identifiable {
+    let name: String
+    /// The emphasised part of the value, drawn in ink1 ("1.02"); may be empty.
+    var number: String = ""
+    /// The rest, drawn in ink2 ("G", or a whole value such as "84.3%").
+    var unit: String = ""
+
+    var id: String { name }
+
+    /// CPU on the Activity Monitor convention (100 % is one core): "84.3%", all in ink2.
+    static func cpu(name: String, percent: Double) -> DSTopItem? {
+        guard let value = DSFormat.oneDecimal(percent) else { return nil }
+        return DSTopItem(name: name, unit: value + "%")
+    }
+
+    /// Memory in compact units: "1.02" in ink1 and "G" in ink2.
+    static func memory(name: String, bytes: Double) -> DSTopItem? {
+        guard let quantity = DSFormat.memory(bytes) else { return nil }
+        return DSTopItem(name: name, number: quantity.number, unit: String(quantity.unit.prefix(1)))
+    }
+
+    var spoken: String { "\(name) \(number)\(unit)" }
+}
+
+/// The "Top" status line: a key and up to three consumers. Names truncate, values never do.
+/// With `showsChevron` the line ends in a chevron: the page wraps it in a button to a tab.
+/// Without items nothing is drawn.
+struct DSTopLine: View, Equatable {
+    let items: [DSTopItem]
+    var showsChevron = false
+    @DSTheme() private var palette
+
+    /// What VoiceOver reads for the line.
+    static func spoken(_ items: [DSTopItem]) -> String {
+        items.prefix(3).map { $0.spoken }.joined(separator: DSStrings.listSeparator)
+    }
+
+    var body: some View {
+        if !items.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                DSType.text(DSStrings.top, .tileLabel, .ink3, in: palette)
+                    .dsSingleLine()
+                    .padding(.trailing, -4)
+                ForEach(items.prefix(3)) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        DSType.text(item.name, .nameSmall, .ink1, in: palette)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        (DSType.text(item.number, .meta, .ink1, in: palette)
+                            + DSType.text(item.unit, .meta, .ink2, in: palette))
+                            .dsSingleLine()
+                            .layoutPriority(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.trailing, showsChevron ? 14 : 0)
+            .frame(height: 14)
+            .overlay(alignment: .trailing) {
+                if showsChevron { DSChevronMark(direction: .right) }
+            }
+            .dsInstrument(label: DSStrings.top, value: Self.spoken(items))
+        }
+    }
+}
+
+/// A note at the foot of a section: SF Pro 10 with 14 pt lines, ink3.
+struct DSCaption: View, Equatable {
+    let text: String
+    @DSTheme() private var palette
+
+    var body: some View {
+        DSType.text(text, .caption, .ink3, in: palette)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
