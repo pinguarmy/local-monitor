@@ -171,6 +171,10 @@ final class SystemRecorder: @unchecked Sendable {
 
     private func hiddenRead(_ kind: RecorderRead) {
         guard plan.interval != nil, !plan.panelSampling else { return }
+        // A tick right after another read (the panel's, just before it closed) would measure
+        // nothing over that sliver; the next tick reads.
+        if kind == .tick, let last = lastReadUptime,
+           ProcessInfo.processInfo.systemUptime - last < SamplingPolicy.minimumDeltaWindow { return }
         _ = record(parts: SamplingPolicy.recorderParts(panelSampling: false), kind: kind, hidden: true)
     }
 
