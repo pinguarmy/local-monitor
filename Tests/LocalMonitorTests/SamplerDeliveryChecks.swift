@@ -3,7 +3,7 @@ import Combine
 import SystemCore
 
 // The menu bar sampler reads on its own queue and wakes the main thread only for the first
-// read of a session and for a read that changes the displayed whole percent.
+// read of a session and for a read that changes the displayed (quantised) reading.
 
 @MainActor
 func runLoadSamplerDeliveryChecks(_ check: (Bool, String) -> Void) {
@@ -19,19 +19,20 @@ func runLoadSamplerDeliveryChecks(_ check: (Bool, String) -> Void) {
                                 memoryUsedBytes: UInt64((percent * 10).rounded()), memoryTotalBytes: 1000)
     })
     var delivered: [Int?] = []
-    let observer = sampler.$sample.dropFirst().sink { sample in
-        delivered.append(StatusItemPresentation.displayedPercent(metric: .memory, load: sample))
+    // Deliveries only: a cleared reading (metric change, stop) is not a read.
+    let observer = sampler.$reading.dropFirst().compactMap { $0 }.sink { reading in
+        delivered.append(reading.memoryPercent)
     }
     sampler.update(metric: .memory)
-    check(sampler.isRunning && sampler.sample == nil, "sampling starts without blocking for the first read")
-    check(pumpMainRunLoop { sampler.sample != nil } && delivered == [60], "the first read of a session is delivered")
+    check(sampler.isRunning && sampler.reading == nil, "sampling starts without blocking for the first read")
+    check(pumpMainRunLoop { sampler.reading != nil } && delivered == [60], "the first read of a session is delivered")
     // Step through the rest of the feed (the warm-up read takes one step by itself).
     for _ in feed { sampler.readNow() }
     check(pumpMainRunLoop { sampler.readCount >= feed.count + 1 && delivered.count >= 3 }, "all reads were taken")
     pumpMainRunLoop(timeout: 0.1) { false }
     check(delivered == [60, 61, 60], "only a change of the displayed percent reaches the main thread")
     check(sampler.readCount > delivered.count, "reads that change nothing are counted but not published")
-    check(sampler.sample?.memoryUsedBytes == 596, "the published sample is the one behind the displayed value")
+    check(sampler.reading == MenuBarReading(memoryPercent: 60), "the published reading is the latest displayed value")
     check(!readOnMainThread.get(), "the reader is never called on the main thread")
 
     // A metric change starts a new plan: its first read is delivered even if the number is unchanged.
@@ -47,11 +48,11 @@ func runLoadSamplerDeliveryChecks(_ check: (Bool, String) -> Void) {
 
     // Leaving a sampling metric clears the value at once; nothing arrives afterwards.
     sampler.update(metric: .battery)
-    check(!sampler.isRunning && sampler.sample == nil, "battery mode stops sampling and clears the sample")
+    check(!sampler.isRunning && sampler.reading == nil, "battery mode stops sampling and clears the sample")
     let readsWhenStopped = sampler.readCount
     sampler.readNow()
     pumpMainRunLoop(timeout: 0.15) { false }
-    check(sampler.sample == nil && sampler.readCount == readsWhenStopped, "no reads while sampling is off")
+    check(sampler.reading == nil && sampler.readCount == readsWhenStopped, "no reads while sampling is off")
     sampler.stop()
     observer.cancel()
 }

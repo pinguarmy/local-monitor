@@ -1,6 +1,109 @@
-import Foundation
+import AppKit
 import BatteryCore
 import SystemCore
+
+/// The image of a graphic menu bar style, already quantised: two equal values draw the same
+/// pixels, so the button is given a new image only when the value changes.
+enum MenuBarGraphic: Equatable, Sendable {
+    case sparkline(DSMenuBarSparkline)
+    case cores(DSMenuBarCoreBars)
+    case dual(DSMenuBarDualLine)
+    case network(DSMenuBarNetwork)
+
+    var image: NSImage {
+        switch self {
+        case .sparkline(let content): return content.image
+        case .cores(let content): return content.image
+        case .dual(let content): return content.image
+        case .network(let content): return content.image
+        }
+    }
+
+    /// Width in points; it depends on the machine and the language only.
+    var width: CGFloat {
+        switch self {
+        case .sparkline: return DSMenuBarSparkline.size.width
+        case .cores(let content): return content.size.width
+        case .dual(let content): return content.size.width
+        case .network: return DSMenuBarNetwork.size.width
+        }
+    }
+}
+
+/// What the menu bar shows for a style, reduced to what is drawn: whole percentages and the
+/// quantised graphic. `LoadSampler` wakes the main thread only when this value changes.
+struct MenuBarReading: Equatable, Sendable {
+    var cpuPercent: Int?
+    var memoryPercent: Int?
+    var graphic: MenuBarGraphic?
+    /// Network style: the rates as printed, for the tooltip.
+    var network: DSMenuBarNetwork? {
+        if case .network(let content) = graphic { return content }
+        return nil
+    }
+}
+
+/// Turns reads into `MenuBarReading`s on the sampling queue. Holds the sparkline's samples,
+/// which are kept only while the sparkline style is selected.
+struct MenuBarReadingBuilder {
+    private(set) var cpuHistory: [Double?] = []
+
+    mutating func reset() { cpuHistory = [] }
+
+    /// The reading before the first read of a session: the right width, no values.
+    static func placeholder(metric: MenuBarMetric, facts: MachineFacts = .current) -> MenuBarReading {
+        switch metric {
+        case .cpuGraph: return MenuBarReading(graphic: .sparkline(DSMenuBarSparkline(samples: [])))
+        case .cores:
+            return MenuBarReading(graphic: .cores(DSMenuBarCoreBars(
+                performance: Array(repeating: .nan, count: facts.performanceCores ?? 0),
+                efficiency: Array(repeating: .nan, count: facts.efficiencyCores ?? 0),
+                other: (facts.performanceCores ?? 0) + (facts.efficiencyCores ?? 0) == 0
+                    ? Array(repeating: .nan, count: max(1, facts.logicalCores ?? 1)) : [])))
+        case .cpuMemory: return MenuBarReading(graphic: .dual(DSMenuBarDualLine(cpuPercent: nil, memoryPercent: nil)))
+        case .network:
+            return MenuBarReading(graphic: .network(DSMenuBarNetwork(uploadBytesPerSecond: nil, downloadBytesPerSecond: nil)))
+        case .battery, .cpu, .memory, .iconOnly: return MenuBarReading()
+        }
+    }
+
+    /// From a `SystemLoadReader` sample (CPU, memory, sparkline, dual line).
+    mutating func reading(metric: MenuBarMetric, load: SystemLoadSample) -> MenuBarReading {
+        let cpu = StatusItemPresentation.wholePercentValue(load.cpuUsagePercent)
+        let memory = StatusItemPresentation.wholePercentValue(load.memoryUsedPercent)
+        switch metric {
+        case .cpu: return MenuBarReading(cpuPercent: cpu)
+        case .memory: return MenuBarReading(memoryPercent: memory)
+        case .cpuGraph:
+            if let value = load.cpuUsagePercent, value.isFinite {
+                cpuHistory.append(value)
+                if cpuHistory.count > DSMenuBarSparkline.sampleCount { cpuHistory.removeFirst() }
+            }
+            return MenuBarReading(cpuPercent: cpu, graphic: .sparkline(DSMenuBarSparkline(samples: cpuHistory)))
+        case .cpuMemory:
+            return MenuBarReading(cpuPercent: cpu, memoryPercent: memory, graphic: .dual(DSMenuBarDualLine(
+                cpuPercent: load.cpuUsagePercent, memoryPercent: load.memoryUsedPercent)))
+        case .cores, .network, .battery, .iconOnly: return MenuBarReading()
+        }
+    }
+
+    /// From a full `SystemReader` snapshot (core bars, network).
+    mutating func reading(metric: MenuBarMetric, system: SystemSnapshot, facts: MachineFacts = .current) -> MenuBarReading {
+        switch metric {
+        case .cores:
+            guard let cores = system.cpu?.cores, !cores.isEmpty else { return Self.placeholder(metric: metric, facts: facts) }
+            let load = { (kind: CPUCoreKind) in cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan } }
+            return MenuBarReading(cpuPercent: StatusItemPresentation.wholePercentValue(system.cpu?.usagePercent),
+                                  graphic: .cores(DSMenuBarCoreBars(performance: load(.performance), efficiency: load(.efficiency),
+                                                                    other: load(.unknown))))
+        case .network:
+            return MenuBarReading(graphic: .network(DSMenuBarNetwork(
+                uploadBytesPerSecond: system.network?.uploadBytesPerSecond,
+                downloadBytesPerSecond: system.network?.downloadBytesPerSecond)))
+        case .cpu, .memory, .cpuGraph, .cpuMemory, .battery, .iconOnly: return MenuBarReading()
+        }
+    }
+}
 
 /// Everything the menu bar item shows, decided without AppKit so tests can assert it.
 struct StatusItemContent: Equatable {
@@ -12,6 +115,8 @@ struct StatusItemContent: Equatable {
     let accessibilityValue: String
     /// Battery mode only: compose a separate bolt next to the battery glyph.
     let showsChargingIndicator: Bool
+    /// Graphic styles: the whole item is this image (`symbols` is empty, `title` too).
+    var graphic: MenuBarGraphic? = nil
 }
 
 /// How the button arranges glyph and title once the glyph has (or has not) resolved.
@@ -30,7 +135,7 @@ struct StatusItemLayout: Equatable {
 struct StatusItemChanges: OptionSet, Equatable {
     let rawValue: Int
 
-    /// Glyph candidates or the charging bolt changed.
+    /// Glyph candidates, the charging bolt or the graphic changed.
     static let image = StatusItemChanges(rawValue: 1 << 0)
     static let title = StatusItemChanges(rawValue: 1 << 1)
     static let toolTip = StatusItemChanges(rawValue: 1 << 2)
@@ -70,19 +175,7 @@ enum StatusItemPresentation {
         (0...9).contains(value) ? figureSpace + MonitorFormat.integerPercent(value) : MonitorFormat.integerPercent(value)
     }
 
-    /// The whole percent the menu bar shows for a metric from a load sample; nil when the metric
-    /// shows no load number (battery, icon only) or the value is not available yet. Title,
-    /// tooltip and accessibility value of the CPU and memory modes depend on the sample only
-    /// through this number, so `LoadSampler` uses it to skip samples that would change nothing.
-    static func displayedPercent(metric: MenuBarMetric, load: SystemLoadSample?) -> Int? {
-        switch metric {
-        case .cpu: return wholePercentValue(load?.cpuUsagePercent)
-        case .memory: return wholePercentValue(load?.memoryUsedPercent)
-        case .battery, .iconOnly: return nil
-        }
-    }
-
-    static func content(metric: MenuBarMetric, battery: BatterySnapshot, load: SystemLoadSample?) -> StatusItemContent {
+    static func content(metric: MenuBarMetric, battery: BatterySnapshot, reading: MenuBarReading?) -> StatusItemContent {
         switch metric {
         case .battery:
             // A Mac without a battery gets the neutral gauge from the battery rules.
@@ -93,7 +186,7 @@ enum StatusItemPresentation {
                 accessibilityValue: BatteryPresentation.statusItemAccessibilityValue(battery),
                 showsChargingIndicator: battery.availability != .absent && battery.isCharging == true)
         case .cpu:
-            let value = displayedPercent(metric: .cpu, load: load)
+            let value = reading?.cpuPercent
             let percentage = value.map { MonitorFormat.integerPercent($0) }
             return StatusItemContent(
                 symbols: cpuSymbols,
@@ -102,7 +195,7 @@ enum StatusItemPresentation {
                 accessibilityValue: L10n.statusItemCPUAccessibilityValue(percentage: percentage),
                 showsChargingIndicator: false)
         case .memory:
-            let value = displayedPercent(metric: .memory, load: load)
+            let value = reading?.memoryPercent
             let percentage = value.map { MonitorFormat.integerPercent($0) }
             return StatusItemContent(
                 symbols: memorySymbols,
@@ -110,6 +203,27 @@ enum StatusItemPresentation {
                 toolTip: L10n.statusItemMemoryToolTip(percentage: percentage),
                 accessibilityValue: L10n.statusItemMemoryAccessibilityValue(percentage: percentage),
                 showsChargingIndicator: false)
+        case .cpuGraph, .cores:
+            let percentage = reading?.cpuPercent.map { MonitorFormat.integerPercent($0) }
+            return StatusItemContent(
+                symbols: [], title: "",
+                toolTip: L10n.statusItemCPUToolTip(percentage: percentage),
+                accessibilityValue: L10n.statusItemCPUAccessibilityValue(percentage: percentage),
+                showsChargingIndicator: false,
+                graphic: reading?.graphic ?? MenuBarReadingBuilder.placeholder(metric: metric).graphic)
+        case .cpuMemory:
+            let cpu = reading?.cpuPercent.map { MonitorFormat.integerPercent($0) }
+            let memory = reading?.memoryPercent.map { MonitorFormat.integerPercent($0) }
+            let text = L10n.statusItemCPUMemory(cpu: cpu, memory: memory)
+            return StatusItemContent(
+                symbols: [], title: "", toolTip: text, accessibilityValue: text, showsChargingIndicator: false,
+                graphic: reading?.graphic ?? MenuBarReadingBuilder.placeholder(metric: metric).graphic)
+        case .network:
+            let rates = reading?.network
+            let text = L10n.statusItemNetwork(upload: rates?.upload?.text, download: rates?.download?.text)
+            return StatusItemContent(
+                symbols: [], title: "", toolTip: text, accessibilityValue: text, showsChargingIndicator: false,
+                graphic: reading?.graphic ?? MenuBarReadingBuilder.placeholder(metric: metric).graphic)
         case .iconOnly:
             return StatusItemContent(
                 symbols: BatteryPresentation.noBatterySymbols,
@@ -132,7 +246,8 @@ enum StatusItemPresentation {
     static func changes(from previous: StatusItemContent?, to next: StatusItemContent) -> StatusItemChanges {
         guard let previous else { return .all }
         var changes: StatusItemChanges = []
-        if previous.symbols != next.symbols || previous.showsChargingIndicator != next.showsChargingIndicator {
+        if previous.symbols != next.symbols || previous.showsChargingIndicator != next.showsChargingIndicator
+            || previous.graphic != next.graphic {
             changes.insert(.image)
         }
         if previous.title != next.title { changes.insert(.title) }

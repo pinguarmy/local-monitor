@@ -59,12 +59,6 @@ final class LaunchAtLogin: ObservableObject {
         perform { service in service.isEnabled() }
     }
 
-    /// Toggle binding target: reads the real status, writes through `setEnabled(_:)`.
-    var wantsEnabled: Bool {
-        get { isEnabled }
-        set { setEnabled(newValue) }
-    }
-
     func setEnabled(_ enabled: Bool) {
         guard isSupported else { return }
         perform { service in

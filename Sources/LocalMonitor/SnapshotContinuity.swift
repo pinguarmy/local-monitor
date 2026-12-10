@@ -14,7 +14,7 @@ struct DeltaValues: Equatable {
 ///
 /// CPU usage and network rates are differences between two reads. Every time the panel opens
 /// or returns to the System tab the reader's baselines are reset, so the first snapshot of the
-/// new session has neither, `VisibleMetrics` drops those rows, and they pop back when the
+/// new session has neither, the page models drop those readings, and they pop back when the
 /// warm-up sample arrives. To avoid that flicker the first snapshot of a session is shown with
 /// the values that were on screen before in exactly those rows, until the warm-up sample
 /// replaces them (`SamplingPolicy.earlyReadDelays`, a fraction of a second later).

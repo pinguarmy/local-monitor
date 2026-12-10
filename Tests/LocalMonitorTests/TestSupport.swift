@@ -34,3 +34,8 @@ final class Locked<Value>: @unchecked Sendable {
         return body(&value)
     }
 }
+
+/// True when the text contains CJK ideographs or CJK punctuation.
+func containsCJK(_ text: String) -> Bool {
+    text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3000...0x303F).contains($0.value) }
+}

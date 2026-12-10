@@ -20,91 +20,99 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
           "--language without a value is ignored")
 
     // Harness arguments.
-    let options = HarnessOptions(arguments: ["app", "--smoke-test", "--render-preview", "out.png", "--preview-page", "battery"])
+    let options = HarnessOptions(arguments: ["app", "--smoke-test", "--render-preview", "out.png", "--preview-page", "memory"])
     check(options.smokeTest && !options.samplingTest && !options.deviceLayoutTest, "harness mode flags")
-    check(options.previewPath == "out.png" && options.previewPage == .battery, "preview path and page")
+    check(options.previewPath == "out.png" && options.previewPage == .memory, "preview path and page")
     check(HarnessOptions(arguments: ["app", "--preview-page", "bogus"]).previewPage == nil, "unknown preview page ignored")
+    check(HarnessOptions(arguments: ["app", "--preview-page", "battery"]).previewPage == .power,
+          "the old name of the Power tab still selects it")
     check(HarnessOptions(arguments: ["app", "--render-preview"]).renderPreviewRequested
             && HarnessOptions(arguments: ["app", "--render-preview"]).previewPath == nil, "render preview without path detected")
+    check(HarnessOptions(arguments: ["app", "--appearance", "dark"]).previewDark
+            && !HarnessOptions(arguments: ["app", "--appearance", "light"]).previewDark
+            && !HarnessOptions(arguments: ["app"]).previewDark, "--appearance parsed")
     for page in MonitorPage.allCases {
         check(HarnessOptions(arguments: ["--preview-page", page.rawValue]).previewPage == page, "preview page \(page.rawValue)")
     }
 
-    // Entries that must exist and differ between languages.
+    // Every user-facing entry without arguments must exist and differ between languages.
     let translated1: [(String, () -> String)] = [
-        ("appName", { L10n.appName }), ("panelBadge", { L10n.panelBadge }), ("pagePickerLabel", { L10n.pagePickerLabel }),
-        ("refresh", { L10n.refresh }), ("quit", { L10n.quit }), ("moreMenu", { L10n.moreMenu }),
-        ("launchAtLogin", { L10n.launchAtLogin }), ("version", { L10n.version("1.0") }),
-        ("pageSystem", { MonitorPage.system.label }), ("pageBattery", { MonitorPage.battery.label }),
-        ("pageDevices", { MonitorPage.devices.label }),
-        ("samplingEvery", { L10n.systemSamplingEvery(seconds: 2) }), ("samplingPaused", { L10n.systemSamplingPaused }),
-        ("batteryRefreshEvery", { L10n.batteryRefreshEvery(seconds: 5) }), ("batteryEventsOnly", { L10n.batteryEventsOnlyCaption }),
-        ("devicesCheckEvery", { L10n.devicesCheckEvery(seconds: 10) }), ("devicesPolicy", { L10n.devicesPolicyCaption }),
-        ("chargingIndicator", { L10n.chargingIndicator }),
-        ("sampling", { L10n.sampling }), ("systemNotSampled", { L10n.systemNotSampled }),
-        ("groupMemory", { L10n.groupMemory }), ("groupDisk", { L10n.groupDisk }), ("groupNetwork", { L10n.groupNetwork }),
-        ("groupMachine", { L10n.groupMachine }), ("cpuUsage", { L10n.cpuUsage }), ("cpuUsageA11y", { L10n.cpuUsageAccessibility }),
-        ("cpuCores", { L10n.cpuCores }), ("coreCounts", { L10n.coreCounts(logical: 8, physical: nil) }), ("cpuLoad", { L10n.cpuLoad }),
-        ("gpuModel", { L10n.gpuModel }), ("gpuUtilization", { L10n.gpuUtilization }), ("usedOfTotal", { L10n.usedOfTotal }),
-        ("available", { L10n.available }), ("compressed", { L10n.compressed }), ("swap", { L10n.swap }),
+        ("appName", { L10n.appName }), ("panelBadge", { L10n.panelBadge }), ("refresh", { L10n.refresh }),
+        ("pin", { L10n.pin }), ("quit", { L10n.quit }), ("moreMenu", { L10n.moreMenu }),
+        ("launchAtLogin", { L10n.launchAtLogin }), ("livePaused", { L10n.livePaused }), ("copy", { L10n.copy }),
+        ("copyMachineSummary", { L10n.copyMachineSummary }), ("chargingIndicator", { L10n.chargingIndicator }), ("menuBarShows", { L10n.menuBarShows }),
+        ("sampling", { L10n.sampling }), ("systemNotSampled", { L10n.systemNotSampled }), ("memorySection", { L10n.memorySection }),
+        ("networkSection", { L10n.networkSection }), ("diskSection", { L10n.diskSection }), ("cpuUsageChart", { L10n.cpuUsageChart }),
+        ("coresNow", { L10n.coresNow }), ("coresHistory", { L10n.coresHistory }), ("showMemoryTab", { L10n.showMemoryTab }),
+        ("pressureKey", { L10n.pressureKey }), ("totalKey", { L10n.totalKey }), ("channelKey", { L10n.channelKey }),
+        ("rootVolume", { L10n.rootVolume }), ("readKey", { L10n.readKey }), ("writeKey", { L10n.writeKey }),
+        ("thermalTile", { L10n.thermalTile }), ("socTemperatureTile", { L10n.socTemperatureTile }), ("lowPowerTile", { L10n.lowPowerTile }),
+        ("uptimeTile", { L10n.uptimeTile }), ("memoryUsedSection", { L10n.memoryUsedSection }), ("memoryUsedLabel", { L10n.memoryUsedLabel }),
+        ("memoryUsedChart", { L10n.memoryUsedChart }), ("swapKey", { L10n.swapKey }), ("compressionKey", { L10n.compressionKey }),
+        ("pagesKey", { L10n.pagesKey }), ("inKey", { L10n.inKey }), ("outKey", { L10n.outKey }),
+        ("byKindSection", { L10n.byKindSection }), ("byKindNote", { L10n.byKindNote }), ("byAppSection", { L10n.byAppSection }),
+        ("footprintKey", { L10n.footprintKey }), ("copyName", { L10n.copyName }), ("copyPIDs", { L10n.copyPIDs }),
+        ("openActivityMonitor", { L10n.openActivityMonitor }), ("batterySection", { L10n.batterySection }), ("powerFlowSection", { L10n.powerFlowSection }),
+        ("batteryPowerSection", { L10n.batteryPowerSection }), ("healthSection", { L10n.healthSection }), ("electricalSection", { L10n.electricalSection }),
+        ("nowKey", { L10n.nowKey }), ("capacityRatioKey", { L10n.capacityRatioKey }), ("conditionKey", { L10n.conditionKey }),
+        ("cyclesTile", { L10n.cyclesTile }), ("fullChargeTile", { L10n.fullChargeTile }), ("designTile", { L10n.designTile }),
+        ("reportedMaxTile", { L10n.reportedMaxTile }), ("temperatureTile", { L10n.temperatureTile }), ("voltageTile", { L10n.voltageTile }),
     ]
     let translated2: [(String, () -> String)] = [
-        ("memoryUsageA11y", { L10n.memoryUsageAccessibility }), ("memoryPressure", { L10n.memoryPressure }),
-        ("diskUsageA11y", { L10n.diskUsageAccessibility }), ("download", { L10n.download }), ("upload", { L10n.upload }),
-        ("receivedSent", { L10n.receivedSent }), ("uptime", { L10n.uptime }), ("thermalState", { L10n.thermalState }),
-        ("lowPowerMode", { L10n.lowPowerMode }), ("on", { L10n.onOff(true) }), ("off", { L10n.onOff(false) }),
-        ("batteryReadFailed", { L10n.batteryReadFailed }), ("batteryAbsent", { L10n.batteryAbsent }),
-        ("batteryCharging", { L10n.batteryCharging }), ("batteryCharged", { L10n.batteryCharged }),
-        ("pluggedInNotCharging", { L10n.batteryPluggedInNotCharging }), ("pluggedInUnknown", { L10n.batteryPluggedInUnknown }),
-        ("onBattery", { L10n.batteryOnBattery }), ("powerUnknown", { L10n.batteryPowerUnknown }),
-        ("absentTitle", { L10n.batteryAbsentTitle }), ("absentMessage", { L10n.batteryAbsentMessage }),
-        ("unknownTitle", { L10n.batteryUnknownTitle }), ("unknownMessage", { L10n.batteryUnknownMessage }),
-        ("partialRead", { L10n.batteryPartialReadWarning }), ("batteryLevelA11y", { L10n.batteryLevelAccessibility }),
-        ("timeRemaining", { L10n.timeRemaining }), ("timeToFull", { L10n.timeToFull }), ("powerAdapter", { L10n.powerAdapter }),
-        ("duration", { L10n.duration(minutes: 61) }), ("condition", { L10n.batteryCondition }),
-        ("reportedMaximum", { L10n.batteryReportedMaximum }), ("capacityRatio", { L10n.batteryCapacityRatio }),
+        ("currentTile", { L10n.currentTile }), ("powerTile", { L10n.powerTile }), ("batteryReadFailed", { L10n.batteryReadFailed }),
+        ("batteryAbsent", { L10n.batteryAbsent }), ("batteryCharging", { L10n.batteryCharging }), ("batteryCharged", { L10n.batteryCharged }),
+        ("batteryPluggedInNotCharging", { L10n.batteryPluggedInNotCharging }), ("batteryPluggedInUnknown", { L10n.batteryPluggedInUnknown }), ("batteryOnBattery", { L10n.batteryOnBattery }),
+        ("batteryPowerUnknown", { L10n.batteryPowerUnknown }), ("batteryAbsentTitle", { L10n.batteryAbsentTitle }), ("batteryAbsentMessage", { L10n.batteryAbsentMessage }),
+        ("batteryUnknownTitle", { L10n.batteryUnknownTitle }), ("batteryUnknownMessage", { L10n.batteryUnknownMessage }), ("batteryPartialReadWarning", { L10n.batteryPartialReadWarning }),
+        ("batteryPowerFootnote", { L10n.batteryPowerFootnote }), ("capacityRatioFootnote", { L10n.capacityRatioFootnote }), ("usbDevicesSection", { L10n.usbDevicesSection }),
+        ("bluetoothSection", { L10n.bluetoothSection }), ("reading", { L10n.reading }), ("devicesNotRead", { L10n.devicesNotRead }),
+        ("deviceNote", { L10n.deviceNote }), ("noDeviceConnected", { L10n.noDeviceConnected }), ("unlockAndTrustRequired", { L10n.unlockAndTrustRequired }),
+        ("interfaceUnavailable", { L10n.interfaceUnavailable }), ("readTimedOut", { L10n.readTimedOut }), ("availableButEmptyDetail", { L10n.availableButEmptyDetail }),
+        ("noDeviceDetail", { L10n.noDeviceDetail }), ("unavailableDetail", { L10n.unavailableDetail }), ("timedOutDetail", { L10n.timedOutDetail }),
+        ("stepConnectCable", { L10n.stepConnectCable }), ("stepUnlockAndTrustYourself", { L10n.stepUnlockAndTrustYourself }), ("stepKeepConnectedAndUnlock", { L10n.stepKeepConnectedAndUnlock }),
+        ("stepConfirmTrust", { L10n.stepConfirmTrust }), ("stepClickRefresh", { L10n.stepClickRefresh }), ("externalPowerShort", { L10n.externalPowerShort }),
+        ("ofDesignTile", { L10n.ofDesignTile }), ("notRefreshed", { L10n.notRefreshed }),
     ]
-    let translated3: [(String, () -> String)] = [
-        ("fullCharge", { L10n.batteryFullChargeCapacity }), ("designCapacity", { L10n.designCapacity }),
-        ("cycleCount", { L10n.cycleCount }), ("batteryTemperature", { L10n.batteryTemperature }), ("voltage", { L10n.voltage }),
-        ("current", { L10n.current }), ("batteryPower", { L10n.batteryPower }), ("powerFootnote", { L10n.batteryPowerFootnote }),
-        ("ratioFootnote", { L10n.capacityRatioFootnote }), ("reading", { L10n.reading }), ("devicesNotRead", { L10n.devicesNotRead }),
-        ("deviceNote", { L10n.deviceNote }), ("status", { L10n.status }), ("noDeviceConnected", { L10n.noDeviceConnected }),
-        ("unlockAndTrust", { L10n.unlockAndTrustRequired }), ("interfaceUnavailable", { L10n.interfaceUnavailable }),
-        ("readTimedOut", { L10n.readTimedOut }), ("availableButEmpty", { L10n.availableButEmptyDetail }),
-        ("noDeviceDetail", { L10n.noDeviceDetail }), ("unavailableDetail", { L10n.unavailableDetail }),
-        ("timedOutDetail", { L10n.timedOutDetail }), ("stepConnect", { L10n.stepConnectCable }),
-        ("stepTrustYourself", { L10n.stepUnlockAndTrustYourself }), ("stepKeepConnected", { L10n.stepKeepConnectedAndUnlock }),
-        ("stepConfirmTrust", { L10n.stepConfirmTrust }), ("stepRefresh", { L10n.stepClickRefresh }),
-        ("deviceBatteryA11y", { L10n.deviceBatteryAccessibility }), ("osVersion", { L10n.osVersion }),
-        ("chargingStatus", { L10n.chargingStatus }), ("externalPower", { L10n.externalPower }),
-        ("connected", { L10n.connected(true) }), ("notConnected", { L10n.connected(false) }),
-    ]
-    let translated4: [(String, () -> String)] = [
-        ("deviceFullCharge", { L10n.deviceFullChargeCapacity }), ("deviceCapacityRatio", { L10n.deviceCapacityRatio }),
-        ("pressureNormal", { L10n.memoryPressureLevel(.normal) }), ("pressureWarning", { L10n.memoryPressureLevel(.warning) }),
-        ("pressureCritical", { L10n.memoryPressureLevel(.critical) }), ("thermalNominal", { L10n.thermalLevel(.nominal) }),
-        ("thermalFair", { L10n.thermalLevel(.fair) }), ("thermalSerious", { L10n.thermalLevel(.serious) }),
-        ("thermalCritical", { L10n.thermalLevel(.critical) }), ("chargingCharging", { L10n.chargingState(.charging) }),
-        ("chargingFull", { L10n.chargingState(.full) }), ("chargingNot", { L10n.chargingState(.notCharging) }),
-        ("uptimeValue", { L10n.uptimeValue(days: 1, hours: 2, minutes: 3) }),
-        ("menuBarShows", { L10n.menuBarShows }), ("menuBarBattery", { L10n.menuBarMetric(.battery) }),
-        ("menuBarCPU", { L10n.menuBarMetric(.cpu) }), ("menuBarMemory", { L10n.menuBarMetric(.memory) }),
-        ("menuBarIconOnly", { L10n.menuBarMetric(.iconOnly) }),
+    // Entries with arguments, and the per-case labels.
+    var translatedCalls: [(String, () -> String)] = [
+        ("version", { L10n.version("1.0") }), ("live", { L10n.live(seconds: 2) }), ("copied", { L10n.copied("23%") }),
+        ("coreCount", { L10n.coreCount(8) }), ("updated", { L10n.updated("12:00") }),
+        ("loadKey", { L10n.loadKey(windows: ["1", "5"]) }), ("ofTotal", { L10n.ofTotal("8 GB", percent: "71%") }),
+        ("minutesAgo", { L10n.minutesAgo("5") }), ("toFull", { L10n.toFull("1:25") }), ("timeLeft", { L10n.timeLeft("1:25") }),
+        ("windowMinutes", { L10n.windowMinutes(5) }), ("lastMinutes", { L10n.lastMinutes(5) }), ("gpuCores", { L10n.gpuCores(10) }), ("lastRead", { L10n.lastRead("12:00") }),
+        ("accessoryCount", { L10n.accessoryCount(3) }), ("connectedCount", { L10n.connectedCount(2) }), ("on", { L10n.onOff(true) }), ("off", { L10n.onOff(false) }),
         ("cpuToolTip", { L10n.statusItemCPUToolTip(percentage: "23%") }),
         ("cpuToolTipPending", { L10n.statusItemCPUToolTip(percentage: nil) }),
-        ("cpuA11y", { L10n.statusItemCPUAccessibilityValue(percentage: "23%") }),
         ("cpuA11yPending", { L10n.statusItemCPUAccessibilityValue(percentage: nil) }),
         ("memoryToolTip", { L10n.statusItemMemoryToolTip(percentage: "60%") }),
-        ("memoryToolTipPending", { L10n.statusItemMemoryToolTip(percentage: nil) }),
-        ("memoryA11y", { L10n.statusItemMemoryAccessibilityValue(percentage: "60%") }),
         ("memoryA11yPending", { L10n.statusItemMemoryAccessibilityValue(percentage: nil) }),
+        ("cpuMemory", { L10n.statusItemCPUMemory(cpu: "23%", memory: "71%") }),
+        ("networkPending", { L10n.statusItemNetwork(upload: nil, download: nil) }),
+        ("networkRates", { L10n.statusItemNetwork(upload: "184 K", download: "2.4 M") }),
+        ("ethernet", { L10n.interfaceKind(.ethernet) }), ("keyboard", { L10n.accessoryKind("Keyboard") }),
         ("conditionGood", { L10n.batteryConditionValue("Good") }), ("conditionFair", { L10n.batteryConditionValue("Fair") }),
         ("conditionPoor", { L10n.batteryConditionValue("Poor") }),
         ("conditionCheck", { L10n.batteryConditionValue("Check Battery") }),
         ("conditionFailure", { L10n.batteryConditionValue("Permanent Failure") }),
     ]
-    let translated = translated1 + translated2 + translated3 + translated4
+    for page in MonitorPage.allCases { translatedCalls.append(("page \(page.rawValue)", { page.label })) }
+    for metric in MenuBarMetric.allCases where metric != .cpu {
+        translatedCalls.append(("menu bar \(metric.rawValue)", { metric.label }))
+    }
+    for pressure in [MemoryPressure.normal, .warning, .critical, .unknown] {
+        translatedCalls.append(("pressure \(pressure)", { L10n.memoryPressureLevel(pressure) }))
+    }
+    for state in [ThermalState.nominal, .fair, .serious, .critical, .unknown] {
+        translatedCalls.append(("thermal \(state)", { L10n.thermalLevel(state) }))
+    }
+    for state in [DeviceChargingState.charging, .full, .notCharging] {
+        translatedCalls.append(("charging \(state)", { L10n.chargingState(state) }))
+    }
+    for issue in [DeviceReadIssue.frameworkUnavailable, .subscriptionFailed, .notificationCleanupFailed, .readInProgress,
+                  .deviceUnreadable] {
+        translatedCalls.append(("device issue \(issue.rawValue)", { L10n.deviceIssue(issue) }))
+    }
+    let translated = translated1 + translated2 + translatedCalls
     for (name, text) in translated {
         L10n.language = .english
         let english = text()
@@ -118,12 +126,11 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
 
     // Product names and units read the same in both languages but must still exist.
     let shared: [(String, () -> String)] = [
-        ("groupCPU", { L10n.groupCPU }), ("groupGPU", { L10n.groupGPU }),
+        ("cpuSection", { L10n.cpuSection }), ("gpuSection", { L10n.gpuSection }), ("ssd", { L10n.ssdTemperatureTile }),
+        ("wifi", { L10n.interfaceKind(.wifi) }), ("airpods", { L10n.accessoryKind("AirPods") }),
+        ("menu bar cpu", { MenuBarMetric.cpu.label }),
         ("iPhone", { L10n.deviceKind(.iPhone) }), ("iPad", { L10n.deviceKind(.iPad) }),
         ("osVersionValue", { L10n.osVersionValue(kind: .iPhone, version: "18.1") }),
-        ("perSecond", { L10n.perSecond("1 KB") }), ("pair", { L10n.pair("1", "2") }),
-        // The time part follows the system locale, so only presence is asserted.
-        ("updated", { L10n.updated(at: Date(timeIntervalSince1970: 0)) }),
     ]
     for (name, text) in shared {
         for language in AppLanguage.allCases {
@@ -133,23 +140,16 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
     }
 
     L10n.language = .english
-    check(MonitorPage.allCases.map { $0.label } == ["System", "Battery", "Devices"], "en tab labels")
+    check(MonitorPage.allCases.map { $0.label } == ["System", "Memory", "Power", "Devices"], "en tab labels")
     check(L10n.appName == "Local Monitor", "en app name")
-    check(L10n.systemSamplingEvery(seconds: 2) == "Every 2 s while open · stops on close", "en sampling caption")
-    check(L10n.uptimeValue(days: 1, hours: 3, minutes: 9) == "1 d 3 h", "en uptime with days")
+    check(L10n.live(seconds: 2) == "live · 2 s" && L10n.livePaused == "paused", "en live state")
     check(L10n.version("0.3.4") == "Version 0.3.4", "en version item")
-    check(L10n.batteryRefreshEvery(seconds: 5) == "Updates every 5 s while shown", "en battery caption")
-    check(L10n.devicesCheckEvery(seconds: 10) == "Checks every 10 s while shown", "en devices caption")
-    check(!L10n.devicesNotRead.lowercased().contains("never"), "en devices note no longer promises no re-reads")
-    for caption in [L10n.batteryRefreshEvery(seconds: 5), L10n.batteryEventsOnlyCaption, L10n.devicesCheckEvery(seconds: 10)] {
-        check(!caption.lowercased().contains("no polling"), "en caption '\(caption)' reflects timed refresh")
-    }
+    check(L10n.loadKey(windows: ["1", "5", "15"]) == "load 1·5·15 m", "en load key")
+    check(L10n.sentenceGap == " ", "en sentences are joined with a space")
     L10n.language = .simplifiedChinese
-    check(MonitorPage.allCases.map { $0.label } == ["系统", "电池", "设备"], "zh tab labels")
+    check(MonitorPage.allCases.map { $0.label } == ["系统", "内存", "电源", "设备"], "zh tab labels")
     check(L10n.appName == "本机监控", "zh app name")
-    check(L10n.systemSamplingEvery(seconds: 5) == "查看时每5秒 · 关闭即停", "zh sampling caption")
-    check(L10n.batteryRefreshEvery(seconds: 10) == "查看时每10秒更新", "zh battery caption")
-    check(L10n.devicesCheckEvery(seconds: 10) == "查看时每10秒检查", "zh devices caption")
-    check(!L10n.batteryEventsOnlyCaption.contains("无定时轮询"), "zh battery caption reflects timed refresh")
-    check(L10n.uptimeValue(days: 1, hours: 3, minutes: 9) == "1 天 3 小时", "zh uptime with days")
+    check(L10n.live(seconds: 5) == "实时 · 5 秒", "zh live state")
+    check(L10n.sentenceGap.isEmpty, "zh sentences are joined without a space")
+    L10n.language = .english
 }

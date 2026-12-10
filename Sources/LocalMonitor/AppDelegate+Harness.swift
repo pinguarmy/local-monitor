@@ -8,10 +8,12 @@ import DeviceCore
 /// UI_PREVIEW_WRITTEN, SAMPLING_TEST, DEVICE_LAYOUT), so their formats must not change.
 ///
 /// --smoke-test, --interaction-test, --sampling-test, --device-layout-test,
-/// --render-preview <path>, --preview-page system|battery|devices, --language en|zh-Hans
-/// (`--language` is read by `AppLanguage.launchDefault()`),
+/// --render-preview <path>, --preview-page system|memory|power|devices ("battery" still means
+/// power), --language en|zh-Hans (`--language` is read by `AppLanguage.launchDefault()`),
+/// --appearance light|dark (of the rendered preview; light by default),
 /// --preview-fixture (render built-in representative data instead of live data),
-/// --menu-bar-metric battery|cpu|memory|iconOnly (this run only, never persisted),
+/// --menu-bar-metric battery|cpu|cpuGraph|cores|memory|cpuMemory|network|iconOnly (this run
+/// only, never persisted),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
 /// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
 /// --render-gallery <directory> (design-system component sheets, see DSGallery.swift).
@@ -27,7 +29,9 @@ struct HarnessOptions {
     var renderPreviewRequested: Bool { arguments.contains("--render-preview") }
     var previewPath: String? { value(after: "--render-preview") }
     /// Which tab `--render-preview` renders; nil keeps each mode's default.
-    var previewPage: MonitorPage? { value(after: "--preview-page").flatMap { MonitorPage(rawValue: $0) } }
+    var previewPage: MonitorPage? { value(after: "--preview-page").flatMap { MonitorPage(argument: $0) } }
+    /// `--appearance dark` renders the preview in Dark Mode.
+    var previewDark: Bool { value(after: "--appearance") == "dark" }
     /// `--render-preview` uses `PreviewFixtures` instead of live battery, device and system data.
     var previewFixture: Bool { arguments.contains("--preview-fixture") }
     /// Overrides the stored menu bar choice for this run; unknown values are ignored.
@@ -96,7 +100,7 @@ extension AppDelegate {
                 var success = devices.status == .available && !devices.devices.isEmpty
                 if let path = options.previewPath {
                     success = renderPreview(to: path, page: options.previewPage ?? .devices, devices: devices,
-                                            fixture: options.previewFixture) && success
+                                            fixture: options.previewFixture, dark: options.previewDark) && success
                 }
                 finishSmoke(success: success)
             }
@@ -123,7 +127,8 @@ extension AppDelegate {
             print("UI_STATUS_ITEM metric=\(menuBar.metric.rawValue) title=\"\(statusTitle)\" glyph=\(statusGlyphName ?? "none")")
             if options.renderPreviewRequested {
                 if let path = options.previewPath {
-                    success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture) && success
+                    success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture,
+                                            dark: options.previewDark) && success
                 } else {
                     print("UI_PREVIEW_FAILED missing output path")
                     success = false
@@ -185,9 +190,11 @@ extension AppDelegate {
         let initialBatteryReads = model.readCount
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
             let visibleReads = monitor.systemReadCount
-            var success = visibleReads >= 2 && monitor.system != nil
+            let processReads = monitor.processReadCount
+            var success = visibleReads >= 2 && monitor.system != nil && processReads >= 1
             if let path = options.previewPath {
-                success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture) && success
+                success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture,
+                                            dark: options.previewDark) && success
             }
             popover.performClose(nil)
             monitor.stop()
@@ -195,6 +202,8 @@ extension AppDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
                 let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
                     && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
+                    && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
+                    && !monitor.isMonitoringDevices
                 // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
                 print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning)")
                 finishSmoke(success: checks && stopped)
@@ -214,27 +223,36 @@ extension AppDelegate {
     /// separate, non-sampling model seeded with the current data (or with `PreviewFixtures`)
     /// shows the requested tab, so the live model's sampling and device reads are never touched.
     private func renderPreview(to path: String, page: MonitorPage?, devices: DeviceSnapshot? = nil,
-                               fixture: Bool = false) -> Bool {
+                               fixture: Bool = false, dark: Bool = false) -> Bool {
         let previewMonitor: MonitorModel
         let previewBattery: BatteryModel
         if fixture {
             previewBattery = BatteryModel(read: { PreviewFixtures.battery })
             previewMonitor = MonitorModel(initialDevices: devices ?? PreviewFixtures.devices,
-                                          initialSystem: PreviewFixtures.system)
+                                          initialSystem: PreviewFixtures.system, initialHistory: PreviewFixtures.history,
+                                          initialProcesses: PreviewFixtures.processes,
+                                          initialPowerHistory: PreviewFixtures.powerHistory, extras: PreviewFixtures.extras,
+                                          usesDeviceMonitor: false)
+            previewMonitor.battery = previewBattery
             previewMonitor.page = page ?? .system
         } else if page != nil || devices != nil {
             previewBattery = model
-            previewMonitor = MonitorModel(initialDevices: devices ?? monitor.devices, initialSystem: monitor.system)
+            previewMonitor = MonitorModel(initialDevices: devices ?? monitor.devices, initialSystem: monitor.system,
+                                          initialHistory: monitor.systemStore.history,
+                                          initialProcesses: monitor.processStore.snapshot,
+                                          initialPowerHistory: monitor.powerStore.history,
+                                          extras: monitor.extrasStore.readings, usesDeviceMonitor: false)
             previewMonitor.page = page ?? .devices
         } else {
             previewBattery = model
             previewMonitor = monitor
         }
         let view = NSHostingView(rootView: MonitorPanel(battery: previewBattery, monitor: previewMonitor,
-                                                        launchAtLogin: launchAtLogin, menuBar: menuBar) {}
-            .environment(\.colorScheme, .light)
+                                                        launchAtLogin: launchAtLogin, menuBar: menuBar, ui: PanelUIState(),
+                                                        pages: PanelPageStates(), togglePin: {}, quit: {})
+            .environment(\.colorScheme, dark ? .dark : .light)
             .background(Color(nsColor: .windowBackgroundColor)))
-        view.appearance = NSAppearance(named: .aqua)
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let size = view.fittingSize
         view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()

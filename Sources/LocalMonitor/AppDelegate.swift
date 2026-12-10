@@ -121,6 +121,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     lazy var menuBar: MenuBarSettings = MenuBarSettings(hasBattery: self.model.snapshot.availability != .absent,
                                                         override: HarnessOptions().menuBarMetric)
     let loadSampler = LoadSampler()
+    /// Pin and copy feedback, and the per-tab UI state; session only, never persisted.
+    let ui = PanelUIState()
+    let pages = PanelPageStates()
+    /// Whether anything on screen can be seen at all (Mac, display, screen lock, session).
+    private(set) var suspension = PanelSuspension()
     private(set) var item: NSStatusItem?
     /// SF Symbol name currently shown in the status item, nil when no glyph resolved.
     private(set) var statusGlyphName: String?
@@ -131,8 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// The panel's view hierarchy has been built and laid out once (by `prewarmPanel` or a show).
     private(set) var panelIsWarm = false
     let popover = NSPopover()
-    private var wakeObserver: NSObjectProtocol?
-    private var sleepObserver: NSObjectProtocol?
+    /// The image currently on the button for a graphic style, so an equal graphic is not drawn twice.
+    private var appliedGraphic: MenuBarGraphic?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var lockObservers: [NSObjectProtocol] = []
     private var powerModeObserver: NSObjectProtocol?
     private var changeObserver: AnyCancellable?
     private var metricObserver: AnyCancellable?
@@ -159,8 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
         monitor.battery = model
         popover.contentViewController = NSHostingController(rootView: MonitorPanel(
-            battery: model, monitor: monitor, launchAtLogin: launchAtLogin, menuBar: menuBar) { NSApp.terminate(nil) })
-        popover.contentSize = NSSize(width: 420, height: 650)
+            battery: model, monitor: monitor, launchAtLogin: launchAtLogin, menuBar: menuBar, ui: ui, pages: pages,
+            togglePin: { [weak self] in self?.togglePin() }, quit: { NSApp.terminate(nil) }))
+        popover.contentSize = MonitorPanel.size
         changeObserver = model.$snapshot.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.updateStatus() }
         }
@@ -168,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         metricObserver = menuBar.$metric.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.menuBarMetricChanged() }
         }
-        loadObserver = loadSampler.$sample.sink { [weak self] _ in
+        loadObserver = loadSampler.$reading.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.updateStatus() }
         }
         powerSource = IOPSNotificationCreateRunLoopSource({ context in
@@ -177,25 +185,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             Task { @MainActor [weak delegate] in delegate?.schedulePowerRefresh() }
         }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
         if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.model.refresh()
-                self.monitor.updateVisibility(self.popover.isShown)
-                self.loadSampler.setSleeping(false)
-            }
-        }
-        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.monitor.updateVisibility(false, sleeping: true)
-                self.loadSampler.setSleeping(true)
-            }
-        }
+        observeVisibility()
         powerModeObserver = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.monitor.updateVisibility(self.popover.isShown)
+                self.applyVisibility()
                 self.loadSampler.powerStateChanged()
             }
         }
@@ -215,7 +209,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
-    func popoverDidClose(_ notification: Notification) { monitor.stop() }
+    func popoverDidClose(_ notification: Notification) {
+        monitor.stop()
+        pages.memory.releaseOrder()
+    }
+
+    /// Sleep, display sleep, screen lock and fast user switching: while any of them holds,
+    /// nothing on screen can be seen, so the panel and the menu bar item stop reading.
+    private func observeVisibility() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let events: [(Notification.Name, PanelSuspension.Event)] = [
+            (NSWorkspace.willSleepNotification, .willSleep), (NSWorkspace.didWakeNotification, .didWake),
+            (NSWorkspace.screensDidSleepNotification, .screensDidSleep),
+            (NSWorkspace.screensDidWakeNotification, .screensDidWake),
+            (NSWorkspace.sessionDidResignActiveNotification, .sessionResigned),
+            (NSWorkspace.sessionDidBecomeActiveNotification, .sessionBecameActive),
+        ]
+        workspaceObservers = events.map { name, event in
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.visibilityEvent(event) }
+            }
+        }
+        let distributed = DistributedNotificationCenter.default()
+        let lock: [(String, PanelSuspension.Event)] = [("com.apple.screenIsLocked", .screenLocked),
+                                                        ("com.apple.screenIsUnlocked", .screenUnlocked)]
+        lockObservers = lock.map { name, event in
+            distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.visibilityEvent(event) }
+            }
+        }
+    }
+
+    func visibilityEvent(_ event: PanelSuspension.Event) {
+        let wasSuspended = suspension.isSuspended
+        suspension.apply(event)
+        if event == .didWake { model.refresh() }
+        guard suspension.isSuspended != wasSuspended else { return }
+        applyVisibility()
+    }
+
+    /// Sampling follows what can really be seen: the panel only while it is shown and nothing
+    /// suspends the session, the menu bar item only while nothing does.
+    private func applyVisibility() {
+        let suspended = suspension.isSuspended
+        monitor.updateVisibility(popover.isShown && !suspended, sleeping: suspended)
+        loadSampler.setSleeping(suspended)
+    }
+
+    /// ⌘P: a pinned panel does not close when it loses focus. Sampling still follows visibility.
+    func togglePin() {
+        ui.setPinned(!ui.pinned)
+        popover.behavior = ui.pinned ? .applicationDefined : .transient
+    }
 
     private func menuBarMetricChanged() {
         loadSampler.update(metric: menuBar.metric)
@@ -230,14 +275,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// button at all, and one with a new number must not also replace the image.
     private func updateStatus() {
         guard let button = item?.button else { return }
-        let content = StatusItemPresentation.content(metric: menuBar.metric, battery: model.snapshot, load: loadSampler.sample)
+        let content = StatusItemPresentation.content(metric: menuBar.metric, battery: model.snapshot, reading: loadSampler.reading)
         let changes = StatusItemPresentation.changes(from: appliedStatus, to: content)
         guard !changes.isEmpty else { return }
         appliedStatus = content
         if changes.contains(.image) {
-            let resolved = statusImages.image(for: content)
-            statusGlyphName = resolved?.name
-            if button.image !== resolved?.image { button.image = resolved?.image }
+            if let graphic = content.graphic {
+                // A new image only when the quantised content changed (`changes` compared it).
+                if graphic != appliedGraphic { button.image = graphic.image }
+                appliedGraphic = graphic
+                statusGlyphName = "graphic:\(menuBar.metric.rawValue)"
+            } else {
+                appliedGraphic = nil
+                let resolved = statusImages.image(for: content)
+                statusGlyphName = resolved?.name
+                if button.image !== resolved?.image { button.image = resolved?.image }
+            }
         }
         if changes.contains(.image) || changes.contains(.title) {
             let layout = StatusItemPresentation.layout(title: content.title, hasGlyph: statusGlyphName != nil)
@@ -279,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         // Sampling starts before the popover is shown, so the first system read runs on its
         // queue while the main thread lays the panel out, instead of after it.
-        monitor.updateVisibility(true)
+        monitor.updateVisibility(!suspension.isSuspended, sleeping: suspension.isSuspended)
         // Accessory apps launched in the background must activate on an explicit click,
         // otherwise a transient popover can dismiss immediately before accepting input.
         NSApp.activate(ignoringOtherApps: true)
@@ -307,8 +360,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             CFRunLoopSourceInvalidate(powerSource)
             self.powerSource = nil
         }
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
-        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        lockObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
         if let powerModeObserver { NotificationCenter.default.removeObserver(powerModeObserver) }
         if let item { NSStatusBar.system.removeStatusItem(item) }
     }

@@ -31,24 +31,31 @@ func runDeviceNameChecks(_ check: (Bool, String) -> Void) {
     for language in AppLanguage.allCases {
         L10n.language = language
         let tag = language.rawValue
-        check(VisibleMetrics.deviceCardTitle(known) == DeviceCardTitle(title: "iPhone 15 Pro", detail: "iPhone16,1"),
+        let knownTitle = DevicesPageModel.title(known)
+        check(knownTitle.title == "iPhone 15 Pro" && knownTitle.productType == "iPhone16,1",
               "known device shows its name and identifier (\(tag))")
-        check(VisibleMetrics.deviceCardTitle(unknown) == DeviceCardTitle(title: L10n.deviceKind(.iPad), detail: "iPad13,18"),
+        let unknownTitle = DevicesPageModel.title(unknown)
+        check(unknownTitle.title == L10n.deviceKind(.iPad) && unknownTitle.productType == "iPad13,18",
               "unknown device keeps kind and identifier (\(tag))")
-        check(VisibleMetrics.deviceCardTitle(empty) == DeviceCardTitle(title: L10n.deviceKind(.iPhone), detail: nil),
-              "empty identifier is hidden (\(tag))")
-        check(VisibleMetrics.deviceCardTitle(missing) == DeviceCardTitle(title: L10n.deviceKind(.iPad), detail: nil),
+        let emptyTitle = DevicesPageModel.title(empty)
+        check(emptyTitle.title == L10n.deviceKind(.iPhone) && emptyTitle.productType == nil, "empty identifier is hidden (\(tag))")
+        let missingTitle = DevicesPageModel.title(missing)
+        check(missingTitle.title == L10n.deviceKind(.iPad) && missingTitle.productType == nil,
               "missing identifier is hidden (\(tag))")
+        check(DevicesPageModel.device(empty).detail == nil, "a card without identifier or version has no detail line (\(tag))")
     }
+    L10n.language = .english
 
-    // The preview fixture shows one named iPhone with details and one basic iPad.
+    // The preview fixture shows one named iPhone with every tile and one iPad with its battery tiles.
     let fixture = PreviewFixtures.devices
     check(fixture.status == .available && fixture.devices.count == 2, "fixture has two devices")
-    check(VisibleMetrics.deviceStatus(fixture) == nil, "fixture shows device cards")
+    check(DevicesPageModel.status(fixture) == nil, "fixture shows device cards")
     if fixture.devices.count == 2 {
-        check(VisibleMetrics.deviceCardTitle(fixture.devices[0]).title == "iPhone 15 Pro", "fixture iPhone is named")
-        check(VisibleMetrics.deviceRows(fixture.devices[0]).count == 8, "fixture iPhone has every row")
-        check(fixture.devices[1].kind == .iPad && VisibleMetrics.deviceRows(fixture.devices[1]).count <= 1,
-              "fixture iPad has only basic values")
+        let phone = DevicesPageModel.device(fixture.devices[0])
+        check(phone.title == "iPhone 15 Pro" && phone.detail == "iPhone16,1 · iOS 18.1", "fixture iPhone is named")
+        check(phone.tiles.count == 4, "fixture iPhone has every tile")
+        let tablet = DevicesPageModel.device(fixture.devices[1])
+        check(fixture.devices[1].kind == .iPad && tablet.tiles.count == 3 && tablet.tone != .normal,
+              "fixture iPad has battery tiles and a low charge")
     }
 }

@@ -1,21 +1,47 @@
 import Foundation
 import Combine
 
-/// What the menu bar item shows next to its glyph. Raw values are stored in UserDefaults and
-/// double as `--menu-bar-metric` arguments, so they must not be renamed.
+/// What the menu bar item shows. Raw values are stored in UserDefaults and double as
+/// `--menu-bar-metric` arguments, so they must not be renamed; new styles get short ones.
+/// The order is the order of the ellipsis menu.
 enum MenuBarMetric: String, CaseIterable {
     case battery
     case cpu
+    case cpuGraph
+    case cores
     case memory
+    case cpuMemory
+    case network
     case iconOnly
+
+    /// The cheapest reader that has what a style shows.
+    enum Reader: Equatable {
+        /// Nothing is sampled (battery uses power events, icon only shows a glyph).
+        case none
+        /// `SystemLoadReader`: total CPU and memory in one host call each (about 20 µs).
+        case load
+        /// `SystemReader`: per-core loads and network rates (about 1 ms per read).
+        case system
+    }
 
     var label: String { L10n.menuBarMetric(self) }
 
-    /// CPU and memory need background sampling; battery uses power events, icon only nothing.
-    var needsLoadSampling: Bool {
+    var reader: Reader {
         switch self {
-        case .cpu, .memory: return true
-        case .battery, .iconOnly: return false
+        case .cpu, .memory, .cpuGraph, .cpuMemory: return .load
+        case .cores, .network: return .system
+        case .battery, .iconOnly: return .none
+        }
+    }
+
+    /// Everything but battery and icon only reads in the background while the panel is closed.
+    var needsLoadSampling: Bool { reader != .none }
+
+    /// Styles drawn as one template image (`MenuBarGraphic`) instead of a glyph and a title.
+    var isGraphic: Bool {
+        switch self {
+        case .cpuGraph, .cores, .cpuMemory, .network: return true
+        case .battery, .cpu, .memory, .iconOnly: return false
         }
     }
 

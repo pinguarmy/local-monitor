@@ -42,7 +42,7 @@ enum L10n {
     /// Overridable by tests and by the `--language` launch argument (read in `launchDefault()`).
     static var language: AppLanguage = AppLanguage.launchDefault()
 
-    private static func tr(en: String, zh: String) -> String {
+    static func tr(en: String, zh: String) -> String {
         switch language {
         case .english: return en
         case .simplifiedChinese: return zh
@@ -52,53 +52,38 @@ enum L10n {
     // MARK: App and panel chrome
 
     static var appName: String { tr(en: "Local Monitor", zh: "本机监控") }
-    static var panelBadge: String { tr(en: "Local · Read-only", zh: "本地 · 只读") }
-    static var pagePickerLabel: String { tr(en: "Monitor page", zh: "监控页面") }
+    static var panelBadge: String { tr(en: "local · read-only", zh: "本地 · 只读") }
     static var refresh: String { tr(en: "Refresh", zh: "刷新") }
+    static var pin: String { tr(en: "Pin", zh: "固定") }
     static var quit: String { tr(en: "Quit", zh: "退出") }
     static var moreMenu: String { tr(en: "More", zh: "更多") }
     static var launchAtLogin: String { tr(en: "Launch at Login", zh: "登录时启动") }
     static func version(_ version: String) -> String {
         tr(en: "Version \(version)", zh: "版本 \(version)")
     }
-
     static func pageLabel(_ page: MonitorPage) -> String {
         switch page {
         case .system: return tr(en: "System", zh: "系统")
-        case .battery: return tr(en: "Battery", zh: "电池")
+        case .memory: return tr(en: "Memory", zh: "内存")
+        case .power: return tr(en: "Power", zh: "电源")
         case .devices: return tr(en: "Devices", zh: "设备")
         }
     }
-
-    /// Footer caption while the System tab samples on a timer.
-    static func systemSamplingEvery(seconds: Int) -> String {
-        tr(en: "Every \(seconds) s while open · stops on close", zh: "查看时每\(seconds)秒 · 关闭即停")
-    }
-    static var systemSamplingPaused: String { tr(en: "Live sampling paused", zh: "实时采样已暂停") }
-    /// Footer caption while the Battery tab refreshes on a timer.
-    static func batteryRefreshEvery(seconds: Int) -> String {
-        tr(en: "Updates every \(seconds) s while shown", zh: "查看时每\(seconds)秒更新")
-    }
-    /// Footer caption on the Battery tab when there is nothing to refresh on a timer.
-    static var batteryEventsOnlyCaption: String { tr(en: "Updates on power events", zh: "电源事件时更新") }
-    /// Footer caption while the Devices tab re-reads on a timer.
-    static func devicesCheckEvery(seconds: Int) -> String {
-        tr(en: "Checks every \(seconds) s while shown", zh: "查看时每\(seconds)秒检查")
-    }
-    /// Footer caption on the Devices tab without a timer (Low Power Mode, or a reader that needs a restart).
-    static var devicesPolicyCaption: String { tr(en: "Read on open and Refresh only", zh: "设备仅打开时与手动读取") }
-
-    static func updated(at date: Date) -> String {
-        let time = FormatterCache.shared.shortTime(date)
-        return tr(en: "Updated \(time)", zh: "更新于 \(time)")
-    }
+    static func live(seconds: Int) -> String { tr(en: "live · \(seconds) s", zh: "实时 · \(seconds) 秒") }
+    static var livePaused: String { tr(en: "paused", zh: "已暂停") }
+    static var copy: String { tr(en: "Copy", zh: "拷贝") }
+    static func copied(_ text: String) -> String { tr(en: "copied · \(text)", zh: "已拷贝 · \(text)") }
+    static var copyMachineSummary: String { tr(en: "Click to copy a machine summary", zh: "点按拷贝本机概要") }
+    static func coreCount(_ count: Int) -> String { tr(en: "\(count) cores", zh: "\(count) 核") }
+    static func updated(_ time: String) -> String { tr(en: "updated \(time)", zh: "更新于 \(time)") }
+    static var sentenceGap: String { tr(en: " ", zh: "") }
 
     // MARK: Status item
 
     static var chargingIndicator: String { tr(en: "Charging", zh: "正在充电") }
     static func statusItemToolTip(status: String, percentage: String?) -> String {
-        guard let percentage else { return tr(en: "\(appName) · \(status)", zh: "\(appName) · \(status)") }
-        return tr(en: "\(appName) · \(status) · \(percentage)", zh: "\(appName) · \(status) · \(percentage)")
+        guard let percentage else { return "\(appName) · \(status)" }
+        return "\(appName) · \(status) · \(percentage)"
     }
     static func statusItemAccessibilityValue(status: String, percentage: String?) -> String {
         guard let percentage else { return status }
@@ -120,6 +105,17 @@ enum L10n {
         guard let percentage else { return tr(en: "Memory used, measuring", zh: "内存已用，测量中") }
         return tr(en: "Memory used \(percentage)", zh: "内存已用 \(percentage)")
     }
+    /// CPU and memory style: "CPU 23%, memory 71%"; a part not read yet says so.
+    static func statusItemCPUMemory(cpu: String?, memory: String?) -> String {
+        let measuring = tr(en: "measuring", zh: "测量中")
+        return tr(en: "CPU \(cpu ?? measuring), memory \(memory ?? measuring)",
+                  zh: "CPU \(cpu ?? measuring)，内存 \(memory ?? measuring)")
+    }
+    /// Network style: "Upload 184 KB/s, download 2.4 MB/s".
+    static func statusItemNetwork(upload: String?, download: String?) -> String {
+        guard let upload, let download else { return tr(en: "Network rates, measuring", zh: "网络速率，测量中") }
+        return tr(en: "Upload \(upload)B/s, download \(download)B/s", zh: "上传 \(upload)B/s，下载 \(download)B/s")
+    }
 
     // MARK: Menu bar choice ("more" menu)
 
@@ -128,7 +124,11 @@ enum L10n {
         switch metric {
         case .battery: return tr(en: "Battery", zh: "电池")
         case .cpu: return tr(en: "CPU Usage", zh: "CPU 使用率")
+        case .cpuGraph: return tr(en: "CPU Graph", zh: "CPU 曲线")
+        case .cores: return tr(en: "CPU Cores", zh: "CPU 各核心")
         case .memory: return tr(en: "Memory Usage", zh: "内存使用")
+        case .cpuMemory: return tr(en: "CPU and Memory", zh: "CPU 与内存")
+        case .network: return tr(en: "Network Rates", zh: "网络速率")
         case .iconOnly: return tr(en: "Icon Only", zh: "仅图标")
         }
     }
@@ -139,112 +139,124 @@ enum L10n {
     static var systemNotSampled: String {
         tr(en: "Not sampled yet. Sampling starts when the panel opens.", zh: "尚未采样。打开面板后开始采集。")
     }
-    static var groupCPU: String { tr(en: "CPU", zh: "CPU") }
-    static var groupGPU: String { tr(en: "GPU", zh: "GPU") }
-    static var groupMemory: String { tr(en: "Memory", zh: "内存") }
-    static var groupDisk: String { tr(en: "Disk", zh: "磁盘") }
-    static var groupNetwork: String { tr(en: "Network", zh: "网络") }
-    static var groupMachine: String { tr(en: "Machine", zh: "整机状态") }
-
-    static var cpuUsage: String { tr(en: "Usage", zh: "使用率") }
-    static var cpuUsageAccessibility: String { tr(en: "CPU usage", zh: "CPU 使用率") }
-    static var cpuCores: String { tr(en: "Cores", zh: "核心") }
-    static func coreCounts(logical: Int, physical: Int?) -> String {
-        guard let physical else { return tr(en: "\(logical) logical", zh: "\(logical) 逻辑核") }
-        return tr(en: "\(logical) logical · \(physical) physical", zh: "\(logical) 逻辑核 · \(physical) 物理核")
+    static var cpuSection: String { "CPU" }
+    static var memorySection: String { tr(en: "Memory", zh: "内存") }
+    static var networkSection: String { tr(en: "Network", zh: "网络") }
+    static var gpuSection: String { "GPU" }
+    static var diskSection: String { tr(en: "Disk", zh: "磁盘") }
+    static var cpuUsageChart: String { tr(en: "CPU usage", zh: "CPU 使用率") }
+    static var coresNow: String { tr(en: "now", zh: "当前") }
+    static var coresHistory: String { tr(en: "2 min", zh: "2 分钟") }
+    static var showMemoryTab: String { tr(en: "Shows the Memory tab", zh: "打开内存页") }
+    /// "load 1·5·15 m" for the windows that were read.
+    static func loadKey(windows: [String]) -> String {
+        let list = windows.joined(separator: "·")
+        return tr(en: "load \(list) m", zh: "负载 \(list) 分")
     }
-    static var cpuLoad: String { tr(en: "Load", zh: "负载") }
-    /// Entries are (window in minutes, formatted load value), only those actually sampled.
-    static func loadAverages(_ entries: [(minutes: Int, value: String)]) -> String {
-        entries.map { entry in
-            tr(en: "\(entry.minutes)m \(entry.value)", zh: "\(entry.minutes)分 \(entry.value)")
-        }.joined(separator: " · ")
-    }
-    static var gpuModel: String { tr(en: "Model", zh: "型号") }
-    static var gpuUtilization: String { tr(en: "Utilization", zh: "利用率") }
-
-    static var usedOfTotal: String { tr(en: "Used / Total", zh: "已用 / 总量") }
-    static func pair(_ first: String, _ second: String) -> String {
-        tr(en: "\(first) / \(second)", zh: "\(first) / \(second)")
-    }
-    static var available: String { tr(en: "Available", zh: "可用") }
-    static var compressed: String { tr(en: "Compressed", zh: "已压缩") }
-    static var swap: String { tr(en: "Swap", zh: "交换") }
-    static var memoryUsageAccessibility: String { tr(en: "Memory usage", zh: "内存使用") }
-    static var memoryPressure: String { tr(en: "Memory pressure", zh: "内存压力") }
+    static var pressureKey: String { tr(en: "pressure", zh: "压力") }
     static func memoryPressureLevel(_ pressure: MemoryPressure) -> String {
         switch pressure {
-        case .normal: return tr(en: "Normal", zh: "正常")
-        case .warning: return tr(en: "Elevated", zh: "紧张")
-        case .critical: return tr(en: "Critical", zh: "危急")
-        case .unknown: return tr(en: "Unknown", zh: "未知")
+        case .normal: return tr(en: "normal", zh: "正常")
+        case .warning: return tr(en: "elevated", zh: "紧张")
+        case .critical: return tr(en: "critical", zh: "危急")
+        case .unknown: return tr(en: "unknown", zh: "未知")
         }
     }
-    static var diskUsageAccessibility: String { tr(en: "Disk usage", zh: "磁盘使用") }
-
-    static var download: String { tr(en: "Download", zh: "下载") }
-    static var upload: String { tr(en: "Upload", zh: "上传") }
-    static var receivedSent: String { tr(en: "Total in / out", zh: "累计收 / 发") }
-    static func perSecond(_ amount: String) -> String {
-        tr(en: "\(amount)/s", zh: "\(amount)/s")
+    static func interfaceKind(_ kind: NetworkInterfaceKind) -> String {
+        switch kind {
+        case .wifi: return "Wi-Fi"
+        case .ethernet: return tr(en: "Ethernet", zh: "以太网")
+        case .other: return tr(en: "Other", zh: "其他")
+        }
     }
-
-    static var uptime: String { tr(en: "Uptime", zh: "运行时间") }
-    static func uptimeValue(days: Int, hours: Int, minutes: Int) -> String {
-        if days > 0 { return tr(en: "\(days) d \(hours) h", zh: "\(days) 天 \(hours) 小时") }
-        if hours > 0 { return tr(en: "\(hours) h \(minutes) min", zh: "\(hours) 小时 \(minutes) 分") }
-        return tr(en: "\(minutes) min", zh: "\(minutes) 分")
-    }
-    static var thermalState: String { tr(en: "Thermal state", zh: "热状态") }
+    static var totalKey: String { tr(en: "total", zh: "累计") }
+    static var channelKey: String { tr(en: "ch", zh: "信道") }
+    static func gpuCores(_ count: Int) -> String { tr(en: "\(count)-core GPU", zh: "\(count) 核 GPU") }
+    static var rootVolume: String { tr(en: "Startup disk", zh: "启动磁盘") }
+    static var readKey: String { tr(en: "read", zh: "读") }
+    static var writeKey: String { tr(en: "write", zh: "写") }
+    static var thermalTile: String { tr(en: "Thermal", zh: "热状态") }
+    static var socTemperatureTile: String { tr(en: "SoC", zh: "芯片温度") }
+    static var ssdTemperatureTile: String { "SSD" }
+    static var lowPowerTile: String { tr(en: "Low Power", zh: "低功耗") }
+    static var uptimeTile: String { tr(en: "Uptime", zh: "运行时间") }
     static func thermalLevel(_ state: ThermalState) -> String {
         switch state {
-        case .nominal: return tr(en: "Normal", zh: "正常")
+        case .nominal: return tr(en: "Nominal", zh: "正常")
         case .fair: return tr(en: "Fair", zh: "偏高")
         case .serious: return tr(en: "Serious", zh: "严重")
         case .critical: return tr(en: "Critical", zh: "危急")
         case .unknown: return tr(en: "Unknown", zh: "未知")
         }
     }
-    static var lowPowerMode: String { tr(en: "Low Power Mode", zh: "低功耗模式") }
     static func onOff(_ on: Bool) -> String {
         on ? tr(en: "On", zh: "已开启") : tr(en: "Off", zh: "已关闭")
     }
 
-    // MARK: Battery tab
+    // MARK: Memory tab
+
+    static var memoryUsedSection: String { tr(en: "Memory used", zh: "内存已用") }
+    static var memoryUsedLabel: String { tr(en: "Memory used", zh: "内存已用") }
+    static var memoryUsedChart: String { tr(en: "Memory used", zh: "内存已用") }
+    static func ofTotal(_ total: String, percent: String) -> String {
+        tr(en: "of \(total) · \(percent)", zh: "共 \(total) · \(percent)")
+    }
+    static var swapKey: String { tr(en: "swap", zh: "交换") }
+    static var compressionKey: String { tr(en: "compression", zh: "压缩比") }
+    static var pagesKey: String { tr(en: "pages", zh: "分页") }
+    static var inKey: String { tr(en: "in", zh: "入") }
+    static var outKey: String { tr(en: "out", zh: "出") }
+    static var byKindSection: String { tr(en: "By kind", zh: "按类型") }
+    static var byKindNote: String { tr(en: "what the kernel says", zh: "内核统计") }
+    static var byAppSection: String { tr(en: "By app", zh: "按应用") }
+    static var footprintKey: String { tr(en: "footprint", zh: "占用合计") }
+    static var copyName: String { tr(en: "Copy Name", zh: "拷贝名称") }
+    static var copyPIDs: String { tr(en: "Copy PIDs", zh: "拷贝进程号") }
+    static func approximatePower(_ watts: String) -> String { tr(en: "≈ \(watts) W", zh: "约 \(watts) W") }
+    static var openActivityMonitor: String { tr(en: "Open Activity Monitor", zh: "打开活动监视器") }
+
+    // MARK: Power tab
+
+    static var batterySection: String { tr(en: "Battery", zh: "电池") }
+    static var powerFlowSection: String { tr(en: "Power flow", zh: "电源流向") }
+    static var batteryPowerSection: String { tr(en: "Battery power", zh: "电池功率") }
+    static var healthSection: String { tr(en: "Health", zh: "健康") }
+    static var electricalSection: String { tr(en: "Electrical", zh: "电气") }
+    static func toFull(_ time: String) -> String { tr(en: "\(time) to full", zh: "\(time) 后充满") }
+    static func timeLeft(_ time: String) -> String { tr(en: "\(time) left", zh: "剩余 \(time)") }
+    static func windowMinutes(_ minutes: Int) -> String { tr(en: "\(minutes) min", zh: "\(minutes) 分钟") }
+    static func minutesAgo(_ minutes: String) -> String {
+        tr(en: "\(DSStrings.minus)\(minutes) min", zh: "\(DSStrings.minus)\(minutes) 分钟")
+    }
+    static func lastMinutes(_ minutes: Int) -> String { tr(en: "last \(minutes) minutes", zh: "最近 \(minutes) 分钟") }
+    static var nowKey: String { tr(en: "now", zh: "当前") }
+    static var capacityRatioKey: String { tr(en: "capacity ratio", zh: "容量比") }
+    static var conditionKey: String { tr(en: "condition", zh: "状态") }
+    static var cyclesTile: String { tr(en: "Cycles", zh: "循环次数") }
+    static var fullChargeTile: String { tr(en: "Full charge", zh: "满充容量") }
+    static var designTile: String { tr(en: "Design", zh: "设计容量") }
+    static var reportedMaxTile: String { tr(en: "Reported max", zh: "系统最大") }
+    static var temperatureTile: String { tr(en: "Temperature", zh: "温度") }
+    static var voltageTile: String { tr(en: "Voltage", zh: "电压") }
+    static var currentTile: String { tr(en: "Current", zh: "电流") }
+    static var powerTile: String { tr(en: "Power", zh: "功率") }
 
     static var batteryReadFailed: String { tr(en: "Couldn't read battery data", zh: "电池数据读取失败") }
     static var batteryAbsent: String { tr(en: "No internal battery", zh: "未检测到内置电池") }
     static var batteryCharging: String { tr(en: "Charging", zh: "正在充电") }
     static var batteryCharged: String { tr(en: "Fully charged", zh: "已充满") }
     static var batteryPluggedInNotCharging: String { tr(en: "Plugged in · not charging", zh: "已接电 · 未充电") }
-    static var batteryPluggedInUnknown: String { tr(en: "Plugged in · charging status unknown", zh: "已接电 · 充电状态未知") }
+    static var batteryPluggedInUnknown: String { tr(en: "Plugged in", zh: "已接电") }
     static var batteryOnBattery: String { tr(en: "On battery", zh: "使用电池") }
     static var batteryPowerUnknown: String { tr(en: "Power source unknown", zh: "电源状态未知") }
-
     static var batteryAbsentTitle: String { tr(en: "No Internal Battery", zh: "未检测到内置电池") }
     static var batteryAbsentMessage: String { tr(en: "This Mac has no internal battery.", zh: "这台 Mac 没有内置电池。") }
     static var batteryUnknownTitle: String { tr(en: "Couldn't Read Battery Data", zh: "电池数据读取失败") }
-    static var batteryUnknownMessage: String { tr(en: "Click Refresh to try again.", zh: "请点击“刷新”重试。") }
+    static var batteryUnknownMessage: String { tr(en: "Press ⌘R to try again.", zh: "请按 ⌘R 重试。") }
     static var batteryPartialReadWarning: String {
-        tr(en: "Some battery data couldn't be read. Try Refresh. Missing values are never shown as zero.",
-           zh: "部分系统数据读取失败，请尝试刷新。缺失值不会当作零。")
+        tr(en: "Some battery data couldn't be read. Try ⌘R. Missing values are hidden, never shown as zero.",
+           zh: "部分电池数据读取失败，请按 ⌘R 重试。缺失值会被隐藏，不会当作零。")
     }
-    static var batteryLevelAccessibility: String { tr(en: "Battery level", zh: "电量") }
-
-    static var timeRemaining: String { tr(en: "Time remaining", zh: "剩余使用时间") }
-    static var timeToFull: String { tr(en: "Time to full", zh: "充满还需") }
-    static var powerAdapter: String { tr(en: "Power adapter", zh: "电源适配器") }
-    static func duration(minutes: Int) -> String {
-        let hours = minutes / 60
-        let rest = minutes % 60
-        if hours > 0 && rest > 0 { return tr(en: "\(hours) h \(rest) min", zh: "\(hours) 小时 \(rest) 分") }
-        if hours > 0 { return tr(en: "\(hours) h", zh: "\(hours) 小时") }
-        return tr(en: "\(rest) min", zh: "\(rest) 分")
-    }
-
-    static var batteryCondition: String { tr(en: "Condition", zh: "系统健康状态") }
-    /// Known IOPowerSources condition strings are translated; English shows them as macOS
-    /// reports them. Anything else passes through unchanged.
     static func batteryConditionValue(_ raw: String) -> String {
         switch raw {
         case "Good": return tr(en: "Good", zh: "良好")
@@ -255,40 +267,34 @@ enum L10n {
         default: return raw
         }
     }
-    static var batteryReportedMaximum: String { tr(en: "Maximum capacity", zh: "系统最大容量") }
-    static var batteryCapacityRatio: String { tr(en: "Capacity ratio · estimate", zh: "容量比 · 估算健康") }
-    static var batteryFullChargeCapacity: String { tr(en: "Full-charge capacity", zh: "当前最大容量") }
-    static var designCapacity: String { tr(en: "Design capacity", zh: "设计容量") }
-    static var cycleCount: String { tr(en: "Cycle count", zh: "循环次数") }
-    static var batteryTemperature: String { tr(en: "Battery temperature", zh: "电池温度") }
-    static var voltage: String { tr(en: "Voltage", zh: "电压") }
-    static var current: String { tr(en: "Current", zh: "电流") }
-    static var batteryPower: String { tr(en: "Power · battery side", zh: "功率 · 电池侧估算") }
     static var batteryPowerFootnote: String {
-        tr(en: "Positive power flows into the battery; negative is discharge. Not whole-system or adapter power.",
-           zh: "功率正值为流入电池，负值为放电；不是整机功耗或充电器功率。")
+        tr(en: "Battery power is measured at the battery, not whole-system draw.",
+           zh: "电池功率在电池端测得，不是整机功耗。")
     }
     static var capacityRatioFootnote: String {
-        tr(en: "The capacity ratio can exceed 100%.", zh: "容量比可能高于 100%。")
+        tr(en: "Capacity ratio is an estimate, not Apple’s health rating.", zh: "容量比是估算值，不是 Apple 的健康评级。")
     }
 
     // MARK: Devices tab
 
+    static var usbDevicesSection: String { tr(en: "USB devices", zh: "USB 设备") }
+    static var bluetoothSection: String { tr(en: "Bluetooth", zh: "蓝牙") }
     static var reading: String { tr(en: "Reading…", zh: "读取中…") }
     static var devicesNotRead: String {
-        tr(en: "Not read yet. Devices are read only while this tab is shown or when you click Refresh.",
-           zh: "尚未读取。仅在查看设备页时或点击刷新时读取。")
+        tr(en: "Not read yet. Devices are read only while this tab is shown.", zh: "尚未读取。仅在查看设备页时读取。")
     }
     static var deviceNote: String {
-        tr(en: "Device information is read-only. Nothing is paired automatically and no personal content is read. Device numbers only label this list.",
-           zh: "本页只读设备信息，不自动配对或读取个人内容。设备编号仅用于当前列表。")
+        tr(en: "Read-only. Values come from each device’s own gauge over USB; a device must be unlocked and trusted. Missing readings are hidden, not estimated.",
+           zh: "只读。数值来自设备自身经 USB 报告的电量计；设备需解锁并信任此电脑。缺失的读数会被隐藏，不做估算。")
     }
-    static var status: String { tr(en: "Status", zh: "状态") }
+    static func connectedCount(_ count: Int) -> String { tr(en: "\(count) connected", zh: "已连接 \(count) 台") }
+    static func accessoryCount(_ count: Int) -> String {
+        tr(en: count == 1 ? "1 accessory" : "\(count) accessories", zh: "\(count) 个配件")
+    }
     static var noDeviceConnected: String { tr(en: "No device connected", zh: "未连接设备") }
     static var unlockAndTrustRequired: String { tr(en: "Unlock and trust required", zh: "需要解锁并信任") }
     static var interfaceUnavailable: String { tr(en: "System interface unavailable", zh: "系统接口不可用") }
     static var readTimedOut: String { tr(en: "Timed out", zh: "读取超时") }
-
     static var availableButEmptyDetail: String {
         tr(en: "The interface is available, but no device was detected.", zh: "接口可用，但当前没有检测到设备。")
     }
@@ -300,8 +306,8 @@ enum L10n {
            zh: "当前系统没有提供读取外接设备的接口，无法列出设备。")
     }
     static var timedOutDetail: String {
-        tr(en: "The device didn't respond in time. Unlock it, keep it connected, then click Refresh.",
-           zh: "设备没有在限定时间内响应。请确认设备已解锁并保持连接，然后点击“刷新”重试。")
+        tr(en: "The device didn't respond in time. Unlock it, keep it connected, then press ⌘R.",
+           zh: "设备没有在限定时间内响应。请确认设备已解锁并保持连接，然后按 ⌘R 重试。")
     }
     static func deviceIssue(_ issue: DeviceReadIssue) -> String {
         switch issue {
@@ -309,8 +315,8 @@ enum L10n {
             return tr(en: "The system framework for connected devices isn't available on this Mac.",
                       zh: "这台 Mac 上没有可用的设备系统框架，无法读取外接设备。")
         case .subscriptionFailed:
-            return tr(en: "Couldn't start watching for connected devices. Click Refresh to try again.",
-                      zh: "无法开始监听设备连接，请点击“刷新”重试。")
+            return tr(en: "Couldn't start watching for connected devices. Press ⌘R to try again.",
+                      zh: "无法开始监听设备连接，请按 ⌘R 重试。")
         case .notificationCleanupFailed:
             return tr(en: "A previous device watcher didn't shut down cleanly. Restart Local Monitor to read devices again.",
                       zh: "上次的设备监听没有正常结束。请重新启动本机监控后再读取。")
@@ -318,46 +324,38 @@ enum L10n {
             return tr(en: "The previous read is still finishing. Try again in a few seconds.",
                       zh: "上一次读取仍在进行，请稍等几秒再试。")
         case .deviceUnreadable:
-            return tr(en: "A connected device couldn't be read. Unlock it, check the cable, then click Refresh.",
-                      zh: "已连接的设备无法读取。请解锁设备并检查数据线，然后点击“刷新”。")
+            return tr(en: "A connected device couldn't be read. Unlock it, check the cable, then press ⌘R.",
+                      zh: "已连接的设备无法读取。请解锁设备并检查数据线，然后按 ⌘R。")
         }
     }
-
     static var stepConnectCable: String {
         tr(en: "Connect the iPhone or iPad with a USB data cable (wireless isn't supported).",
-           zh: "用 USB 数据线连接 iPhone / iPad（无线连接不在支持范围内）。")
+           zh: "用 USB 数据线连接 iPhone / iPad（不支持无线连接）。")
     }
     static var stepUnlockAndTrustYourself: String {
         tr(en: "Unlock the device and confirm “Trust This Computer” on it yourself.",
            zh: "解锁设备，并在设备上自行确认“信任此电脑”。")
     }
     static var stepKeepConnectedAndUnlock: String {
-        tr(en: "Keep the USB cable connected and unlock the iPhone or iPad.",
-           zh: "保持 USB 连接，解锁 iPhone / iPad。")
+        tr(en: "Keep the USB cable connected and unlock the iPhone or iPad.", zh: "保持 USB 连接，解锁 iPhone / iPad。")
     }
     static var stepConfirmTrust: String {
         tr(en: "Confirm “Trust This Computer” on the device. You confirm it yourself; this app never pairs for you.",
            zh: "在设备上确认“信任此电脑”（由你手动确认，本应用不会替你配对）。")
     }
-    static var stepClickRefresh: String {
-        tr(en: "Click Refresh at the bottom of the panel.", zh: "点击面板底部的“刷新”重新读取。")
-    }
-
+    static var stepClickRefresh: String { tr(en: "Press ⌘R to read again.", zh: "按 ⌘R 重新读取。") }
     static func deviceKind(_ kind: DeviceKind) -> String {
         switch kind {
-        case .iPhone: return tr(en: "iPhone", zh: "iPhone")
-        case .iPad: return tr(en: "iPad", zh: "iPad")
+        case .iPhone: return "iPhone"
+        case .iPad: return "iPad"
         }
     }
-    static var deviceBatteryAccessibility: String { tr(en: "Device battery", zh: "设备电量") }
-    static var osVersion: String { tr(en: "OS version", zh: "系统版本") }
     static func osVersionValue(kind: DeviceKind, version: String) -> String {
         switch kind {
-        case .iPhone: return tr(en: "iOS \(version)", zh: "iOS \(version)")
-        case .iPad: return tr(en: "iPadOS \(version)", zh: "iPadOS \(version)")
+        case .iPhone: return "iOS \(version)"
+        case .iPad: return "iPadOS \(version)"
         }
     }
-    static var chargingStatus: String { tr(en: "Charging status", zh: "充电状态") }
     static func chargingState(_ state: DeviceChargingState) -> String {
         switch state {
         case .charging: return tr(en: "Charging", zh: "充电中")
@@ -365,10 +363,19 @@ enum L10n {
         case .notCharging: return tr(en: "Not charging", zh: "未在充电")
         }
     }
-    static var externalPower: String { tr(en: "External power", zh: "外接电源") }
-    static func connected(_ connected: Bool) -> String {
-        connected ? tr(en: "Connected", zh: "已连接") : tr(en: "Not connected", zh: "未连接")
+    static var externalPowerShort: String { tr(en: "external power", zh: "外接电源") }
+    static var ofDesignTile: String { tr(en: "Of design", zh: "设计占比") }
+    static func lastRead(_ time: String) -> String { tr(en: "last read \(time)", zh: "最后读取 \(time)") }
+    static var notRefreshed: String { tr(en: "not refreshed", zh: "未能刷新") }
+    /// An accessory's kind as the accessory reader reports it; never a user-given name.
+    static func accessoryKind(_ kind: String) -> String {
+        switch kind.lowercased() {
+        case "airpods", "headphones": return tr(en: "AirPods", zh: "AirPods")
+        case "keyboard": return tr(en: "Keyboard", zh: "键盘")
+        case "mouse": return tr(en: "Mouse", zh: "鼠标")
+        case "trackpad": return tr(en: "Trackpad", zh: "触控板")
+        case "gamecontroller", "controller": return tr(en: "Game controller", zh: "游戏手柄")
+        default: return tr(en: "Accessory", zh: "配件")
+        }
     }
-    static var deviceFullChargeCapacity: String { tr(en: "Full-charge capacity", zh: "实际满充容量") }
-    static var deviceCapacityRatio: String { tr(en: "Capacity ratio · estimate", zh: "容量比 · 估算") }
 }

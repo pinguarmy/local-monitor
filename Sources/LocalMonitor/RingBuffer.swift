@@ -58,7 +58,8 @@ extension RingBuffer: Equatable where Element: Equatable {
 
 /// One point of a metric's trace. `value` is nil for a gap: the sample was taken but this
 /// metric was not available in it (for example CPU usage on the first sample after the panel
-/// opens). A gap is never recorded as zero, so a chart can break its line there.
+/// opens), or it marks where the panel was closed. A gap is never recorded as zero, so a
+/// chart breaks its line there.
 struct MetricSample: Equatable {
     let timestamp: Date
     let value: Double?
@@ -66,55 +67,96 @@ struct MetricSample: Equatable {
 
 typealias MetricHistory = RingBuffer<MetricSample>
 
-/// The recent trace of every System tab metric that can be drawn as a sparkline. In memory
-/// only: nothing is written to disk and each trace holds at most `capacity` samples (two
-/// minutes at the 2 s sampling interval). `SystemStore` appends one sample per trace for every
-/// system sample it publishes and keeps the traces across panel closes, so a reopened panel
-/// shows the earlier trace; timestamps tell where the panel was closed in between.
+extension RingBuffer where Element == MetricSample {
+    /// The values oldest first, as the design-system charts take them (nil = gap).
+    var values: [Double?] { map { $0.value } }
+
+    /// Appends `value` as measured: a value that is missing or not finite becomes a gap.
+    mutating func record(_ value: Double?, at time: Date) {
+        append(MetricSample(timestamp: time, value: value.flatMap { $0.isFinite ? $0 : nil }))
+    }
+}
+
+/// The recent trace of every metric the System and Memory tabs draw. In memory only: nothing
+/// is written to disk and each trace holds at most `capacity` samples (two minutes at the 2 s
+/// sampling interval). `SystemStore` appends one sample per trace for every system sample it
+/// publishes and keeps the traces across panel closes, so a reopened panel shows the earlier
+/// trace; a gap sample (`appendGap`) separates two sessions so no line bridges the time the
+/// panel was closed.
 struct SystemHistory: Equatable {
     static let defaultCapacity = 60
 
     /// CPU usage, 0...100.
     private(set) var cpuUsagePercent: MetricHistory
-    /// Memory used / total, 0...1.
-    private(set) var memoryUsedFraction: MetricHistory
+    /// Per-core usage, 0...100, one array per sample indexed by the kernel's CPU number (nil:
+    /// that core had no reading). An empty array is a sample without per-core data.
+    private(set) var coreUsagePercent: RingBuffer<[Double?]>
+    /// Memory used in bytes (app + wired + compressed).
+    private(set) var memoryUsedBytes: MetricHistory
     /// GPU utilization, 0...100.
     private(set) var gpuUtilizationPercent: MetricHistory
     /// Bytes per second.
     private(set) var networkDownloadBytesPerSecond: MetricHistory
     private(set) var networkUploadBytesPerSecond: MetricHistory
+    private(set) var diskReadBytesPerSecond: MetricHistory
+    private(set) var diskWriteBytesPerSecond: MetricHistory
 
     init(capacity: Int = SystemHistory.defaultCapacity) {
         cpuUsagePercent = MetricHistory(capacity: capacity)
-        memoryUsedFraction = MetricHistory(capacity: capacity)
+        coreUsagePercent = RingBuffer(capacity: capacity)
+        memoryUsedBytes = MetricHistory(capacity: capacity)
         gpuUtilizationPercent = MetricHistory(capacity: capacity)
         networkDownloadBytesPerSecond = MetricHistory(capacity: capacity)
         networkUploadBytesPerSecond = MetricHistory(capacity: capacity)
+        diskReadBytesPerSecond = MetricHistory(capacity: capacity)
+        diskWriteBytesPerSecond = MetricHistory(capacity: capacity)
     }
+
+    var isEmpty: Bool { cpuUsagePercent.isEmpty }
 
     /// Appends one sample to every trace, so all traces stay aligned. Pass the snapshot as it
     /// was measured: a value that is missing (or not finite) becomes a gap, never a zero and
     /// never a value carried over from an earlier sample.
     mutating func append(_ snapshot: SystemSnapshot) {
         let time = snapshot.timestamp
-        func sample(_ value: Double?) -> MetricSample {
-            MetricSample(timestamp: time, value: value.flatMap { $0.isFinite ? $0 : nil })
-        }
-        cpuUsagePercent.append(sample(snapshot.cpu?.usagePercent))
-        memoryUsedFraction.append(sample(snapshot.memory.flatMap { memory in
-            memory.totalBytes > 0 ? min(Double(memory.usedBytes) / Double(memory.totalBytes), 1) : nil
-        }))
-        gpuUtilizationPercent.append(sample(snapshot.gpu?.utilizationPercent))
-        networkDownloadBytesPerSecond.append(sample(snapshot.network?.downloadBytesPerSecond))
-        networkUploadBytesPerSecond.append(sample(snapshot.network?.uploadBytesPerSecond))
+        cpuUsagePercent.record(snapshot.cpu?.usagePercent, at: time)
+        coreUsagePercent.append((snapshot.cpu?.cores ?? []).sorted { $0.index < $1.index }.map { core in
+            core.usagePercent.flatMap { $0.isFinite ? $0 : nil }
+        })
+        memoryUsedBytes.record(snapshot.memory.map { Double($0.usedBytes) }, at: time)
+        gpuUtilizationPercent.record(snapshot.gpu?.utilizationPercent, at: time)
+        networkDownloadBytesPerSecond.record(snapshot.network?.downloadBytesPerSecond, at: time)
+        networkUploadBytesPerSecond.record(snapshot.network?.uploadBytesPerSecond, at: time)
+        diskReadBytesPerSecond.record(snapshot.diskIO?.readBytesPerSecond, at: time)
+        diskWriteBytesPerSecond.record(snapshot.diskIO?.writeBytesPerSecond, at: time)
+    }
+
+    /// One sample with no value in any trace: where the panel was closed between two sessions.
+    mutating func appendGap(at time: Date) {
+        cpuUsagePercent.record(nil, at: time)
+        coreUsagePercent.append([])
+        memoryUsedBytes.record(nil, at: time)
+        gpuUtilizationPercent.record(nil, at: time)
+        networkDownloadBytesPerSecond.record(nil, at: time)
+        networkUploadBytesPerSecond.record(nil, at: time)
+        diskReadBytesPerSecond.record(nil, at: time)
+        diskWriteBytesPerSecond.record(nil, at: time)
+    }
+
+    /// The history of one core (kernel CPU number), oldest first, aligned with the other traces.
+    func coreHistory(_ index: Int) -> [Double?] {
+        coreUsagePercent.map { index < $0.count ? $0[index] : nil }
     }
 
     /// Drops every trace. The stores never call this on close; it exists for an explicit reset.
     mutating func removeAll() {
         cpuUsagePercent.removeAll()
-        memoryUsedFraction.removeAll()
+        coreUsagePercent.removeAll()
+        memoryUsedBytes.removeAll()
         gpuUtilizationPercent.removeAll()
         networkDownloadBytesPerSecond.removeAll()
         networkUploadBytesPerSecond.removeAll()
+        diskReadBytesPerSecond.removeAll()
+        diskWriteBytesPerSecond.removeAll()
     }
 }

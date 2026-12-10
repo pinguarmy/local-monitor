@@ -1,0 +1,499 @@
+import Foundation
+import Combine
+import BatteryCore
+import SystemCore
+import DeviceCore
+
+// The pure page models behind the four tabs and the panel chrome: what each section shows for
+// a given reading, what collapses when a value is missing, and that every string is translated.
+// Called by PresentationRunner, which owns the assertion count.
+
+@MainActor
+func runPageModelChecks(_ check: (Bool, String) -> Void) {
+    runDevicesPageChecks(check)
+    runPowerPageChecks(check)
+    runSystemPageChecks(check)
+    runMemoryPageChecks(check)
+    runChromeChecks(check)
+    runPanelStateChecks(check)
+    L10n.language = .english
+}
+
+private let gib: UInt64 = 1024 * 1024 * 1024
+private let mib: UInt64 = 1024 * 1024
+
+// MARK: - Devices
+
+@MainActor
+private func runDevicesPageChecks(_ check: (Bool, String) -> Void) {
+    let allIssues: [DeviceReadIssue] = [.frameworkUnavailable, .subscriptionFailed, .notificationCleanupFailed,
+                                        .readInProgress, .deviceUnreadable]
+    let diagnostic = "DIAGNOSTIC-MESSAGE-FOR-CLI"
+    let device = ConnectedDeviceSnapshot(id: "0", kind: .iPhone, batteryPercentage: 80)
+
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let tag = language.rawValue
+        func status(_ status: DeviceReadStatus, issue: DeviceReadIssue? = nil,
+                    devices: [ConnectedDeviceSnapshot] = []) -> DevicesPage.Status? {
+            DevicesPageModel.status(DeviceSnapshot(status: status, devices: devices, message: diagnostic, issue: issue))
+        }
+
+        check(status(.available) == DevicesPage.Status(title: L10n.noDeviceConnected, tone: .normal,
+                                                       detail: L10n.availableButEmptyDetail,
+                                                       steps: DevicesPageModel.connectSteps),
+              "available without devices (\(tag))")
+        let none = status(.noDevice)
+        check(none?.title == L10n.noDeviceConnected && none?.detail == L10n.noDeviceDetail && none?.steps.count == 3,
+              "no device (\(tag))")
+        let locked = status(.requiresUnlockAndTrust)
+        check(locked?.title == L10n.unlockAndTrustRequired && locked?.tone == .warning && locked?.detail == nil
+                && locked?.steps == DevicesPageModel.unlockSteps, "unlock and trust (\(tag))")
+        check(status(.unavailable)?.detail == L10n.unavailableDetail && status(.timedOut)?.detail == L10n.timedOutDetail,
+              "unavailable and timeout explain themselves (\(tag))")
+        check(status(.unavailable, issue: .notificationCleanupFailed)?.detail == L10n.deviceIssue(.notificationCleanupFailed),
+              "the issue sentence replaces the default explanation (\(tag))")
+        check(status(.noDevice, issue: .subscriptionFailed)?.tone == .warning, "an issue without a device is a warning (\(tag))")
+        check(status(.available, devices: [device]) == nil, "devices replace the status block (\(tag))")
+
+        // Cards replace the status block; an accompanying issue becomes a note under them.
+        let withIssue = DevicesPageModel.make(snapshot: DeviceSnapshot(status: .available, devices: [device], message: diagnostic,
+                                                                       issue: .deviceUnreadable),
+                                              showsProgress: false, accessories: nil)
+        check(withIssue.status == nil && withIssue.devices.count == 1
+                && withIssue.issue == L10n.deviceIssue(.deviceUnreadable), "issue note under device cards (\(tag))")
+        let busy = DevicesPageModel.make(snapshot: DeviceSnapshot(status: .timedOut, message: diagnostic, issue: .readInProgress),
+                                         showsProgress: false, accessories: nil)
+        check(busy.issue == nil && busy.devices.isEmpty && busy.status?.detail == L10n.deviceIssue(.readInProgress),
+              "no duplicate note when the status block shows the issue (\(tag))")
+
+        // Never the CLI message, never an empty text, for any status and issue.
+        for readStatus in [DeviceReadStatus.available, .noDevice, .requiresUnlockAndTrust, .unavailable, .timedOut] {
+            for issue in [nil] + allIssues.map(Optional.some) {
+                let page = DevicesPageModel.make(snapshot: DeviceSnapshot(status: readStatus, message: diagnostic, issue: issue),
+                                                 showsProgress: false, accessories: nil)
+                let texts = [page.status?.title, page.status?.detail, page.issue].compactMap { $0 } + (page.status?.steps ?? [])
+                let name = "\(readStatus.rawValue)/\(issue?.rawValue ?? "nil") (\(tag))"
+                check(page.status != nil, "status block for \(name)")
+                check(!texts.contains { $0.contains(diagnostic) }, "message never shown \(name)")
+                check(texts.allSatisfy { !$0.isEmpty }, "no empty status text \(name)")
+            }
+        }
+    }
+
+    // Before the first read: progress only while one runs; nothing else.
+    check(DevicesPageModel.make(snapshot: nil, showsProgress: true, accessories: nil).isReading
+            && !DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: nil).isReading,
+          "progress before the first result only while reading")
+    check(DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: nil).status == nil, "no status before a read")
+
+    // A card: title from the product type, tiles only for read values.
+    L10n.language = .english
+    let full = ConnectedDeviceSnapshot(id: "1", productType: "iPhone16,1", productVersion: "18.1", kind: .iPhone,
+                                       batteryPercentage: 64, chargingState: .charging, externalPowerConnected: true,
+                                       temperatureCelsius: 30.5, cycleCount: 1234, designCapacityMAh: 4000,
+                                       fullChargeCapacityMAh: 3600)
+    let card = DevicesPageModel.device(full)
+    check(card.title != L10n.deviceKind(.iPhone) || DeviceNames.marketingName(productType: "iPhone16,1") == nil,
+          "a known product type gives the marketing name")
+    check(card.detail?.contains("iPhone16,1") == true && card.detail?.contains("18.1") == true, "detail line: model and OS")
+    check(card.percent == 64 && card.isCharging && card.state?.contains(L10n.chargingState(.charging)) == true
+            && card.state?.contains(L10n.externalPowerShort) == true, "charging state line")
+    check(card.tiles.map { $0.label } == [L10n.temperatureTile, L10n.cyclesTile, L10n.fullChargeTile, L10n.ofDesignTile],
+          "device tiles in order")
+    check(card.tiles.map { $0.value } == [.number("30.5", unit: "°C"), .number("1,234"), .number("3,600", unit: "mAh"),
+                                         .number("90.0", unit: "%")], "device tile values")
+    check(card.staleNote == nil, "a fresh card has no stale note")
+    let bare = DevicesPageModel.device(ConnectedDeviceSnapshot(id: "2", kind: .iPad, batteryPercentage: 140))
+    check(bare.tiles.isEmpty && bare.detail == nil && bare.title == L10n.deviceKind(.iPad) && bare.percent == 100
+            && !bare.isCharging, "a card with only kind and charge has no tiles; the percent is clamped")
+    let stale = DevicesPageModel.device(ConnectedDeviceSnapshot(id: "3", kind: .iPhone, batteryPercentage: 50,
+                                                                lastReadAt: Date(timeIntervalSince1970: 0),
+                                                                staleReason: .timedOut))
+    check(stale.staleNote == L10n.lastRead(MonitorFormat.clock(Date(timeIntervalSince1970: 0))), "a stale card says when it was read")
+    let neverRead = DevicesPageModel.device(ConnectedDeviceSnapshot(id: "4", kind: .iPhone, staleReason: .timedOut))
+    check(neverRead.staleNote == L10n.notRefreshed && neverRead.percent == nil, "a stale card without a time")
+
+    // Accessories: kind only (never a user-given name), unreadable parts dropped.
+    let accessories = [
+        AccessoryReading(id: "a", kind: "AirPods", parts: [.init(key: "left", percent: 80), .init(key: "R", percent: 120),
+                                                           .init(key: "case", percent: .nan)]),
+        AccessoryReading(id: "b", kind: "Keyboard", parts: []),
+        AccessoryReading(id: "c", kind: "Mouse", parts: [.init(key: "weird", percent: 14)]),
+    ]
+    let page = DevicesPageModel.make(snapshot: DeviceSnapshot(status: .noDevice, message: ""), showsProgress: false,
+                                     accessories: accessories)
+    check(page.accessories.map { $0.id } == ["a", "c"], "an accessory without a readable part is dropped")
+    check(page.accessories.first?.gauges == [DSGaugeReading(key: "L", percent: 80), DSGaugeReading(key: "R", percent: 100)],
+          "parts keyed L/R/C, clamped, NaN dropped")
+    check(page.accessories.last?.gauges == [DSGaugeReading(key: nil, percent: 14)] && page.accessories.last?.name == "Mouse",
+          "an unknown part key is no key")
+    check(DevicesPageModel.partKey("Case") == "C" && DevicesPageModel.partKey("l") == "L" && DevicesPageModel.partKey("x") == nil,
+          "part keys")
+    check(DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: accessories).accessories.count == 2,
+          "accessories show before any device read")
+    let connected = DevicesPageModel.make(snapshot: DeviceSnapshot(status: .available, devices: [full, device], message: ""),
+                                          showsProgress: false, accessories: nil)
+    check(connected.meta.first == .reading(nil, L10n.connectedCount(2)) && connected.meta.count == 2, "header: count and time")
+}
+
+// MARK: - Power
+
+@MainActor
+private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
+    let empty = MetricHistory(capacity: PowerStore.capacity)
+    let discharging = BatterySnapshot(
+        isPresent: true, percentage: 64, powerSource: "Battery Power", isCharging: false,
+        condition: "Normal", maximumCapacityMAh: 4300, designCapacityMAh: 4500, healthPercent: 95.6, cycleCount: 210,
+        temperatureCelsius: 31.2, voltageVolts: 12.48, amperageMA: -1500, powerWatts: -18.5, timeToEmptyMinutes: 85)
+    let charging = BatterySnapshot(isPresent: true, percentage: 40, powerSource: "AC Power", isCharging: true,
+                                   timeToFullChargeMinutes: 120, adapterWatts: 96)
+    let absent = BatterySnapshot(isPresent: false, availability: .absent)
+    let unreadable = BatterySnapshot(isPresent: false, availability: .unknown, readErrors: [.powerSourcesUnavailable])
+
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let tag = language.rawValue
+        func make(_ battery: BatterySnapshot, history: MetricHistory = empty, system: SystemPowerReading? = nil) -> PowerPage {
+            PowerPageModel.make(battery: battery, history: history, historyInterval: 5, systemPower: system)
+        }
+
+        // No battery: a statement, and the power flow only when there is something to draw.
+        let desktop = make(absent)
+        check(desktop.statement == PowerPage.Statement(title: L10n.batteryAbsentTitle, message: L10n.batteryAbsentMessage)
+                && desktop.charge == nil && desktop.flow == nil && desktop.health == nil && desktop.electrical.isEmpty,
+              "absent battery: statement only (\(tag))")
+        let desktopFlow = make(absent, system: SystemPowerReading(systemWatts: 21, updatedAt: Date())).flow
+        check(desktopFlow?.systemWatts == 21 && desktopFlow?.batteryWatts == nil && desktopFlow?.meta.count == 1,
+              "absent battery with a system power reading draws the flow (\(tag))")
+        let unknown = make(unreadable)
+        check(unknown.statement?.title == L10n.batteryUnknownTitle && unknown.flow == nil && unknown.notes.isEmpty,
+              "unreadable battery: its own statement (\(tag))")
+        check(L10n.batteryAbsentMessage != L10n.batteryUnknownMessage, "absent and unknown explain differently (\(tag))")
+
+        // Discharging.
+        let onBattery = make(discharging)
+        check(onBattery.statement == nil && onBattery.charge?.percent == 64 && onBattery.charge?.isCharging == false,
+              "charge section (\(tag))")
+        check(onBattery.charge?.meta == [DSMetaItem(values: [.init(text: L10n.batteryOnBattery, strong: true)]),
+                                         .reading(nil, L10n.timeLeft("1:25"))], "time left while discharging (\(tag))")
+        check(onBattery.flow?.onBattery == true && onBattery.flow?.adapterMaxWatts == nil && onBattery.flow?.batteryWatts == -18.5,
+              "power flow on battery (\(tag))")
+        check(onBattery.electrical.map { $0.label } == [L10n.temperatureTile, L10n.voltageTile, L10n.currentTile, L10n.powerTile]
+                && onBattery.electrical[0].value == .number("31.2", unit: "°C")
+                && onBattery.electrical[1].value == .number("12.48", unit: "V") && onBattery.electricalMeta.count == 1,
+              "four electrical tiles (\(tag))")
+        check(onBattery.notes == [L10n.batteryPowerFootnote + L10n.sentenceGap + L10n.capacityRatioFootnote],
+              "both footnotes in one note (\(tag))")
+        check(onBattery.health?.ratio == 95.6 && onBattery.health?.tiles.map { $0.label }
+                == [L10n.cyclesTile, L10n.fullChargeTile, L10n.designTile], "health tiles, reported maximum hidden when nil (\(tag))")
+        check(onBattery.health?.meta.last == .reading(L10n.conditionKey, "Normal"), "an unknown condition passes through (\(tag))")
+        check(onBattery.history == nil, "no history chart without samples (\(tag))")
+
+        // Charging from a 96 W adapter.
+        let plugged = make(charging)
+        check(plugged.charge?.meta.last == .reading(nil, L10n.toFull("2:00")) && plugged.charge?.isCharging == true,
+              "time to full while charging (\(tag))")
+        check(plugged.flow?.adapterMaxWatts == 96 && plugged.flow?.onBattery == false, "adapter in the power flow (\(tag))")
+        check(plugged.electrical.isEmpty && plugged.electricalMeta.isEmpty && plugged.notes.isEmpty && plugged.health == nil,
+              "nothing read, nothing shown (\(tag))")
+        let partial = make(BatterySnapshot(isPresent: true, percentage: 50, readErrors: [.registryUnavailable]))
+        check(partial.notes.first == L10n.batteryPartialReadWarning, "a partial read is called out (\(tag))")
+    }
+
+    // History: the chart appears with the first sample; its axis spans the window.
+    L10n.language = .english
+    var history = MetricHistory(capacity: PowerStore.capacity)
+    history.record(-12, at: Date())
+    let withHistory = PowerPageModel.make(battery: PowerFixtureBattery.discharging, history: history, historyInterval: 5,
+                                          systemPower: nil)
+    check(withHistory.history?.samples.count == 1 && withHistory.history?.axis.labels.count == 3, "history with three axis labels")
+    check(PowerPageModel.windowMinutes(60, 5) == 5 && PowerPageModel.windowMinutes(60, 10) == 10
+            && PowerPageModel.windowMinutes(1, 1) == 1, "the window follows capacity and interval")
+    check(PowerPageModel.timeAxis(capacity: 60, interval: 5).labels.last == DSStrings.axisNow, "the axis ends at now")
+    var gaps = MetricHistory(capacity: 4)
+    gaps.record(nil, at: Date())
+    check(PowerPageModel.make(battery: PowerFixtureBattery.discharging, history: gaps, historyInterval: 5, systemPower: nil)
+            .history == nil, "a history of gaps draws nothing")
+
+    // Condition: known strings translated, anything else passes through.
+    let knownConditions: [(String, String)] = [("Good", "良好"), ("Fair", "一般"), ("Poor", "较差"),
+                                               ("Check Battery", "检查电池"), ("Permanent Failure", "永久故障")]
+    for (raw, chinese) in knownConditions {
+        L10n.language = .english
+        check(L10n.batteryConditionValue(raw) == raw, "en condition \(raw) shown as is")
+        L10n.language = .simplifiedChinese
+        check(L10n.batteryConditionValue(raw) == chinese, "zh condition \(raw) translated")
+    }
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        for raw in ["Normal", "Service Recommended", "good", ""] {
+            check(L10n.batteryConditionValue(raw) == raw, "unknown condition '\(raw)' passes through (\(language.rawValue))")
+        }
+    }
+
+    // The fixture fills every section.
+    L10n.language = .english
+    let fixture = PowerPageModel.make(battery: PreviewFixtures.battery, history: PreviewFixtures.powerHistory,
+                                      historyInterval: 5, systemPower: PreviewFixtures.extras.systemPower)
+    check(fixture.charge != nil && fixture.flow?.adapterMaxWatts == 67 && fixture.flow?.systemWatts == 14.2
+            && fixture.history != nil && fixture.health?.tiles.count == 4 && fixture.electrical.count == 4,
+          "fixture power page is complete")
+}
+
+/// A discharging battery for the history checks.
+private enum PowerFixtureBattery {
+    static let discharging = BatterySnapshot(isPresent: true, percentage: 64, powerSource: "Battery Power", isCharging: false,
+                                             powerWatts: -12)
+}
+
+// MARK: - System
+
+@MainActor
+private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
+    L10n.language = .english
+    let none = ExtraReadings.none
+    check(SystemPageModel.make(snapshot: nil, carried: .none, history: SystemHistory(), processes: nil, extras: none) == .empty,
+          "no snapshot: an empty page")
+
+    // The first snapshot of a session has no CPU usage; nothing is invented.
+    let first = makeSystemSnapshot(at: 1, usage: nil)
+    let firstPage = SystemPageModel.make(snapshot: first, carried: .none, history: SystemHistory(), processes: nil, extras: none)
+    check(firstPage.cpu != nil && firstPage.cpu?.value == nil, "first frame: CPU section without a usage value")
+    let carriedPage = SystemPageModel.make(snapshot: first, carried: DeltaValues(cpuUsagePercent: 41.5), history: SystemHistory(),
+                                           processes: nil, extras: none)
+    check(carriedPage.cpu?.value == "42", "a carried value fills the first frame")
+
+    // Load: only the windows that were read, the first one strong.
+    check(firstPage.cpu?.load == DSMetaItem(key: L10n.loadKey(windows: ["1", "15"]),
+                                            values: [.init(text: "1.50", strong: true), .init(text: "0.80")]),
+          "load shows the sampled windows only")
+    let noLoad = SystemPageModel.cpu(CPUStats(logicalCoreCount: 8, physicalCoreCount: 8, usagePercent: 3, loadAverage1: nil,
+                                              loadAverage5: nil, loadAverage15: nil),
+                                     displayed: .none, history: SystemHistory(), processes: nil)
+    check(noLoad?.load == nil && noLoad?.hasCores == false && noLoad?.hasHeat == false, "no load and no cores: both hidden")
+
+    // Memory: unknown pressure hidden.
+    check(SystemPageModel.pressureItem(.unknown) == nil && SystemPageModel.pressureItem(.normal) != nil, "unknown pressure hidden")
+    check(SystemPageModel.pressureLevel(.critical) == 3, "pressure levels")
+
+    // Disk: the startup volume first, at most three, the rest counted.
+    func volume(_ name: String, root: Bool = false, total: UInt64 = 100 * gib, available: UInt64 = 40 * gib) -> VolumeStats {
+        VolumeStats(name: name, fileSystem: "apfs", totalBytes: total, freeBytes: available, availableBytes: available,
+                    isRoot: root, isRemovable: !root)
+    }
+    var many = makeSystemSnapshot(at: 2, usage: 5)
+    many = SystemSnapshot(timestamp: many.timestamp, cpu: many.cpu, gpu: many.gpu, memory: many.memory, disk: many.disk,
+                          network: many.network, thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: 60,
+                          limitations: [],
+                          volumes: [volume("Backup"), volume("Macintosh HD", root: true), volume("Card"), volume("Stick"),
+                                    volume("Full", available: 200 * gib)])
+    let disk = SystemPageModel.disk(many)
+    check(disk?.volumes.map { $0.name } == ["Macintosh HD", "Backup", "Card"] && disk?.moreVolumes == 2,
+          "root volume first, three shown, the rest counted")
+    check(disk?.value == "60%" && disk?.volumes.first?.usage == "60.0 / 100 GB", "disk value is the startup volume's use")
+    let saturated = SystemPageModel.disk(SystemSnapshot(timestamp: Date(), cpu: nil, gpu: nil, memory: nil, disk: nil, network: nil,
+                                                        thermalState: .unknown, isLowPowerModeEnabled: false, uptimeSeconds: 0,
+                                                        limitations: [], volumes: [volume("Odd", root: true, available: 200 * gib)]))
+    check(saturated?.volumes.first?.usedFraction == 0, "available beyond total saturates at no use")
+    let fallback = SystemPageModel.disk(makeSystemSnapshot(at: 3, usage: 1))
+    check(fallback?.volumes.first?.name == L10n.rootVolume && fallback?.volumes.count == 1, "without volumes the disk totals stand in")
+
+    // Network: totals only without a Wi-Fi link reading.
+    let wifiSnapshot = PreviewFixtures.system
+    let linked = SystemPageModel.network(wifiSnapshot.network, displayed: .none, history: SystemHistory(),
+                                         wifi: WiFiLinkReading(rssiDBm: -52, transmitRateMbps: 866, channel: 149))
+    check(linked?.meta.first == .note("Wi-Fi · en0") && linked?.meta.contains { $0.key == L10n.totalKey } == false
+            && linked?.meta.count == 4, "Wi-Fi link data replaces the totals")
+    let unlinked = SystemPageModel.network(wifiSnapshot.network, displayed: .none, history: SystemHistory(), wifi: nil)
+    check(unlinked?.meta.last?.key == L10n.totalKey, "totals without link data")
+    check(SystemPageModel.wifiItems(WiFiLinkReading(rssiDBm: nil, transmitRateMbps: .nan, channel: nil)).isEmpty,
+          "unread link values are hidden")
+
+    // Tiles: thermal, temperatures, low power, uptime; unknown and invalid values hidden.
+    let tiles = SystemPageModel.tiles(PreviewFixtures.system, temperatures: PreviewFixtures.extras.temperatures)
+    check(tiles.map { $0.label } == [L10n.thermalTile, L10n.socTemperatureTile, L10n.ssdTemperatureTile, L10n.lowPowerTile,
+                                     L10n.uptimeTile], "fixture: five tiles in order")
+    let bareTiles = SystemPageModel.tiles(SystemSnapshot(timestamp: Date(), cpu: nil, gpu: nil, memory: nil, disk: nil,
+                                                         network: nil, thermalState: .unknown, isLowPowerModeEnabled: true,
+                                                         uptimeSeconds: .nan, limitations: []), temperatures: nil)
+    check(bareTiles == [DSTile(label: L10n.lowPowerTile, value: .word(L10n.onOff(true)))],
+          "unknown thermal and invalid uptime give no tile")
+    let parts = MonitorFormat.uptimeParts(3 * 86_400 + 4 * 3600 + 12 * 60)?.map { $0.text }.joined()
+    check(parts == "3d 04h 12m", "uptime with days")
+    check(MonitorFormat.uptimeParts(59 * 60)?.map { $0.text }.joined() == "0h 59m" && MonitorFormat.uptimeParts(-1) == nil,
+          "uptime without days; negative is invalid")
+
+    // GPU: nothing read, nothing shown.
+    check(SystemPageModel.gpu(GPUStats(name: nil, utilizationPercent: nil), history: SystemHistory()) == nil, "empty GPU hidden")
+    let named = SystemPageModel.gpu(GPUStats(name: "Apple M2", utilizationPercent: nil, coreCount: 10), history: SystemHistory())
+    check(named?.value == nil && named?.showsMatrix == false && named?.caption == "Apple M2 · " + L10n.gpuCores(10),
+          "GPU without utilisation keeps its caption")
+
+    // Cell rates: two significant digits below 10.
+    check(MonitorFormat.cellRate(3_100_000)?.hasPrefix("3.") == true && MonitorFormat.cellRate(3_100_000)?.count ?? 99 <= 8,
+          "small rates fit the half column")
+    check(MonitorFormat.cellRate(.nan) == nil, "invalid rate hidden")
+
+    // The fixture fills every section.
+    let fixture = SystemPageModel.make(snapshot: PreviewFixtures.system, carried: .none, history: PreviewFixtures.history,
+                                       processes: PreviewFixtures.processes, extras: PreviewFixtures.extras)
+    check(fixture.cpu?.value == "23" && fixture.cpu?.hasCores == true && fixture.cpu?.hasHeat == true
+            && fixture.cpu?.top.count == 3, "fixture CPU with cores, heat map and top processes")
+    check(fixture.memory?.composition != nil && fixture.memory?.top.count == 3 && fixture.memory?.meta.count == 2,
+          "fixture memory")
+    check(fixture.network != nil && fixture.gpu?.showsMatrix == true && fixture.disk?.read != nil && fixture.tiles.count == 5,
+          "fixture network, GPU, disk and tiles")
+}
+
+// MARK: - Memory
+
+@MainActor
+private func runMemoryPageChecks(_ check: (Bool, String) -> Void) {
+    L10n.language = .english
+    let apps = MemoryPageModel.apps(PreviewFixtures.processes)
+    let safari = apps.first { $0.name == "Safari" }
+    check(safari?.processCount == 14 && safari?.groups.map { $0.name } == ["Safari Web Content", "Safari Networking", "Safari"]
+            && safari?.groups.first?.count == 12, "processes of one name fold into one group")
+    check(apps.first { $0.name == "Music" }?.groups.isEmpty == true, "a single-process app has nothing to disclose")
+    let terminal = apps.first { $0.name == "Terminal" }
+    check(terminal?.groups.map { $0.count } == [1, 2] && terminal?.groups.last?.memoryBytes == Double(100 * mib),
+          "two zsh processes: one group of two")
+
+    // Treemap: the twelve largest and an "other" tile for the rest.
+    check(MemoryPageModel.treemapItems(apps).count == 12 && !MemoryPageModel.treemapItems(apps).contains { $0.isOther },
+          "twelve apps: no other tile")
+    let thirteen = apps + [DSProcessApp(id: "extra", name: "Extra", processCount: 1, cpuPercent: 0, memoryBytes: 1, groups: [])]
+    let items = MemoryPageModel.treemapItems(thirteen)
+    check(items.count == 13 && items.last?.isOther == true && items.last?.bytes == 1, "thirteen apps: the smallest goes to other")
+
+    // Header and activity: zero rates hidden, compression ratio first.
+    let fixture = MemoryPageModel.make(snapshot: PreviewFixtures.system, history: PreviewFixtures.history,
+                                       processes: PreviewFixtures.processes)
+    check(fixture.header?.meta.count == 2 && fixture.header?.activity.first?.key == L10n.compressionKey,
+          "header: pressure and swap; the activity line starts with compression")
+    check(fixture.header?.activity.count == 3, "activity: compression, swap in, page in (zero rates hidden)")
+    check(fixture.unreadableCount == 328 && fixture.apps.count == 12 && fixture.readableBytes != nil, "fixture process data")
+    let quiet = MemoryActivity(pageInsPerSecond: 0, pageOutsPerSecond: 0, swapInsPerSecond: 0, swapOutsPerSecond: 0,
+                               compressionsPerSecond: 0, decompressionsPerSecond: 0, intervalSeconds: 2)
+    check(MemoryPageModel.activity(quiet).isEmpty && MemoryPageModel.activity(nil).isEmpty, "a quiet system has no activity line")
+    check(MemoryPageModel.make(snapshot: nil, history: SystemHistory(), processes: nil) == .empty, "nothing read: an empty page")
+}
+
+// MARK: - Chrome
+
+@MainActor
+private func runChromeChecks(_ check: (Bool, String) -> Void) {
+    L10n.language = .english
+    let battery = BatterySnapshot(isPresent: true, percentage: 82)
+    let devices = DeviceSnapshot(status: .available, devices: [ConnectedDeviceSnapshot(id: "0", kind: .iPhone)], message: "")
+    let values = PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: 23.4, memoryUsed: 6), carried: .none,
+                                            battery: battery, devices: devices)
+    check(values == PanelTabValues(cpuPercent: 23, memoryPercent: 75, batteryPercent: 82, deviceCount: 1), "tab values")
+    check(MonitorPage.allCases.map { values.value(for: $0) } == ["23%", "75%", "82%", "1"], "tab value text")
+    let blank = PanelChromeModel.tabValues(system: nil, carried: .none, battery: BatterySnapshot(isPresent: false, availability: .absent),
+                                           devices: DeviceSnapshot(status: .timedOut, message: ""))
+    check(blank == PanelTabValues(), "no reading, no tab value")
+    check(PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: nil), carried: DeltaValues(cpuUsagePercent: 9),
+                                     battery: nil, devices: DeviceSnapshot(status: .noDevice, message: "")).deviceCount == 0
+            && PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: nil), carried: DeltaValues(cpuUsagePercent: 9),
+                                          battery: nil, devices: nil).cpuPercent == 9,
+          "carried CPU value and a zero device count")
+    let tabs = PanelChromeModel.tabs(values)
+    check(tabs.map { $0.id } == [0, 1, 2, 3] && tabs.map { $0.label } == ["System", "Memory", "Power", "Devices"]
+            && tabs[2].value == "82%", "four tabs with live values")
+
+    check(MonitorPage(argument: "battery") == .power && MonitorPage(argument: "power") == .power
+            && MonitorPage(argument: "nope") == nil, "the old page name is an alias")
+    check(MonitorPage.at(index: 0) == .system && MonitorPage.at(index: 3) == .devices && MonitorPage.at(index: 4) == nil
+            && MonitorPage.allCases.allSatisfy { MonitorPage.at(index: $0.index) == $0 }, "tab positions for ⌘1…⌘4")
+
+    let apple = MachineFacts(performanceCores: 4, efficiencyCores: 4, logicalCores: 8, memoryBytes: 8 * gib)
+    let intel = MachineFacts(performanceCores: nil, efficiencyCores: nil, logicalCores: 12, memoryBytes: nil)
+    check(PanelChromeModel.coreSummary(apple) == "4P+4E" && PanelChromeModel.coreSummary(intel) == L10n.coreCount(12)
+            && PanelChromeModel.coreSummary(MachineFacts()) == nil, "core summary")
+    check(PanelChromeModel.chip(facts: apple, host: HostSummary(chipName: "Apple M2")) == "Apple M2 · 4P+4E · 8 GB"
+            && PanelChromeModel.chip(facts: MachineFacts(), host: nil) == nil, "chip line")
+    check(PanelChromeModel.copySummary(facts: apple, host: HostSummary(chipName: "X", copyText: "exact")) == "exact"
+            && PanelChromeModel.copySummary(facts: apple, host: nil, osVersion: "15.1") == "4P+4E · 8 GB · macOS 15.1",
+          "copy summary")
+    check(PanelChromeModel.liveState(interval: 2) == "live · 2 s" && PanelChromeModel.liveState(interval: nil) == "paused",
+          "live state")
+    check(PanelChromeModel.liveInterval(page: .memory, lowPower: false, hasBattery: false, deviceIssue: nil) == 2
+            && PanelChromeModel.liveInterval(page: .power, lowPower: true, hasBattery: true, deviceIssue: nil) == 10
+            && PanelChromeModel.liveInterval(page: .power, lowPower: false, hasBattery: false, deviceIssue: nil) == nil
+            && PanelChromeModel.liveInterval(page: .devices, lowPower: false, hasBattery: false, deviceIssue: nil) == 30,
+          "live interval per tab")
+}
+
+// MARK: - Panel state
+
+@MainActor
+private func runPanelStateChecks(_ check: (Bool, String) -> Void) {
+    var copied: [String] = []
+    let ui = PanelUIState(pasteboard: { copied.append($0) })
+    ui.copy("")
+    check(copied.isEmpty && ui.copied == nil, "nothing to copy, nothing copied")
+    ui.copy("CPU 23%")
+    check(copied == ["CPU 23%"] && ui.copied == "CPU 23%", "copy writes the pasteboard and shows feedback")
+    check(pumpMainRunLoop(timeout: PanelUIState.feedbackDuration + 2) { ui.copied == nil }, "the feedback clears by itself")
+    ui.setPinned(true)
+    check(ui.pinned, "pin")
+
+    let hover = ChartHoverState()
+    var hoverChanges = 0
+    let observer = hover.objectWillChange.sink { hoverChanges += 1 }
+    let reading = DSChartReading(index: 3, samplesAgo: 2, values: [12])
+    hover.set(.cpu, reading)
+    hover.set(.cpu, reading)
+    check(hover.reading(.cpu) == reading && hover.reading(.network) == nil && hoverChanges == 1,
+          "a hover read-out per chart, published only on change")
+    hover.set(.cpu, nil)
+    check(hover.reading(.cpu) == nil, "leaving the chart clears its read-out")
+    observer.cancel()
+
+    // Frozen order: frozen while the pointer is over the table, released on exit or after the limit.
+    let apps = MemoryPageModel.apps(PreviewFixtures.processes)
+    let state = MemoryPageState(freezeLimit: 0.05)
+    state.tableHover(true, apps: apps)
+    check(state.list.isFrozen, "hovering the table freezes the order")
+    state.tableHover(false, apps: apps)
+    check(!state.list.isFrozen && state.hoveredID == nil, "leaving the table releases it")
+    state.tableHover(true, apps: apps)
+    check(pumpMainRunLoop(timeout: 2) { !state.list.isFrozen }, "the order is released after the limit")
+    check(MemoryPageState.freezeLimit == 6, "the limit is six seconds")
+    state.setMode(.map)
+    check(state.mode == .map, "list or map")
+
+    // Keyboard selection walks the app rows only.
+    let rows = DSProcessList.content(apps: apps, state: state.list).rows
+    state.moveSelection(by: 1, rows: rows)
+    check(state.selectedID == rows.first?.id, "the first step selects the first app")
+    state.moveSelection(by: -1, rows: rows)
+    check(state.selectedID == rows.first?.id, "selection stops at the top")
+    state.moveSelection(by: 1, rows: rows)
+    check(state.selectedID == rows.dropFirst().first?.id, "down moves to the next app")
+    state.setSelectedExpanded(true)
+    check(state.list.expanded.contains(rows[1].id), "right arrow expands the selected app")
+    state.setSelectedExpanded(false)
+    check(!state.list.expanded.contains(rows[1].id), "left arrow collapses it")
+
+    // Suspension: any of the four reasons suspends; each clears on its own.
+    var suspension = PanelSuspension()
+    check(!suspension.isSuspended, "awake and unlocked")
+    let pairs: [(PanelSuspension.Event, PanelSuspension.Event)] = [(.willSleep, .didWake), (.screensDidSleep, .screensDidWake),
+                                                                   (.screenLocked, .screenUnlocked),
+                                                                   (.sessionResigned, .sessionBecameActive)]
+    for (start, end) in pairs {
+        suspension.apply(start)
+        check(suspension.isSuspended, "\(start) suspends")
+        suspension.apply(end)
+        check(!suspension.isSuspended, "\(end) resumes")
+    }
+    suspension.apply(.screenLocked)
+    suspension.apply(.screensDidSleep)
+    suspension.apply(.screensDidWake)
+    check(suspension.isSuspended, "a locked screen stays suspended after the display wakes")
+    suspension.apply(.screenUnlocked)
+    check(!suspension.isSuspended, "unlocking resumes")
+}

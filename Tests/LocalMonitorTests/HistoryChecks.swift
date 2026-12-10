@@ -76,7 +76,8 @@ func runRingBufferChecks(_ check: (Bool, String) -> Void) {
 func runSystemHistoryChecks(_ check: (Bool, String) -> Void) {
     var history = SystemHistory()
     check(SystemHistory.defaultCapacity == 60 && history.cpuUsagePercent.capacity == 60
-            && history.memoryUsedFraction.capacity == 60 && history.gpuUtilizationPercent.capacity == 60
+            && history.memoryUsedBytes.capacity == 60 && history.gpuUtilizationPercent.capacity == 60
+            && history.coreUsagePercent.capacity == 60 && history.diskReadBytesPerSecond.capacity == 60
             && history.networkDownloadBytesPerSecond.capacity == 60 && history.networkUploadBytesPerSecond.capacity == 60,
           "every trace holds 60 samples by default")
     check(history.cpuUsagePercent.isEmpty && history.networkUploadBytesPerSecond.isEmpty, "history starts empty")
@@ -88,18 +89,18 @@ func runSystemHistoryChecks(_ check: (Bool, String) -> Void) {
     check(history.networkDownloadBytesPerSecond.last?.value == nil && history.networkUploadBytesPerSecond.last?.value == nil,
           "missing network rates are gaps")
     check(history.gpuUtilizationPercent.last?.value == nil, "missing GPU utilization is a gap")
-    check(history.memoryUsedFraction.last?.value == 0.5, "memory fraction is used / total")
+    check(history.memoryUsedBytes.last?.value == 4, "memory trace records used bytes")
 
     history.append(makeSystemSnapshot(at: 12, usage: 37.5, download: 2048, upload: 512, memoryUsed: 6, gpu: 12))
     check(history.cpuUsagePercent.map { $0.value } == [nil, 37.5], "CPU trace in order")
     check(history.networkDownloadBytesPerSecond.last?.value == 2048 && history.networkUploadBytesPerSecond.last?.value == 512,
           "network traces record bytes per second")
-    check(history.gpuUtilizationPercent.last?.value == 12 && history.memoryUsedFraction.last?.value == 0.75, "GPU and memory traces")
+    check(history.gpuUtilizationPercent.last?.value == 12 && history.memoryUsedBytes.last?.value == 6, "GPU and memory traces")
     check(history.cpuUsagePercent.last?.timestamp == Date(timeIntervalSince1970: 12), "samples carry the snapshot's timestamp")
 
     // Whole groups missing, a zero total and non-finite values are gaps too; a real zero is a value.
     history.append(makeSystemSnapshot(at: 14, usage: nil, memoryUsed: nil, hasCPU: false, hasNetwork: false))
-    check(history.cpuUsagePercent.last?.value == nil && history.memoryUsedFraction.last?.value == nil
+    check(history.cpuUsagePercent.last?.value == nil && history.memoryUsedBytes.last?.value == nil
             && history.networkDownloadBytesPerSecond.last?.value == nil, "a group that was not read is a gap")
     history.append(makeSystemSnapshot(at: 16, usage: Double.nan, download: Double.infinity, upload: 0))
     check(history.cpuUsagePercent.last?.value == nil && history.networkDownloadBytesPerSecond.last?.value == nil,
@@ -110,16 +111,32 @@ func runSystemHistoryChecks(_ check: (Bool, String) -> Void) {
         memory: MemoryStats(totalBytes: 0, usedBytes: 0, availableBytes: 0, compressedBytes: 0, swapUsedBytes: nil, pressure: .unknown),
         disk: nil, network: nil, thermalState: .unknown, isLowPowerModeEnabled: false, uptimeSeconds: 18, limitations: [])
     history.append(noMemoryTotal)
-    check(history.memoryUsedFraction.last?.value == nil && history.gpuUtilizationPercent.last?.value == nil,
-          "zero total memory and no GPU are gaps")
-    let counts = [history.cpuUsagePercent.count, history.memoryUsedFraction.count, history.gpuUtilizationPercent.count,
+    check(history.memoryUsedBytes.last?.value == 0 && history.gpuUtilizationPercent.last?.value == nil,
+          "a reading of zero bytes is a value; no GPU is a gap")
+    let counts = [history.cpuUsagePercent.count, history.memoryUsedBytes.count, history.coreUsagePercent.count, history.gpuUtilizationPercent.count,
                   history.networkDownloadBytesPerSecond.count, history.networkUploadBytesPerSecond.count]
-    check(counts == [5, 5, 5, 5, 5], "every trace gets one sample per snapshot, so they stay aligned")
+    check(counts == [5, 5, 5, 5, 5, 5], "every trace gets one sample per snapshot, so they stay aligned")
+
+    // Per-core loads, in core order; a session gap is a gap in every trace.
+    var cores = SystemHistory(capacity: 4)
+    let coreSnapshot = SystemSnapshot(
+        timestamp: Date(timeIntervalSince1970: 1),
+        cpu: CPUStats(logicalCoreCount: 2, physicalCoreCount: 2, usagePercent: 10, loadAverage1: nil, loadAverage5: nil,
+                      loadAverage15: nil, cores: [CPUCoreStats(index: 1, kind: .efficiency, usagePercent: 5),
+                                                  CPUCoreStats(index: 0, kind: .performance, usagePercent: .nan)]),
+        gpu: nil, memory: nil, disk: nil, network: nil, thermalState: .nominal, isLowPowerModeEnabled: false,
+        uptimeSeconds: 1, limitations: [])
+    cores.append(coreSnapshot)
+    cores.appendGap(at: Date(timeIntervalSince1970: 2))
+    cores.append(coreSnapshot)
+    check(cores.coreHistory(0) == [nil, nil, nil] && cores.coreHistory(1) == [5, nil, 5] && cores.coreHistory(7) == [nil, nil, nil],
+          "per-core traces in index order, NaN and gaps as nil, unknown cores empty")
+    check(cores.cpuUsagePercent.values == [10, nil, 10] && cores.memoryUsedBytes.values == [nil, nil, nil], "a gap in every trace")
 
     // Bounded: only the most recent samples are kept.
     var small = SystemHistory(capacity: 3)
     for index in 0..<10 { small.append(makeSystemSnapshot(at: Double(index), usage: Double(index))) }
-    check(small.cpuUsagePercent.map { $0.value } == [7, 8, 9] && small.memoryUsedFraction.count == 3,
+    check(small.cpuUsagePercent.map { $0.value } == [7, 8, 9] && small.memoryUsedBytes.count == 3,
           "history keeps the newest samples up to its capacity")
     var full = SystemHistory()
     for index in 0..<200 { full.append(makeSystemSnapshot(at: Double(index), usage: Double(index % 100))) }
@@ -127,7 +144,7 @@ func runSystemHistoryChecks(_ check: (Bool, String) -> Void) {
           "default history is bounded at 60 samples")
 
     small.removeAll()
-    check(small.cpuUsagePercent.isEmpty && small.memoryUsedFraction.isEmpty && small.gpuUtilizationPercent.isEmpty
+    check(small.cpuUsagePercent.isEmpty && small.memoryUsedBytes.isEmpty && small.coreUsagePercent.isEmpty && small.gpuUtilizationPercent.isEmpty
             && small.networkDownloadBytesPerSecond.isEmpty && small.networkUploadBytesPerSecond.isEmpty
             && small == SystemHistory(capacity: 3), "removeAll clears every trace")
 }

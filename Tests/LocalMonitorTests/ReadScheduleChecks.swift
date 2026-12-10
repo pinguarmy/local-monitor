@@ -54,7 +54,7 @@ func runSystemReadScheduleChecks(_ check: (Bool, String) -> Void) {
         // The snapshot's timestamp is the read's number. Reads 1 and 6 are the first ones after
         // a baseline reset in the script below, so they have no deltas.
         return makeSystemSnapshot(at: Double(count), usage: count == 1 || count == 6 ? nil : Double(count))
-    })
+    }, processRead: { emptyProcesses() }, usesDeviceMonitor: false)
     var published: [Double] = []
     let observer = monitor.systemStore.$snapshot.dropFirst().sink { snapshot in
         if let snapshot { published.append(snapshot.timestamp.timeIntervalSince1970) }
@@ -129,8 +129,8 @@ func runLoadSamplerEarlyReadChecks(_ check: (Bool, String) -> Void) {
         return SystemLoadSample(timestamp: Date(), cpuUsagePercent: usage, memoryUsedBytes: 500, memoryTotalBytes: 1000)
     })
     var delivered: [Int?] = []
-    let observer = sampler.$sample.dropFirst().sink { sample in
-        delivered.append(StatusItemPresentation.displayedPercent(metric: .cpu, load: sample))
+    let observer = sampler.$reading.dropFirst().compactMap { $0 }.sink { reading in
+        delivered.append(reading.cpuPercent)
     }
     let started = ProcessInfo.processInfo.systemUptime
     sampler.update(metric: .cpu)

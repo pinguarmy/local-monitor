@@ -1,16 +1,39 @@
 import Foundation
 import DeviceCore
 
-/// Every periodic read in the app, as pure rules. Panel timers run only while the panel is
-/// visible on their tab and the Mac is awake; the menu bar timer runs only for a metric that
-/// needs it. Nil means no timer.
+/// Every periodic read in the app, as pure rules. Panel reads run only while the panel is
+/// really visible on their tab (`PanelSuspension` says when it is not, whatever the popover
+/// thinks); the menu bar reads run only for a metric that needs them. Nil means no timer.
 enum SamplingPolicy {
-    /// Real-time system metrics are sampled only while the panel is visible,
-    /// the system page is shown, and the machine is not sleeping.
-    /// Low Power Mode widens the interval from 2 s to 5 s. Otherwise: no timer.
+    /// The system reader feeds the System and Memory tabs: every 2 s while one of them is
+    /// visible, 5 s in Low Power Mode. Otherwise: no timer.
     static func systemInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
-        guard panelVisible, page == .system, !isSleeping else { return nil }
+        guard panelVisible, page == .system || page == .memory, !isSleeping else { return nil }
         return lowPower ? 5 : 2
+    }
+
+    /// The spacing of the samples in the System and Memory charts right now (hover read-outs).
+    static var systemSampleInterval: TimeInterval {
+        systemInterval(panelVisible: true, page: .system, isSleeping: false,
+                       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) ?? 2
+    }
+
+    /// The process list rides on the system timer instead of a timer of its own: a read on
+    /// every system tick while the Memory tab is visible (its table and map), on every third
+    /// while the System tab is (its two "Top" lines). Nil: no process reads on this tab.
+    static func processTickDivisor(page: MonitorPage) -> Int? {
+        switch page {
+        case .memory: return 1
+        case .system: return 3
+        case .power, .devices: return nil
+        }
+    }
+
+    /// Whether the tick with this number (1 for the first regular tick of a session) also reads
+    /// the process list.
+    static func readsProcesses(onTick tick: Int, page: MonitorPage) -> Bool {
+        guard let divisor = processTickDivisor(page: page), tick > 0 else { return false }
+        return tick % divisor == 0
     }
 
     /// The shortest window a CPU percentage or a network rate is measured over. A quarter of a
@@ -33,8 +56,8 @@ enum SamplingPolicy {
     /// launch, or at the click that opens the panel, so it mostly measures this app's own
     /// burst: on an M2 at 1 to 2 % load the menu bar showed 16 to 27 % from it. The second, at
     /// `settledReadDelay`, replaces that number with one measured over the 0.75 s after the
-    /// burst. Without it the inflated value would stay until the first regular tick (1.75 s
-    /// later on the System tab, 2.75 s in the menu bar, twice that in Low Power Mode).
+    /// burst. It also gives the process list its first CPU values (the first process read of a
+    /// session is its baseline).
     ///
     /// Only delays shorter than the interval are returned; empty when there is no timer.
     static func earlyReadDelays(interval: TimeInterval?) -> [TimeInterval] {
@@ -56,30 +79,49 @@ enum SamplingPolicy {
         return max(0, minimumDeltaWindow - max(0, elapsed))
     }
 
-    /// The Mac battery is re-read while the panel is visible on the Battery tab and the Mac is
-    /// awake, so power, current, temperature and time remaining do not go stale: every 5 s,
-    /// 10 s in Low Power Mode. A Mac without a battery has nothing to refresh. Power events,
-    /// wake, panel open and manual refresh still update it in addition to this timer.
+    /// The Mac battery is re-read while the panel is visible on the Power tab, so power,
+    /// current, temperature and the battery power history stay current: every 5 s, 10 s in
+    /// Low Power Mode. A Mac without a battery has nothing to refresh. Power events, wake,
+    /// panel open and manual refresh still update it in addition to this timer.
     static func batteryInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool,
                                 hasBattery: Bool) -> TimeInterval? {
-        guard panelVisible, page == .battery, !isSleeping, hasBattery else { return nil }
+        guard panelVisible, page == .power, !isSleeping, hasBattery else { return nil }
         return lowPower ? 10 : 5
     }
 
-    /// Connected devices are re-read silently every 10 s while the panel is visible on the
-    /// Devices tab and the Mac is awake, so plugging or unplugging shows up without Refresh.
-    /// Never in Low Power Mode, and never after a failed notification cleanup, which needs an
-    /// app restart. Opening the tab and manual refresh still read in addition to this timer.
-    static func deviceInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool,
-                               lastIssue: DeviceReadIssue?) -> TimeInterval? {
-        guard panelVisible, page == .devices, !isSleeping, !lowPower,
-              lastIssue != .notificationCleanupFailed else { return nil }
-        return 10
+    /// The device subscription (`DeviceMonitor`) is held while the Devices tab is visible and
+    /// the Mac is awake; it reports plugs and unplugs by itself.
+    static func monitorsDevices(panelVisible: Bool, page: MonitorPage, isSleeping: Bool) -> Bool {
+        panelVisible && page == .devices && !isSleeping
     }
 
-    /// Background sampling for the menu bar title: only for the CPU and memory metrics, every
-    /// 3 s (6 s in Low Power Mode), paused while the Mac sleeps. Battery and icon-only modes run
-    /// no background sampling at all.
+    /// While the device subscription is held, a slow timer re-reads the cards for what has no
+    /// event: battery percentage, charging state, temperature and current. 30 s, 60 s in Low
+    /// Power Mode (a phone's percentage moves about one point a minute on a fast charger; each
+    /// read opens a session on the device, so never below 10 s). None after a failed
+    /// notification cleanup, which needs an app restart.
+    static func deviceRefreshInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool,
+                                      lastIssue: DeviceReadIssue?) -> TimeInterval? {
+        guard monitorsDevices(panelVisible: panelVisible, page: page, isSleeping: isSleeping),
+              lastIssue != .notificationCleanupFailed else { return nil }
+        return lowPower ? 60 : 30
+    }
+
+    /// A read after an attach that found the device locked, mid-handshake or unreadable is
+    /// tried once more this much later (one retry, not a loop).
+    static let deviceRetryDelay: TimeInterval = 2
+
+    static func retriesDeviceRead(status: DeviceReadStatus, issue: DeviceReadIssue?) -> Bool {
+        switch status {
+        case .requiresUnlockAndTrust, .timedOut: return true
+        case .unavailable: return issue == .deviceUnreadable
+        case .available, .noDevice: return false
+        }
+    }
+
+    /// Background sampling for the menu bar item: only for a metric that shows a live reading,
+    /// every 3 s (6 s in Low Power Mode), paused while the Mac sleeps, the display sleeps or
+    /// the screen is locked. Battery and icon-only modes run no background sampling at all.
     static func menuBarInterval(metric: MenuBarMetric, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
         guard metric.needsLoadSampling, !isSleeping else { return nil }
         return lowPower ? 6 : 3
@@ -91,30 +133,37 @@ enum SamplingPolicy {
     }
 }
 
-/// The footer caption that explains the current tab's sampling policy, as pure rules over the
-/// same inputs as `SamplingPolicy`. Each tab's caption depends on that tab's data only, so the
-/// footer can observe one store at a time.
-enum SamplingCaption {
-    static func system(isSampling: Bool, lowPower: Bool) -> String {
-        guard isSampling else { return L10n.systemSamplingPaused }
-        let interval = SamplingPolicy.systemInterval(panelVisible: true, page: .system, isSleeping: false,
-                                                     lowPower: lowPower) ?? 2
-        return L10n.systemSamplingEvery(seconds: Int(interval))
+/// Why nothing on screen can be seen even though the popover may still be "shown": the Mac is
+/// asleep, its display is asleep, the screen is locked, or the login session is not the active
+/// one (fast user switching). Any of them suspends every read, panel and menu bar alike, until
+/// it ends. Pure value; `AppDelegate` keeps one and feeds it the workspace notifications.
+struct PanelSuspension: Equatable {
+    var systemAsleep = false
+    var displayAsleep = false
+    var screenLocked = false
+    var sessionInactive = false
+
+    var isSuspended: Bool { systemAsleep || displayAsleep || screenLocked || sessionInactive }
+
+    enum Event: Equatable {
+        case willSleep, didWake
+        case screensDidSleep, screensDidWake
+        case screenLocked, screenUnlocked
+        case sessionResigned, sessionBecameActive
     }
 
-    static func battery(hasBattery: Bool, lowPower: Bool) -> String {
-        guard let interval = SamplingPolicy.batteryInterval(panelVisible: true, page: .battery, isSleeping: false,
-                                                            lowPower: lowPower, hasBattery: hasBattery) else {
-            return L10n.batteryEventsOnlyCaption
+    mutating func apply(_ event: Event) {
+        switch event {
+        case .willSleep: systemAsleep = true
+        case .didWake:
+            // A wake also wakes the display unless it reports otherwise right after.
+            systemAsleep = false
+        case .screensDidSleep: displayAsleep = true
+        case .screensDidWake: displayAsleep = false
+        case .screenLocked: screenLocked = true
+        case .screenUnlocked: screenLocked = false
+        case .sessionResigned: sessionInactive = true
+        case .sessionBecameActive: sessionInactive = false
         }
-        return L10n.batteryRefreshEvery(seconds: Int(interval))
-    }
-
-    static func devices(lastIssue: DeviceReadIssue?, lowPower: Bool) -> String {
-        guard let interval = SamplingPolicy.deviceInterval(panelVisible: true, page: .devices, isSleeping: false,
-                                                           lowPower: lowPower, lastIssue: lastIssue) else {
-            return L10n.devicesPolicyCaption
-        }
-        return L10n.devicesCheckEvery(seconds: Int(interval))
     }
 }

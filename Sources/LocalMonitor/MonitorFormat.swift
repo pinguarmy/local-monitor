@@ -1,66 +1,119 @@
 import Foundation
 
-/// Number and unit formatting. Units (GB, °C, mAh, W ...) read the same in both UI languages;
-/// anything with words goes through `L10n`.
+/// Number formatting of the page models, on top of `DSFormat` (which formats what the
+/// components draw). Digits and units read the same in both languages; a value that is not a
+/// finite number has no text, so the caller leaves its element out.
 enum MonitorFormat {
-    /// Byte counts go through the shared `FormatterCache` instead of a formatter per call.
-    static func bytes(_ value: UInt64) -> String {
-        FormatterCache.shared.byteCount(Int64(clamping: value))
-    }
-
-    static func bytesPerSecond(_ value: Double) -> String {
-        let safe = value.isFinite ? min(Double(Int64.max / 2), max(0, value)) : 0
-        return L10n.perSecond(FormatterCache.shared.byteCount(Int64(safe)))
-    }
-
-    static func percent(_ value: Double) -> String {
-        String(format: "%.1f%%", value)
-    }
-
-    static func roundedPercent(_ value: Double) -> String {
-        String(format: "%.0f%%", value)
-    }
-
     static func integerPercent(_ value: Int) -> String {
         "\(value)%"
     }
 
-    static func loadAverage(_ value: Double) -> String {
-        String(format: "%.2f", value)
+    /// "62" without the unit, for a readout whose "%" is drawn apart.
+    static func wholeNumber(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        return String(format: "%.0f", value)
     }
 
-    static func celsius(_ value: Double) -> String {
-        String(format: "%.1f °C", value)
+    /// "89.4%": a ratio that keeps its decimal.
+    static func percentOneDecimal(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        return String(format: "%.1f%%", value)
     }
 
-    static func volts(_ value: Double) -> String {
-        String(format: "%.3f V", value)
+    static func loadAverage(_ value: Double) -> String? {
+        guard value.isFinite, value >= 0 else { return nil }
+        return String(format: "%.2f", value)
     }
 
-    static func milliamps(_ value: Double) -> String {
-        String(format: "%.0f mA", value)
+    /// "31.4"; the unit (°C) is drawn apart.
+    static func oneDecimal(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        return String(format: "%.1f", value)
     }
 
-    static func signedWatts(_ value: Double) -> String {
-        String(format: "%+.2f W", value)
+    /// "12.48": volts.
+    static func twoDecimals(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        return String(format: "%.2f", value)
     }
 
-    static func watts(_ value: Int) -> String {
-        "\(value) W"
+    /// "4,563" or "+1,490": thousands grouped with a comma in both languages.
+    static func grouped(_ value: Int, signed: Bool = false) -> String {
+        let digits = String(abs(value))
+        var result = ""
+        for (offset, character) in digits.enumerated() {
+            if offset > 0, (digits.count - offset) % 3 == 0 { result.append(",") }
+            result.append(character)
+        }
+        if value < 0 { return DSStrings.minus + result }
+        return signed && value > 0 ? "+" + result : result
     }
 
-    static func milliampHours(_ value: Int) -> String {
-        "\(value) mAh"
+    /// Installed memory as macOS states it: "8 GB", "16 GB", "1.5 GB".
+    static func installedMemory(_ bytes: UInt64) -> String {
+        let gigabytes = Double(bytes) / 1_073_741_824
+        let rounded = (gigabytes * 10).rounded() / 10
+        let number = rounded == rounded.rounded() ? String(format: "%.0f", rounded) : String(format: "%.1f", rounded)
+        return "\(number) GB"
     }
 
-    static func uptime(_ seconds: Double) -> String? {
-        guard seconds.isFinite, seconds >= 0, let total = Int(exactly: seconds.rounded(.towardZero)) else { return nil }
-        return L10n.uptimeValue(days: total / 86400, hours: (total % 86400) / 3600, minutes: (total % 3600) / 60)
+    /// "−52": a signed whole number with a true minus sign.
+    static func signedInteger(_ value: Int) -> String {
+        value < 0 ? DSStrings.minus + String(-value) : String(value)
     }
 
-    /// Hours and minutes; nil for non-positive values (unavailable, never a placeholder).
-    static func duration(minutes: Int) -> String? {
+    /// Volume sizes in gigabytes as Finder rounds them: "182", "9.5".
+    static func diskGigabytes(_ bytes: UInt64) -> String {
+        let value = Double(bytes) / 1_073_741_824
+        return value >= 99.5 ? String(format: "%.0f", value) : String(format: "%.1f", value)
+    }
+
+    /// "1.21 GB": a byte count with its unit (three significant digits from gigabytes up).
+    static func bytes(_ value: Double) -> String? {
+        DSFormat.memory(value)?.spaced
+    }
+
+    /// "2.41 MB/s".
+    static func rate(_ bytesPerSecond: Double) -> String? {
+        DSFormat.rate(bytesPerSecond)?.spaced
+    }
+
+    /// A rate for a half-column cell: at most two significant digits below 10 ("3.1 MB/s"),
+    /// otherwise the instrument format ("12.4 MB/s", "184 KB/s").
+    static func cellRate(_ bytesPerSecond: Double) -> String? {
+        guard let quantity = DSFormat.rate(bytesPerSecond) else { return nil }
+        if quantity.number.contains("."), let value = Double(quantity.number), value < 9.95 {
+            return String(format: "%.1f", value) + " " + quantity.unit
+        }
+        return quantity.spaced
+    }
+
+    /// "14:32:08" in the user's 24-hour or 12-hour style.
+    static func clock(_ date: Date) -> String {
+        FormatterCache.shared.mediumTime(date)
+    }
+
+    /// "0:48": hours and minutes of a duration in minutes; nil when there is none.
+    static func hoursMinutes(_ minutes: Int) -> String? {
         guard minutes > 0 else { return nil }
-        return L10n.duration(minutes: minutes)
+        return String(format: "%d:%02d", minutes / 60, minutes % 60)
+    }
+
+    /// Uptime as tile parts: "3" "d " "04" "h " "12" "m" (days only when there are any).
+    static func uptimeParts(_ seconds: Double) -> [DSReadingPart]? {
+        guard seconds.isFinite, seconds >= 0, let total = Int(exactly: seconds.rounded(.towardZero)) else { return nil }
+        let days = total / 86400
+        let hours = (total % 86400) / 3600
+        let minutes = (total % 3600) / 60
+        var parts: [DSReadingPart] = []
+        if days > 0 {
+            parts += [DSReadingPart(text: "\(days)"), DSReadingPart(text: "d ", isUnit: true),
+                      DSReadingPart(text: String(format: "%02d", hours))]
+        } else {
+            parts.append(DSReadingPart(text: "\(hours)"))
+        }
+        parts += [DSReadingPart(text: "h ", isUnit: true), DSReadingPart(text: String(format: "%02d", minutes)),
+                  DSReadingPart(text: "m", isUnit: true)]
+        return parts
     }
 }

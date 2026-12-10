@@ -14,8 +14,18 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(MenuBarMetric.resolve(stored: "memory", hasBattery: true) == .memory, "stored choice wins")
     check(MenuBarMetric.resolve(stored: "iconOnly", hasBattery: false) == .iconOnly, "stored icon only")
     check(MenuBarMetric.resolve(stored: "bogus", hasBattery: true) == .battery, "invalid stored value falls back")
-    check(MenuBarMetric.allCases.map { $0.rawValue } == ["battery", "cpu", "memory", "iconOnly"], "raw values are stable")
-    check(MenuBarMetric.allCases.filter { $0.needsLoadSampling } == [.cpu, .memory], "only CPU and memory sample")
+    check(MenuBarMetric.allCases.map { $0.rawValue }
+            == ["battery", "cpu", "cpuGraph", "cores", "memory", "cpuMemory", "network", "iconOnly"],
+          "raw values are stable (the four old ones keep their spelling)")
+    check(MenuBarMetric.resolve(stored: "cpu", hasBattery: true) == .cpu && MenuBarMetric.resolve(stored: "battery", hasBattery: false) == .battery,
+          "an old stored value still resolves")
+    check(MenuBarMetric.allCases.filter { !$0.needsLoadSampling } == [.battery, .iconOnly], "battery and icon only never sample")
+    // The cheapest reader that gives the shown values: the load reader for CPU and memory, the
+    // full system reader only for per-core loads and network rates.
+    check(MenuBarMetric.allCases.filter { $0.reader == .load } == [.cpu, .cpuGraph, .memory, .cpuMemory],
+          "CPU and memory variants use the load reader")
+    check(MenuBarMetric.allCases.filter { $0.reader == .system } == [.cores, .network], "cores and network use the system reader")
+    check(MenuBarMetric.allCases.filter { $0.isGraphic } == [.cpuGraph, .cores, .cpuMemory, .network], "graphic variants")
 
     let suite = "local-monitor-ui-tests-\(UUID().uuidString)"
     if let defaults = UserDefaults(suiteName: suite) {
@@ -59,37 +69,41 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     let present = BatterySnapshot(isPresent: true, percentage: 80, powerSource: "AC Power", isCharging: true)
     let absent = BatterySnapshot(isPresent: false, availability: .absent)
     let unreadable = BatterySnapshot(isPresent: false, availability: .unknown, readErrors: [.registryUnavailable])
-    let firstLoad = SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil, memoryUsedBytes: 6, memoryTotalBytes: 10)
-    let load = SystemLoadSample(timestamp: Date(), cpuUsagePercent: 23.4, memoryUsedBytes: 6, memoryTotalBytes: 10)
-    let noMemory = SystemLoadSample(timestamp: Date(), cpuUsagePercent: 5, memoryUsedBytes: nil, memoryTotalBytes: nil)
+    var builder = MenuBarReadingBuilder()
+    let firstLoad = builder.reading(metric: .memory, load: SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil,
+                                                                             memoryUsedBytes: 6, memoryTotalBytes: 10))
+    let load = MenuBarReading(cpuPercent: 23, memoryPercent: 60)
+    let noMemory = builder.reading(metric: .memory, load: SystemLoadSample(timestamp: Date(), cpuUsagePercent: 5,
+                                                                            memoryUsedBytes: nil, memoryTotalBytes: nil))
+    check(firstLoad == MenuBarReading(memoryPercent: 60) && noMemory == MenuBarReading(), "memory reading from the load sample")
 
     for language in AppLanguage.allCases {
         L10n.language = language
         let tag = language.rawValue
 
         // Battery mode reuses the battery rules, including the neutral gauge without a battery.
-        let battery = StatusItemPresentation.content(metric: .battery, battery: present, load: load)
+        let battery = StatusItemPresentation.content(metric: .battery, battery: present, reading: load)
         check(battery == StatusItemContent(symbols: BatteryPresentation.statusItemSymbols(present),
                                            title: " 80%", toolTip: BatteryPresentation.statusItemToolTip(present),
                                            accessibilityValue: BatteryPresentation.statusItemAccessibilityValue(present),
                                            showsChargingIndicator: true),
               "battery mode follows the battery rules (\(tag))")
-        let noBattery = StatusItemPresentation.content(metric: .battery, battery: absent, load: load)
+        let noBattery = StatusItemPresentation.content(metric: .battery, battery: absent, reading: load)
         check(noBattery.symbols == BatteryPresentation.noBatterySymbols && noBattery.title == ""
                 && noBattery.toolTip == L10n.appName && !noBattery.showsChargingIndicator,
               "battery mode without a battery falls back to the neutral gauge (\(tag))")
-        let failed = StatusItemPresentation.content(metric: .battery, battery: unreadable, load: nil)
+        let failed = StatusItemPresentation.content(metric: .battery, battery: unreadable, reading: nil)
         check(failed.symbols.first == "battery.0" && failed.title == " —", "battery read failure stays a battery (\(tag))")
 
         // CPU.
-        let cpu = StatusItemPresentation.content(metric: .cpu, battery: present, load: load)
+        let cpu = StatusItemPresentation.content(metric: .cpu, battery: present, reading: load)
         check(cpu.symbols == StatusItemPresentation.cpuSymbols && cpu.title == " 23%" && !cpu.showsChargingIndicator,
               "cpu glyph and title (\(tag))")
         check(cpu.toolTip == L10n.statusItemCPUToolTip(percentage: "23%") && cpu.toolTip.contains("23%")
                 && cpu.toolTip.hasPrefix(L10n.appName), "cpu tooltip (\(tag))")
         check(cpu.accessibilityValue == L10n.statusItemCPUAccessibilityValue(percentage: "23%"), "cpu a11y (\(tag))")
-        for pending in [nil, firstLoad] as [SystemLoadSample?] {
-            let waiting = StatusItemPresentation.content(metric: .cpu, battery: absent, load: pending)
+        for pending in [nil, firstLoad] as [MenuBarReading?] {
+            let waiting = StatusItemPresentation.content(metric: .cpu, battery: absent, reading: pending)
             check(waiting.title == StatusItemPresentation.placeholderTitle && waiting.title == " \u{2007}\u{2012}%",
                   "cpu placeholder before the first delta (\(tag))")
             check(waiting.symbols == StatusItemPresentation.cpuSymbols, "cpu placeholder keeps the glyph (\(tag))")
@@ -99,19 +113,19 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
         }
 
         // Memory.
-        let memory = StatusItemPresentation.content(metric: .memory, battery: absent, load: firstLoad)
+        let memory = StatusItemPresentation.content(metric: .memory, battery: absent, reading: firstLoad)
         check(memory.symbols == StatusItemPresentation.memorySymbols && memory.title == " 60%",
               "memory shows the used percentage from the first read (\(tag))")
         check(memory.toolTip == L10n.statusItemMemoryToolTip(percentage: "60%")
                 && memory.accessibilityValue == L10n.statusItemMemoryAccessibilityValue(percentage: "60%"),
               "memory tooltip and a11y (\(tag))")
-        let memoryMissing = StatusItemPresentation.content(metric: .memory, battery: absent, load: noMemory)
+        let memoryMissing = StatusItemPresentation.content(metric: .memory, battery: absent, reading: noMemory)
         check(memoryMissing.title == StatusItemPresentation.placeholderTitle
                 && memoryMissing.toolTip == L10n.statusItemMemoryToolTip(percentage: nil),
               "memory placeholder when not read (\(tag))")
 
         // Icon only: neutral glyph, no number, even with a charging battery.
-        let icon = StatusItemPresentation.content(metric: .iconOnly, battery: present, load: load)
+        let icon = StatusItemPresentation.content(metric: .iconOnly, battery: present, reading: load)
         check(icon == StatusItemContent(symbols: BatteryPresentation.noBatterySymbols, title: "", toolTip: L10n.appName,
                                         accessibilityValue: L10n.appName, showsChargingIndicator: false),
               "icon only (\(tag))")
@@ -134,7 +148,10 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.statusItemCPUAccessibilityValue(percentage: "23%") == "CPU usage 23%", "en cpu a11y")
     check(L10n.statusItemMemoryToolTip(percentage: "60%") == "Local Monitor · Memory used 60%", "en memory tooltip")
     check(L10n.statusItemMemoryAccessibilityValue(percentage: nil) == "Memory used, measuring", "en memory a11y pending")
-    check(MenuBarMetric.allCases.map { $0.label } == ["Battery", "CPU Usage", "Memory Usage", "Icon Only"], "en menu labels")
+    check(MenuBarMetric.allCases.map { $0.label } == ["Battery", "CPU Usage", "CPU Graph", "CPU Cores", "Memory Usage",
+                                                       "CPU and Memory", "Network Rates", "Icon Only"], "en menu labels")
+    check(L10n.statusItemCPUMemory(cpu: "23%", memory: nil) == "CPU 23%, memory measuring", "en cpu and memory text")
+    check(L10n.statusItemNetwork(upload: nil, download: "2.4 M") == "Network rates, measuring", "en network pending")
     check(L10n.menuBarShows == "Menu Bar Shows", "en menu title")
     L10n.language = .simplifiedChinese
     check(L10n.statusItemCPUToolTip(percentage: "23%") == "本机监控 · CPU 使用率 23%", "zh cpu tooltip")
@@ -142,12 +159,14 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.statusItemCPUAccessibilityValue(percentage: "23%") == "CPU 使用率 23%", "zh cpu a11y")
     check(L10n.statusItemMemoryToolTip(percentage: "60%") == "本机监控 · 内存已用 60%", "zh memory tooltip")
     check(L10n.statusItemMemoryAccessibilityValue(percentage: nil) == "内存已用，测量中", "zh memory a11y pending")
-    check(MenuBarMetric.allCases.map { $0.label } == ["电池", "CPU 使用率", "内存使用", "仅图标"], "zh menu labels")
+    check(MenuBarMetric.allCases.map { $0.label } == ["电池", "CPU 使用率", "CPU 曲线", "CPU 各核心", "内存使用",
+                                                       "CPU 与内存", "网络速率", "仅图标"], "zh menu labels")
+    check(L10n.statusItemCPUMemory(cpu: "23%", memory: "71%") == "CPU 23%，内存 71%", "zh cpu and memory text")
     check(L10n.menuBarShows == "菜单栏显示", "zh menu title")
 
     // Sampler lifecycle: runs only for CPU / memory, pauses for sleep, never restarts after stop.
     let sampler = LoadSampler()
-    check(!sampler.isRunning && sampler.sample == nil, "sampler idle at start")
+    check(!sampler.isRunning && sampler.reading == nil, "sampler idle at start")
     sampler.update(metric: .battery)
     check(!sampler.isRunning && sampler.interval == nil, "battery mode does not sample")
     sampler.update(metric: .cpu)
@@ -159,7 +178,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     sampler.setSleeping(false)
     check(sampler.isRunning, "sampling resumes on wake")
     sampler.update(metric: .iconOnly)
-    check(!sampler.isRunning && sampler.sample == nil, "icon only stops sampling and clears the value")
+    check(!sampler.isRunning && sampler.reading == nil, "icon only stops sampling and clears the value")
     sampler.update(metric: .memory)
     check(sampler.isRunning, "memory mode samples")
     sampler.stop()
@@ -167,4 +186,94 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     sampler.update(metric: .cpu)
     sampler.powerStateChanged()
     check(!sampler.isRunning, "nothing restarts after stop")
+    runMenuBarVariantChecks(check)
+}
+
+/// The graphic variants: placeholders of a fixed width, readings reduced to their quantised
+/// content (so a sample that changes nothing on screen compares equal), and the status item
+/// content each one gives.
+@MainActor
+private func runMenuBarVariantChecks(_ check: (Bool, String) -> Void) {
+    // The two-line labels are the language's, and so is the width: run in one language.
+    L10n.language = .english
+    let facts = MachineFacts(performanceCores: 4, efficiencyCores: 4, logicalCores: 8)
+    // Placeholders: one per graphic variant, with the width of a real reading.
+    for metric in MenuBarMetric.allCases {
+        let placeholder = MenuBarReadingBuilder.placeholder(metric: metric, facts: facts)
+        check((placeholder.graphic != nil) == metric.isGraphic, "placeholder graphic only for graphic variants (\(metric.rawValue))")
+        check(placeholder.cpuPercent == nil && placeholder.memoryPercent == nil, "a placeholder has no numbers (\(metric.rawValue))")
+    }
+    let corePlaceholder = MenuBarReadingBuilder.placeholder(metric: .cores, facts: facts).graphic
+    if case .cores(let bars)? = corePlaceholder {
+        check(bars.groups == [[0, 0, 0, 0], [0, 0, 0, 0]], "core placeholder: empty tracks per cluster")
+    } else {
+        check(false, "core placeholder is a core graphic")
+    }
+    let unknownMachine = MenuBarReadingBuilder.placeholder(metric: .cores, facts: MachineFacts())
+    check(unknownMachine.graphic.map { $0.width > 0 } == true, "a machine without core facts still gets a placeholder bar")
+
+    // The CPU sparkline keeps its own short history; a gap is not recorded.
+    var builder = MenuBarReadingBuilder()
+    func load(_ cpu: Double?, _ memory: Double? = 50) -> SystemLoadSample {
+        SystemLoadSample(timestamp: Date(), cpuUsagePercent: cpu, memoryUsedBytes: memory.map { UInt64($0 * 10) },
+                         memoryTotalBytes: memory == nil ? nil : 1000)
+    }
+    _ = builder.reading(metric: .cpuGraph, load: load(nil))
+    check(builder.cpuHistory.isEmpty, "the first read without a delta adds nothing to the sparkline")
+    for index in 0..<40 { _ = builder.reading(metric: .cpuGraph, load: load(Double(index))) }
+    check(builder.cpuHistory.count == DSMenuBarSparkline.sampleCount && builder.cpuHistory.last == 39,
+          "the sparkline history is bounded at its sample count")
+    let graph = builder.reading(metric: .cpuGraph, load: load(12.4))
+    check(graph.cpuPercent == 12 && graph.graphic.map { $0.width } == DSMenuBarSparkline.size.width, "sparkline reading")
+    builder.reset()
+    check(builder.cpuHistory.isEmpty, "reset clears the sparkline")
+
+    // CPU and memory: equal whole percentages give equal readings (no redraw).
+    let dualA = builder.reading(metric: .cpuMemory, load: load(23.4, 71.2))
+    let dualB = builder.reading(metric: .cpuMemory, load: load(22.6, 70.8))
+    let dualC = builder.reading(metric: .cpuMemory, load: load(25, 71))
+    check(dualA == dualB && dualA != dualC, "cpu and memory reading is quantised to whole percents")
+    check(dualA.cpuPercent == 23 && dualA.memoryPercent == 71, "cpu and memory numbers")
+
+    // Cores and network come from the system reader.
+    let system = makeSystemSnapshot(at: 1, usage: 30, download: 2_527_000, upload: 188_000)
+    let network = builder.reading(metric: .network, system: system, facts: facts)
+    check(network.network?.download?.text == "2.4 M" && network.network?.upload?.text == "184 K", "network rates as printed")
+    let networkSame = builder.reading(metric: .network, system: makeSystemSnapshot(at: 3, usage: 1, download: 2_530_000, upload: 188_100),
+                                      facts: facts)
+    check(network == networkSame, "network reading is quantised to the printed rates")
+    let noCores = builder.reading(metric: .cores, system: system, facts: facts)
+    check(noCores == MenuBarReadingBuilder.placeholder(metric: .cores, facts: facts), "a snapshot without cores keeps the placeholder")
+    check(builder.reading(metric: .cpu, system: system, facts: facts) == MenuBarReading(),
+          "a load-reader metric reads nothing from a system snapshot")
+
+    // Status item content for graphic variants: no glyph, no title, the graphic, spoken text.
+    let absent = BatterySnapshot(isPresent: false, availability: .absent)
+    for metric in MenuBarMetric.allCases where metric.isGraphic {
+        let waiting = StatusItemPresentation.content(metric: metric, battery: absent, reading: nil)
+        check(waiting.symbols.isEmpty && waiting.title.isEmpty && waiting.graphic != nil,
+              "graphic variant shows its placeholder image (\(metric.rawValue))")
+        check(!waiting.toolTip.isEmpty && !waiting.accessibilityValue.isEmpty, "graphic variant has spoken text (\(metric.rawValue))")
+    }
+    let dualContent = StatusItemPresentation.content(metric: .cpuMemory, battery: absent, reading: dualA)
+    check(dualContent.toolTip == "CPU 23%, memory 71%" && dualContent.accessibilityValue == dualContent.toolTip,
+          "cpu and memory tooltip")
+    let networkContent = StatusItemPresentation.content(metric: .network, battery: absent, reading: network)
+    check(networkContent.toolTip == "Upload 184 KB/s, download 2.4 MB/s", "network tooltip")
+    check(StatusItemPresentation.changes(from: dualContent,
+                                         to: StatusItemPresentation.content(metric: .cpuMemory, battery: absent, reading: dualB)).isEmpty,
+          "an unchanged quantised reading touches nothing")
+    check(StatusItemPresentation.changes(from: dualContent,
+                                         to: StatusItemPresentation.content(metric: .cpuMemory, battery: absent, reading: dualC))
+            .contains(.image), "a new whole percent redraws the image")
+    // Fixed width: the image does not change size with the reading.
+    let widths = Set([dualA, dualC, MenuBarReadingBuilder.placeholder(metric: .cpuMemory)].compactMap { $0.graphic?.width })
+    check(widths.count == 1, "cpu and memory image has one width")
+    L10n.language = .simplifiedChinese
+    let chineseWidths = Set([builder.reading(metric: .cpuMemory, load: load(23.4, 71.2)),
+                             MenuBarReadingBuilder.placeholder(metric: .cpuMemory)].compactMap { $0.graphic?.width })
+    check(chineseWidths.count == 1, "cpu and memory image has one width in Chinese too")
+    L10n.language = .english
+    let networkWidths = Set([network, MenuBarReadingBuilder.placeholder(metric: .network)].compactMap { $0.graphic?.width })
+    check(networkWidths.count == 1, "network image has one width")
 }

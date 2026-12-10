@@ -12,35 +12,35 @@ private struct LoadSamplingPlan: Sendable {
     let resetsBaseline: Bool
 }
 
-/// The half of `LoadSampler` that lives on its serial queue: the reader, the timer and the
-/// decision whether a read is worth waking the main thread for. Everything except `readCount`
-/// is touched only on `queue`.
+/// The half of `LoadSampler` that lives on its serial queue: the readers, the timer and the
+/// decision whether a read is worth waking the main thread for. Everything except the
+/// counters is touched only on `queue`.
 private final class LoadSamplingEngine: @unchecked Sendable {
     let queue = DispatchQueue(label: "local.monitor.menubar-load", qos: .utility)
-    private let read: () -> SystemLoadSample
-    private let resetBaseline: () -> Void
+    private let injectedLoad: (() -> SystemLoadSample)?
+    private let injectedSystem: (() -> SystemSnapshot)?
+    /// Each reader is created by its first use, so a style that never needs the full reader
+    /// never pays for its one-time lookups.
+    private lazy var loadReader = SystemLoadReader()
+    private lazy var systemReader = SystemReader()
+    private var builder = MenuBarReadingBuilder()
     private var timer: DispatchSourceTimer?
     /// The early reads of the current plan that have not run yet.
     private var earlyReads: [DispatchWorkItem] = []
     private var plan = LoadSamplingPlan(generation: 0, metric: .iconOnly, interval: nil, resetsBaseline: false)
     /// False until the current plan has delivered its first read.
     private var hasDelivered = false
-    /// The displayed value the main actor was last told about (nil is the placeholder).
-    private var deliveredPercent: Int?
+    /// The reading the main actor was last told about.
+    private var delivered: MenuBarReading?
     private let countLock = NSLock()
     private var reads = 0
-    /// Called on `queue` with a sample whose displayed value differs from the previous one.
-    var deliver: (@Sendable (SystemLoadSample, _ generation: Int) -> Void)?
+    private var readNanoseconds: UInt64 = 0
+    /// Called on `queue` with a reading that differs from the previous one.
+    var deliver: (@Sendable (MenuBarReading, _ generation: Int) -> Void)?
 
-    init(read: (() -> SystemLoadSample)?) {
-        if let read {
-            self.read = read
-            resetBaseline = {}
-        } else {
-            let reader = SystemLoadReader()
-            self.read = { reader.read() }
-            resetBaseline = { reader.resetBaseline() }
-        }
+    init(read: (() -> SystemLoadSample)?, readSystem: (() -> SystemSnapshot)?) {
+        injectedLoad = read
+        injectedSystem = readSystem
     }
 
     /// Reads taken so far; safe to call from any thread.
@@ -50,16 +50,32 @@ private final class LoadSamplingEngine: @unchecked Sendable {
         return reads
     }
 
+    /// Mean time of one read on the sampling queue, in milliseconds; nil before the first.
+    var meanReadMilliseconds: Double? {
+        countLock.lock()
+        defer { countLock.unlock() }
+        return reads == 0 ? nil : Double(readNanoseconds) / Double(reads) / 1_000_000
+    }
+
+    private func resetBaseline(for metric: MenuBarMetric) {
+        switch metric.reader {
+        case .load: if injectedLoad == nil { loadReader.resetBaseline() }
+        case .system: if injectedSystem == nil { systemReader.resetBaselines() }
+        case .none: break
+        }
+    }
+
     func apply(_ plan: LoadSamplingPlan) {
         queue.async { [self] in
             timer?.cancel()
             timer = nil
             earlyReads.forEach { $0.cancel() }
             earlyReads = []
+            if plan.metric != self.plan.metric || plan.interval == nil { builder.reset() }
             self.plan = plan
             hasDelivered = false
             guard let interval = plan.interval else { return }
-            if plan.resetsBaseline { resetBaseline() }
+            if plan.resetsBaseline { resetBaseline(for: plan.metric) }
             readOnce(generation: plan.generation)
             if plan.resetsBaseline {
                 // A CPU percentage needs two reads. The second is taken early, and a third
@@ -91,36 +107,47 @@ private final class LoadSamplingEngine: @unchecked Sendable {
     }
 
     /// Runs on `queue`, so reads never overlap. The main thread is woken only for the first
-    /// read of a plan and when the whole percent shown for the selected metric changes.
+    /// read of a plan and when what the menu bar draws for the selected style changes.
     private func readOnce(generation: Int) {
         guard generation == plan.generation, plan.interval != nil else { return }
-        let sample = read()
+        let start = DispatchTime.now().uptimeNanoseconds
+        let reading: MenuBarReading
+        switch plan.metric.reader {
+        case .load:
+            reading = builder.reading(metric: plan.metric, load: injectedLoad?() ?? loadReader.read())
+        case .system:
+            reading = builder.reading(metric: plan.metric, system: injectedSystem?() ?? systemReader.read())
+        case .none:
+            return
+        }
+        let elapsed = DispatchTime.now().uptimeNanoseconds - start
         countLock.lock()
         reads += 1
+        readNanoseconds += elapsed
         countLock.unlock()
-        let displayed = StatusItemPresentation.displayedPercent(metric: plan.metric, load: sample)
-        if hasDelivered, deliveredPercent == displayed { return }
+        if hasDelivered, delivered == reading { return }
         hasDelivered = true
-        deliveredPercent = displayed
-        deliver?(sample, generation)
+        delivered = reading
+        deliver?(reading, generation)
     }
 }
 
-/// Background CPU / memory sampling for the menu bar title. Runs only while the selected
-/// metric needs it (`SamplingPolicy.menuBarInterval`), pauses across sleep, and never runs two
-/// reads at once. Battery and icon-only modes leave it idle.
+/// Background sampling for the menu bar item. Runs only while the selected style needs it
+/// (`SamplingPolicy.menuBarInterval`), pauses across sleep and while the screens are off or
+/// locked, and never runs two reads at once. Battery and icon-only modes leave it idle. Each
+/// style reads with the cheapest reader that has its data (`MenuBarMetric.reader`).
 ///
 /// The timer and the reads live on a utility queue, not on the main run loop. Each read is
-/// reduced there to the whole percent the menu bar would show, and the main actor is woken
-/// only when that number changes. A sample that would redraw the same title never reaches the
+/// reduced there to what the menu bar would draw (`MenuBarReading`), and the main actor is
+/// woken only when that changes. A sample that would redraw the same title never reaches the
 /// main thread, so in memory mode (and on an idle Mac in CPU mode) most ticks cost a few
 /// microseconds on an efficiency core instead of a status item redraw.
 @MainActor
 final class LoadSampler: ObservableObject {
-    /// The sample behind the value currently shown: the first read of a sampling session and
-    /// then every read whose displayed percent differs from the previous one. Nil until the
-    /// first read of the session, and whenever sampling is off for the selected metric.
-    @Published private(set) var sample: SystemLoadSample?
+    /// What the menu bar shows: the first read of a sampling session and then every read
+    /// that draws something different. Nil until the first read of the session, and whenever
+    /// sampling is off for the selected style.
+    @Published private(set) var reading: MenuBarReading?
     private let engine: LoadSamplingEngine
     private var metric: MenuBarMetric = .iconOnly
     private var sleeping = false
@@ -132,12 +159,12 @@ final class LoadSampler: ObservableObject {
     private var generation = 0
     private(set) var interval: TimeInterval?
 
-    /// `read` replaces the system reader in tests; it is called on the sampling queue.
-    init(read: (() -> SystemLoadSample)? = nil) {
-        engine = LoadSamplingEngine(read: read)
-        engine.deliver = { [weak self] sample, generation in
+    /// `read` and `readSystem` replace the readers in tests; they are called on the sampling queue.
+    init(read: (() -> SystemLoadSample)? = nil, readSystem: (() -> SystemSnapshot)? = nil) {
+        engine = LoadSamplingEngine(read: read, readSystem: readSystem)
+        engine.deliver = { [weak self] reading, generation in
             DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.receive(sample, generation: generation) }
+                MainActor.assumeIsolated { self?.receive(reading, generation: generation) }
             }
         }
     }
@@ -146,14 +173,15 @@ final class LoadSampler: ObservableObject {
 
     /// Reads taken on the sampling queue so far, including those that changed nothing.
     var readCount: Int { engine.readCount }
+    var meanReadMilliseconds: Double? { engine.meanReadMilliseconds }
 
     func update(metric: MenuBarMetric) {
         guard metric != self.metric else { return }
+        let previous = self.metric
         self.metric = metric
-        if !metric.needsLoadSampling {
-            sample = nil
-            needsBaselineReset = true
-        }
+        // A reading of another style means nothing to this one.
+        reading = nil
+        if !metric.needsLoadSampling || metric.reader != previous.reader { needsBaselineReset = true }
         reconfigure()
     }
 
@@ -187,8 +215,8 @@ final class LoadSampler: ObservableObject {
     }
 
     /// A result from before a restart or metric change is discarded.
-    private func receive(_ sample: SystemLoadSample, generation: Int) {
+    private func receive(_ reading: MenuBarReading, generation: Int) {
         guard generation == self.generation, interval != nil else { return }
-        self.sample = sample
+        self.reading = reading
     }
 }

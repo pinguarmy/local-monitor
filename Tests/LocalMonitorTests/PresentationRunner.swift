@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import BatteryCore
+import SystemCore
 import DeviceCore
 
 /// Standalone UI test runner (compiled with -D BATTERY_UI_TESTS by scripts/test-direct.sh).
@@ -18,10 +19,7 @@ struct PresentationRunner {
         runSamplingPolicyChecks(check)
         runModelChecks(check)
         runLocalizationChecks(check)
-        runPanelLayoutChecks(check)
-        runVisibleMetricChecks(check)
-        runBatteryRowChecks(check)
-        runDeviceStatusChecks(check)
+        runPageModelChecks(check)
         runMenuBarChecks(check)
         runDeviceNameChecks(check)
         runFormatterCacheChecks(check)
@@ -29,7 +27,7 @@ struct PresentationRunner {
         runSystemHistoryChecks(check)
         runSnapshotContinuityChecks(check)
         runStoreChecks(check)
-        runSamplingCaptionChecks(check)
+        runDeviceSamplingChecks(check)
         runBackgroundReadChecks(check)
         runStatusItemUpdateChecks(check)
         runHoverObserverChecks(check)
@@ -110,13 +108,14 @@ func runBatteryPresentationChecks(_ check: (Bool, String) -> Void) {
 
 @MainActor
 func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
-    // Full matrix: page x panel visible x sleeping x low power.
+    // System reader: System and Memory tabs of a visible panel, awake.
     for page in MonitorPage.allCases {
         for visible in [false, true] {
             for sleeping in [false, true] {
                 for lowPower in [false, true] {
                     let interval = SamplingPolicy.systemInterval(panelVisible: visible, page: page, isSleeping: sleeping, lowPower: lowPower)
-                    let expected: TimeInterval? = (visible && page == .system && !sleeping) ? (lowPower ? 5 : 2) : nil
+                    let sampled = visible && (page == .system || page == .memory) && !sleeping
+                    let expected: TimeInterval? = sampled ? (lowPower ? 5 : 2) : nil
                     let name = "page=\(page.rawValue) visible=\(visible) sleeping=\(sleeping) lowPower=\(lowPower)"
                     check(interval == expected, "systemInterval \(name)")
                     // An early second sample exists exactly when a timer exists, and comes before the first tick.
@@ -133,7 +132,18 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
           "no warm-up when the interval is already that short")
     check(SamplingPolicy.warmUpDelay(interval: nil) == nil, "no warm-up without sampling")
 
-    // Battery tab refresh and Devices tab re-read: only while visible on their own tab and awake.
+    // Process list: rides on the system ticks, every tick on Memory, every third on System.
+    check(SamplingPolicy.processTickDivisor(page: .memory) == 1 && SamplingPolicy.processTickDivisor(page: .system) == 3
+            && SamplingPolicy.processTickDivisor(page: .power) == nil && SamplingPolicy.processTickDivisor(page: .devices) == nil,
+          "process reads per tab")
+    check((1...9).filter { SamplingPolicy.readsProcesses(onTick: $0, page: .system) } == [3, 6, 9],
+          "System reads processes on every third tick")
+    check((1...3).allSatisfy { SamplingPolicy.readsProcesses(onTick: $0, page: .memory) }
+            && !SamplingPolicy.readsProcesses(onTick: 0, page: .memory)
+            && !(1...6).contains { SamplingPolicy.readsProcesses(onTick: $0, page: .power) },
+          "Memory reads processes on every tick, Power never")
+
+    // Power tab refresh and the Devices subscription: only while visible on their own tab and awake.
     let issues: [DeviceReadIssue?] = [nil, .frameworkUnavailable, .subscriptionFailed, .notificationCleanupFailed,
                                       .readInProgress, .deviceUnreadable]
     for page in MonitorPage.allCases {
@@ -145,35 +155,31 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
                     for hasBattery in [false, true] {
                         let battery = SamplingPolicy.batteryInterval(panelVisible: visible, page: page, isSleeping: sleeping,
                                                                      lowPower: lowPower, hasBattery: hasBattery)
-                        let expected: TimeInterval? = (shown && page == .battery && hasBattery) ? (lowPower ? 10 : 5) : nil
+                        let expected: TimeInterval? = (shown && page == .power && hasBattery) ? (lowPower ? 10 : 5) : nil
                         check(battery == expected, "batteryInterval \(name) hasBattery=\(hasBattery)")
                     }
+                    check(SamplingPolicy.monitorsDevices(panelVisible: visible, page: page, isSleeping: sleeping)
+                            == (shown && page == .devices), "monitorsDevices \(name)")
                     for issue in issues {
-                        let devices = SamplingPolicy.deviceInterval(panelVisible: visible, page: page, isSleeping: sleeping,
-                                                                    lowPower: lowPower, lastIssue: issue)
-                        let expected: TimeInterval? = (shown && page == .devices && !lowPower
-                                                       && issue != .notificationCleanupFailed) ? 10 : nil
-                        check(devices == expected, "deviceInterval \(name) issue=\(issue?.rawValue ?? "nil")")
+                        let devices = SamplingPolicy.deviceRefreshInterval(panelVisible: visible, page: page, isSleeping: sleeping,
+                                                                           lowPower: lowPower, lastIssue: issue)
+                        let expected: TimeInterval? = (shown && page == .devices && issue != .notificationCleanupFailed)
+                            ? (lowPower ? 60 : 30) : nil
+                        check(devices == expected, "deviceRefreshInterval \(name) issue=\(issue?.rawValue ?? "nil")")
                     }
                 }
             }
         }
     }
-    check(SamplingPolicy.batteryInterval(panelVisible: true, page: .battery, isSleeping: false, lowPower: false, hasBattery: true) == 5,
-          "battery refreshes every 5 s while shown")
-    check(SamplingPolicy.batteryInterval(panelVisible: true, page: .battery, isSleeping: false, lowPower: true, hasBattery: true) == 10,
-          "battery refreshes every 10 s in Low Power Mode")
-    check(SamplingPolicy.batteryInterval(panelVisible: false, page: .battery, isSleeping: false, lowPower: false, hasBattery: true) == nil,
-          "battery timer stops when the panel closes")
-    check(SamplingPolicy.deviceInterval(panelVisible: true, page: .devices, isSleeping: false, lowPower: false, lastIssue: nil) == 10,
-          "devices re-read every 10 s while shown")
-    check(SamplingPolicy.deviceInterval(panelVisible: true, page: .devices, isSleeping: false, lowPower: true, lastIssue: nil) == nil,
-          "devices not re-read in Low Power Mode")
-    check(SamplingPolicy.deviceInterval(panelVisible: true, page: .devices, isSleeping: false, lowPower: false,
-                                        lastIssue: .notificationCleanupFailed) == nil,
-          "devices not re-read after a cleanup failure")
+    check(SamplingPolicy.deviceRetryDelay == 2, "one retry two seconds after an unreadable attach")
+    check(SamplingPolicy.retriesDeviceRead(status: .requiresUnlockAndTrust, issue: nil)
+            && SamplingPolicy.retriesDeviceRead(status: .timedOut, issue: nil)
+            && SamplingPolicy.retriesDeviceRead(status: .unavailable, issue: .deviceUnreadable)
+            && !SamplingPolicy.retriesDeviceRead(status: .unavailable, issue: .frameworkUnavailable)
+            && !SamplingPolicy.retriesDeviceRead(status: .available, issue: nil)
+            && !SamplingPolicy.retriesDeviceRead(status: .noDevice, issue: nil), "which reads are retried")
 
-    // Menu bar: only CPU and memory sample, every 3 s (6 s in Low Power Mode), never while asleep.
+    // Menu bar: only the variants with a live reading sample, every 3 s (6 s in Low Power Mode), never while suspended.
     for metric in MenuBarMetric.allCases {
         for sleeping in [false, true] {
             for lowPower in [false, true] {
@@ -186,7 +192,7 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
     }
     check(SamplingPolicy.menuBarInterval(metric: .battery, isSleeping: false, lowPower: false) == nil, "battery mode never samples")
     check(SamplingPolicy.menuBarInterval(metric: .iconOnly, isSleeping: false, lowPower: false) == nil, "icon only never samples")
-    for interval in [2.0, 3, 5, 6, 10] {
+    for interval in [2.0, 3, 5, 6, 10, 30, 60] {
         let tolerance = SamplingPolicy.tolerance(interval: interval)
         check(tolerance > 0 && tolerance < interval / 2, "timer tolerance is a small share of \(interval) s")
     }
@@ -212,40 +218,56 @@ func runModelChecks(_ check: (Bool, String) -> Void) {
     unsupported.setEnabled(true)
     check(!unsupported.isEnabled, "unsupported launch at login stays off")
 
-    let monitor = MonitorModel()
+    let monitor = MonitorModel(usesDeviceMonitor: false)
     check(monitor.page == .system, "app opens on the System tab")
     check(!monitor.isSampling && monitor.system == nil, "monitor idle until the panel opens")
     check(monitor.devices == nil && monitor.systemStore.history.cpuUsagePercent.isEmpty, "no data or history before the first read")
-    check(!monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning, "no panel timers until the panel opens")
+    check(!monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning && !monitor.isMonitoringDevices,
+          "no panel timers until the panel opens")
     check(!monitor.showsDeviceProgress && !monitor.isReadingDevices, "no device read until the Devices tab opens")
+    check(monitor.liveInterval == nil, "nothing live while closed")
 
-    // Battery timer: only on the Battery tab of a visible panel, and only with a battery to read.
-    let batteryMonitor = MonitorModel()
+    // Power timer: only on the Power tab of a visible panel, and only with a battery to read.
+    let batteryMonitor = MonitorModel(systemRead: { makeSystemSnapshot(at: 1, usage: 1) }, processRead: { emptyProcesses() },
+                                      usesDeviceMonitor: false)
     let present = BatteryModel(read: { sample(50) })
     batteryMonitor.battery = present
-    batteryMonitor.page = .battery
+    batteryMonitor.select(.power)
     batteryMonitor.updateVisibility(true)
-    check(batteryMonitor.isBatteryTimerRunning && !batteryMonitor.isSampling && !batteryMonitor.isDeviceTimerRunning,
-          "battery tab runs only the battery timer")
+    check(batteryMonitor.isBatteryTimerRunning && !batteryMonitor.isSampling && !batteryMonitor.isDeviceTimerRunning
+            && !batteryMonitor.isSamplingProcesses, "the Power tab runs only the battery timer")
+    check(batteryMonitor.liveInterval == SamplingPolicy.batteryInterval(panelVisible: true, page: .power, isSleeping: false,
+                                                                         lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                                                         hasBattery: true),
+          "the header shows the battery interval")
     batteryMonitor.updateVisibility(false, sleeping: true)
-    check(!batteryMonitor.isBatteryTimerRunning, "battery timer stops while asleep")
+    check(!batteryMonitor.isBatteryTimerRunning, "battery timer stops while suspended")
     batteryMonitor.updateVisibility(true)
-    batteryMonitor.page = .system
-    batteryMonitor.pageChanged()
-    check(!batteryMonitor.isBatteryTimerRunning && batteryMonitor.isSampling, "leaving the Battery tab stops its timer")
+    batteryMonitor.select(.system)
+    check(!batteryMonitor.isBatteryTimerRunning && batteryMonitor.isSampling, "leaving the Power tab stops its timer")
+    batteryMonitor.select(.memory)
+    check(batteryMonitor.isSampling && batteryMonitor.isSamplingProcesses, "the Memory tab samples the system and processes")
+    batteryMonitor.select(.devices)
+    check(!batteryMonitor.isSampling && !batteryMonitor.isSamplingProcesses, "the Devices tab stops system sampling")
     batteryMonitor.stop()
     check(!batteryMonitor.isBatteryTimerRunning && !batteryMonitor.isSampling, "closing the panel stops every timer")
-    let desktopMonitor = MonitorModel()
+    let desktopMonitor = MonitorModel(usesDeviceMonitor: false)
     let desktopBattery = BatteryModel(read: { BatterySnapshot(isPresent: false, availability: .absent) })
     desktopMonitor.battery = desktopBattery
-    desktopMonitor.page = .battery
+    desktopMonitor.select(.power)
     desktopMonitor.updateVisibility(true)
     check(!desktopMonitor.isBatteryTimerRunning, "no battery timer without a battery")
     desktopMonitor.stop()
     withExtendedLifetime(present) {}
     withExtendedLifetime(desktopBattery) {}
     // Preview models have no battery model attached and never read.
-    let previewMonitor = MonitorModel(initialDevices: nil, initialSystem: nil)
-    previewMonitor.page = .battery
+    let previewMonitor = MonitorModel(initialDevices: nil, initialSystem: nil, usesDeviceMonitor: false)
+    previewMonitor.page = .power
     check(!previewMonitor.isBatteryTimerRunning, "preview monitor has no battery timer")
+}
+
+/// A process snapshot with nothing in it.
+func emptyProcesses() -> ProcessSnapshot {
+    ProcessSnapshot(timestamp: Date(), groups: [], groupCount: 0, readableProcessCount: 0, unreadableProcessCount: 0,
+                    readableFootprintBytes: 0, readableCPUPercent: 0, intervalSeconds: nil, limitations: [])
 }

@@ -94,8 +94,8 @@ func runBackgroundReadChecks(_ check: (Bool, String) -> Void) {
           "reload follows a change made elsewhere")
     // A refused change leaves the real status showing.
     fake.update { $0.refusesChanges = true }
-    login.wantsEnabled = true
-    check(pumpMainRunLoop { login.pendingOperations == 0 } && !login.isEnabled && !login.wantsEnabled,
+    login.setEnabled(true)
+    check(pumpMainRunLoop { login.pendingOperations == 0 } && !login.isEnabled,
           "a refused registration keeps the real status")
     // Requests keep their order.
     fake.update { $0.refusesChanges = false; $0.calls = [] }

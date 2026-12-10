@@ -1,14 +1,15 @@
 import Foundation
 import Combine
 import SystemCore
+import BatteryCore
 import DeviceCore
 
-/// System tab data, published separately from the rest of the panel.
-///
-/// A system sample arrives every 2 s while the tab is shown. Only views that display system
-/// data observe this object, so a sample re-evaluates the System tab and nothing else: not the
-/// title, the tab picker, the other tabs or the "more" menu. `MonitorModel` owns the store and
-/// is its only writer (sampling lifecycle, timers and the reader live there); views read it.
+// Each kind of data the panel shows lives in its own observable store, so a new sample
+// re-evaluates only the views that draw it. `MonitorModel` owns the stores and is their only
+// writer (timers and readers live there); views read them.
+
+/// System sampling: the latest snapshot and the in-memory history of the System and Memory
+/// tabs.
 @MainActor
 final class SystemStore: ObservableObject {
     /// The latest snapshot, exactly as the reader returned it.
@@ -18,19 +19,21 @@ final class SystemStore: ObservableObject {
     /// and empty for every later one. Not `@Published` on its own: it only changes together
     /// with `snapshot` and is written first. `history` never contains carried values.
     private(set) var carried = DeltaValues.none
-    /// True while the System tab is being sampled on a timer.
+    /// True while the System or Memory tab is being sampled on a timer.
     @Published private(set) var isSampling = false
-    /// Recent traces for sparklines, as measured. Not `@Published` on its own: it only changes
-    /// together with `snapshot` and is updated first, so an observer woken by `snapshot`
-    /// always reads the matching history. Kept when the panel closes, bounded by its capacity.
+    /// Recent traces, as measured. Not `@Published` on its own: it only changes together with
+    /// `snapshot` and is updated first, so an observer woken by `snapshot` always reads the
+    /// matching history. Kept when the panel closes, bounded by its capacity.
     private(set) var history: SystemHistory
     /// False until the current sampling session has published its first snapshot.
     private var sessionHasSnapshot = false
 
     /// `initialSnapshot` seeds preview renders; it is displayed but not recorded in `history`.
-    init(initialSnapshot: SystemSnapshot? = nil, historyCapacity: Int = SystemHistory.defaultCapacity) {
+    /// `initialHistory` seeds the traces of a preview.
+    init(initialSnapshot: SystemSnapshot? = nil, initialHistory: SystemHistory? = nil,
+         historyCapacity: Int = SystemHistory.defaultCapacity) {
         snapshot = initialSnapshot
-        history = SystemHistory(capacity: historyCapacity)
+        history = initialHistory ?? SystemHistory(capacity: historyCapacity)
     }
 
     /// Sampling started or stopped. Every start begins a new session, whose first snapshot
@@ -42,10 +45,12 @@ final class SystemStore: ObservableObject {
     }
 
     /// Records a measured sample and publishes it unchanged; called for every sample of a
-    /// session. Only the first one gets carried values next to it.
+    /// session. Only the first one gets carried values next to it, and a gap in the history
+    /// before it when an earlier session left samples there.
     func publish(_ measured: SystemSnapshot) {
-        history.append(measured)
         let isFirstOfSession = !sessionHasSnapshot
+        if isFirstOfSession, !history.isEmpty { history.appendGap(at: measured.timestamp) }
+        history.append(measured)
         sessionHasSnapshot = true
         carried = isFirstOfSession
             ? SnapshotContinuity.carried(for: measured,
@@ -55,13 +60,45 @@ final class SystemStore: ObservableObject {
     }
 }
 
-/// Devices tab data: the latest device read and whether a read is showing progress. Observed
-/// by the Devices tab, the Refresh button and the scroll position rule only.
+/// The process list (Memory tab, and the System tab's "Top" lines) and what reading it cost.
+@MainActor
+final class ProcessStore: ObservableObject {
+    @Published private(set) var snapshot: ProcessSnapshot?
+    /// Sweep cost, measured on the process queue around each `ProcessReader.read`.
+    private(set) var cost = ProcessSweepCost()
+
+    init(initialSnapshot: ProcessSnapshot? = nil) {
+        snapshot = initialSnapshot
+    }
+
+    func publish(_ snapshot: ProcessSnapshot, milliseconds: Double) {
+        cost.record(milliseconds)
+        self.snapshot = snapshot
+    }
+}
+
+/// Running statistics of the process sweep, for the bench line.
+struct ProcessSweepCost: Equatable {
+    private(set) var reads = 0
+    private(set) var totalMilliseconds: Double = 0
+    private(set) var maximumMilliseconds: Double = 0
+
+    var meanMilliseconds: Double { reads > 0 ? totalMilliseconds / Double(reads) : 0 }
+
+    mutating func record(_ milliseconds: Double) {
+        guard milliseconds.isFinite, milliseconds >= 0 else { return }
+        reads += 1
+        totalMilliseconds += milliseconds
+        maximumMilliseconds = max(maximumMilliseconds, milliseconds)
+    }
+}
+
+/// Devices tab data: the latest device read and whether a read is showing progress.
 @MainActor
 final class DeviceStore: ObservableObject {
     @Published private(set) var snapshot: DeviceSnapshot?
-    /// Progress for the current read ("Reading…", Refresh disabled). Only manual refresh and
-    /// the very first read show it; tab-open and timer reads are silent.
+    /// Progress for the current read ("Reading…"). Only manual refresh and the very first read
+    /// show it; reads after an attach, a detach or the slow timer are silent.
     @Published private(set) var showsProgress = false
 
     /// `initialSnapshot` seeds preview renders without starting a read.
@@ -77,5 +114,59 @@ final class DeviceStore: ObservableObject {
     func publish(_ result: DeviceSnapshot) {
         snapshot = result
         setShowsProgress(false)
+    }
+}
+
+/// The signed battery power history of the Power tab: one sample per battery read taken while
+/// the tab is visible (every 5 s, 10 s in Low Power Mode), in memory only.
+@MainActor
+final class PowerStore: ObservableObject {
+    nonisolated static let capacity = 60
+    @Published private(set) var history: MetricHistory
+    private var sessionHasSample = false
+
+    init(initialHistory: MetricHistory? = nil) {
+        history = initialHistory ?? MetricHistory(capacity: Self.capacity)
+    }
+
+    /// A new session of battery reads starts: its first sample is preceded by a gap.
+    func beginSession() { sessionHasSample = false }
+
+    func record(_ snapshot: BatterySnapshot) {
+        guard snapshot.availability == .present else { return }
+        var next = history
+        if !sessionHasSample, !next.isEmpty { next.record(nil, at: snapshot.timestamp) }
+        sessionHasSample = true
+        next.record(snapshot.powerWatts, at: snapshot.timestamp)
+        history = next
+    }
+}
+
+/// Readings from part B of the core work (see `ExtraReadings`). Nothing writes them yet.
+@MainActor
+final class ExtrasStore: ObservableObject {
+    @Published private(set) var readings: ExtraReadings
+
+    init(readings: ExtraReadings = .none) {
+        self.readings = readings
+    }
+
+    func publish(_ readings: ExtraReadings) {
+        if readings != self.readings { self.readings = readings }
+    }
+}
+
+/// The live values in the tab strip. Published only when a shown value changes (they are
+/// whole numbers), so a sample that moves CPU from 23.2 % to 23.4 % redraws nothing.
+@MainActor
+final class TabValuesStore: ObservableObject {
+    @Published private(set) var values: PanelTabValues
+
+    init(values: PanelTabValues = PanelTabValues()) {
+        self.values = values
+    }
+
+    func update(_ values: PanelTabValues) {
+        if values != self.values { self.values = values }
     }
 }

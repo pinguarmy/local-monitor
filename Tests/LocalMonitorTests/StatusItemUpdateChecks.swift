@@ -5,12 +5,18 @@ import SystemCore
 
 // Status item rules that keep the menu bar quiet: a title whose width does not depend on the
 // number of digits, the "what changed" rule that lets an update skip the button, the cached
-// images, and the value a load sample is reduced to before it may wake the main thread.
+// images, and the reading a load sample is reduced to before it may wake the main thread.
 
 private func load(cpu: Double?, memoryPercent: Double? = 50) -> SystemLoadSample {
     SystemLoadSample(timestamp: Date(), cpuUsagePercent: cpu,
                      memoryUsedBytes: memoryPercent.map { UInt64(($0 * 10).rounded()) },
                      memoryTotalBytes: memoryPercent == nil ? nil : 1000)
+}
+
+/// The reading the sampler would deliver for a load sample (what the status item is given).
+private func reading(cpu: Double?, memoryPercent: Double? = 50) -> MenuBarReading {
+    MenuBarReading(cpuPercent: StatusItemPresentation.wholePercentValue(cpu),
+                   memoryPercent: StatusItemPresentation.wholePercentValue(memoryPercent))
 }
 
 /// Width of a title in the font the status item button uses.
@@ -40,7 +46,7 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
         let tag = metric.rawValue
         func title(_ percent: Double?) -> String {
             StatusItemPresentation.content(metric: metric, battery: absent,
-                                           load: load(cpu: percent, memoryPercent: percent)).title
+                                           reading: reading(cpu: percent, memoryPercent: percent)).title
         }
         check(title(7) == " " + figureSpace + "7%", "one-digit title is padded (\(tag))")
         check(title(42) == " 42%", "two-digit title is unchanged (\(tag))")
@@ -56,41 +62,42 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
         check(abs(titleWidth(title(nil)) - reference) < 0.01, "placeholder is as wide as a two-digit value (\(tag))")
         check(titleWidth(title(100)) > reference, "100% is wider (\(tag))")
         // The padding is for the eye only: tooltip and accessibility text stay unpadded.
-        let content = StatusItemPresentation.content(metric: metric, battery: absent, load: load(cpu: 7, memoryPercent: 7))
+        let content = StatusItemPresentation.content(metric: metric, battery: absent, reading: reading(cpu: 7, memoryPercent: 7))
         check(!content.toolTip.contains(figureSpace) && !content.accessibilityValue.contains(figureSpace)
                 && content.toolTip.contains("7%") && content.accessibilityValue.contains("7%"),
               "tooltip and accessibility value are not padded (\(tag))")
     }
     // Battery mode keeps its format.
     let low = BatterySnapshot(isPresent: true, percentage: 5, powerSource: "Battery Power", isCharging: false)
-    check(StatusItemPresentation.content(metric: .battery, battery: low, load: nil).title == " 5%",
+    check(StatusItemPresentation.content(metric: .battery, battery: low, reading: nil).title == " 5%",
           "battery title is not padded")
-    check(StatusItemPresentation.content(metric: .iconOnly, battery: low, load: nil).title == "", "icon only has no title")
+    check(StatusItemPresentation.content(metric: .iconOnly, battery: low, reading: nil).title == "", "icon only has no title")
 
-    // The value a sample is reduced to: only a change of this number needs the main thread.
-    check(StatusItemPresentation.displayedPercent(metric: .cpu, load: load(cpu: 23.4)) == 23, "cpu displayed percent")
-    check(StatusItemPresentation.displayedPercent(metric: .cpu, load: load(cpu: nil)) == nil, "cpu before the first delta")
-    check(StatusItemPresentation.displayedPercent(metric: .memory, load: load(cpu: nil, memoryPercent: 60.4)) == 60,
-          "memory displayed percent")
-    check(StatusItemPresentation.displayedPercent(metric: .memory, load: load(cpu: 5, memoryPercent: nil)) == nil,
-          "memory not read")
-    check(StatusItemPresentation.displayedPercent(metric: .cpu, load: nil) == nil, "no sample")
-    check(StatusItemPresentation.displayedPercent(metric: .battery, load: load(cpu: 23)) == nil
-            && StatusItemPresentation.displayedPercent(metric: .iconOnly, load: load(cpu: 23)) == nil,
+    // The reading a sample is reduced to: only a change of it needs the main thread.
+    var builder = MenuBarReadingBuilder()
+    check(builder.reading(metric: .cpu, load: load(cpu: 23.4)) == MenuBarReading(cpuPercent: 23), "cpu reading")
+    check(builder.reading(metric: .cpu, load: load(cpu: nil)) == MenuBarReading(), "cpu before the first delta")
+    check(builder.reading(metric: .memory, load: load(cpu: nil, memoryPercent: 60.4)) == MenuBarReading(memoryPercent: 60),
+          "memory reading")
+    check(builder.reading(metric: .memory, load: load(cpu: 5, memoryPercent: nil)) == MenuBarReading(), "memory not read")
+    check(builder.reading(metric: .cpu, load: load(cpu: 23.4)) == builder.reading(metric: .cpu, load: load(cpu: 22.6)),
+          "samples with the same whole percent give equal readings")
+    check(builder.reading(metric: .battery, load: load(cpu: 23)) == MenuBarReading()
+            && builder.reading(metric: .iconOnly, load: load(cpu: 23)) == MenuBarReading(),
           "battery and icon only show no load number")
     // Title, tooltip and accessibility value depend on the sample only through that number.
     for metric in [MenuBarMetric.cpu, .memory] {
-        let first = StatusItemPresentation.content(metric: metric, battery: absent, load: load(cpu: 23.4, memoryPercent: 23.4))
-        let same = StatusItemPresentation.content(metric: metric, battery: absent, load: load(cpu: 22.6, memoryPercent: 22.6))
-        let next = StatusItemPresentation.content(metric: metric, battery: absent, load: load(cpu: 23.6, memoryPercent: 23.6))
+        let first = StatusItemPresentation.content(metric: metric, battery: absent, reading: reading(cpu: 23.4, memoryPercent: 23.4))
+        let same = StatusItemPresentation.content(metric: metric, battery: absent, reading: reading(cpu: 22.6, memoryPercent: 22.6))
+        let next = StatusItemPresentation.content(metric: metric, battery: absent, reading: reading(cpu: 23.6, memoryPercent: 23.6))
         check(first == same, "samples with the same displayed percent give equal content (\(metric.rawValue))")
         check(first != next, "a different displayed percent gives different content (\(metric.rawValue))")
     }
 
     // What an update has to touch.
-    let cpu23 = StatusItemPresentation.content(metric: .cpu, battery: absent, load: load(cpu: 23))
-    let cpu24 = StatusItemPresentation.content(metric: .cpu, battery: absent, load: load(cpu: 24))
-    let memory = StatusItemPresentation.content(metric: .memory, battery: absent, load: load(cpu: 23, memoryPercent: 23))
+    let cpu23 = StatusItemPresentation.content(metric: .cpu, battery: absent, reading: reading(cpu: 23))
+    let cpu24 = StatusItemPresentation.content(metric: .cpu, battery: absent, reading: reading(cpu: 24))
+    let memory = StatusItemPresentation.content(metric: .memory, battery: absent, reading: reading(cpu: 23, memoryPercent: 23))
     check(StatusItemPresentation.changes(from: nil, to: cpu23) == .all, "first update applies everything")
     check(StatusItemPresentation.changes(from: cpu23, to: cpu23).isEmpty, "unchanged content touches nothing")
     check(StatusItemPresentation.changes(from: cpu23, to: cpu24) == [.title, .toolTip, .accessibilityValue],
@@ -99,8 +106,8 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
           "another metric with the same number replaces the image and keeps the title")
     let charging = BatterySnapshot(isPresent: true, percentage: 80, powerSource: "AC Power", isCharging: true)
     let notCharging = BatterySnapshot(isPresent: true, percentage: 80, powerSource: "AC Power", isCharging: false)
-    let batteryCharging = StatusItemPresentation.content(metric: .battery, battery: charging, load: nil)
-    let batteryIdle = StatusItemPresentation.content(metric: .battery, battery: notCharging, load: nil)
+    let batteryCharging = StatusItemPresentation.content(metric: .battery, battery: charging, reading: nil)
+    let batteryIdle = StatusItemPresentation.content(metric: .battery, battery: notCharging, reading: nil)
     check(StatusItemPresentation.changes(from: batteryIdle, to: batteryCharging).contains(.image)
             && !StatusItemPresentation.changes(from: batteryIdle, to: batteryCharging).contains(.title),
           "plugging in changes the image, not the title")
@@ -108,7 +115,7 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
     let later = BatterySnapshot(timestamp: Date().addingTimeInterval(5), isPresent: true, percentage: 80,
                                 powerSource: "AC Power", isCharging: false)
     check(StatusItemPresentation.changes(from: batteryIdle,
-                                         to: StatusItemPresentation.content(metric: .battery, battery: later, load: nil)).isEmpty,
+                                         to: StatusItemPresentation.content(metric: .battery, battery: later, reading: nil)).isEmpty,
           "a battery refresh with the same reading touches nothing")
 
     // Image cache: one lookup per symbol, the same instance afterwards, unknown names remembered.

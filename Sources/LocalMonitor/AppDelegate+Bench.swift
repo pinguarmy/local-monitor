@@ -16,7 +16,10 @@ import Darwin
 /// then, over the steady window that starts after a 4 s settle: `cpu_ms` (user + system),
 /// `interrupt_wakeups`, `idle_wakeups`, and `footprint_kb` at the end of the window; finally
 /// `reopen_ms`, the synchronous part of opening the panel a second time (panel runs only; `-1`
-/// when the first close had not completed, which is always the case on a locked screen).
+/// when the first close had not completed, which is always the case on a locked screen);
+/// then the measured cost of the readers over the whole run: `process_reads`,
+/// `process_ms_mean` and `process_ms_max` (the process sweep on its queue), `menu_reads` and
+/// `menu_read_ms` (mean of one menu bar read on its queue, `-1` without reads).
 extension HarnessOptions {
     var benchSeconds: TimeInterval? {
         value(after: "--bench").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 600) : nil }
@@ -115,7 +118,8 @@ extension AppDelegate {
                     func f(_ value: Double) -> String { String(format: "%.1f", value) }
                     let line = "BENCH panel=\(options.benchPanel) page=\(monitor.page.rawValue) metric=\(menuBar.metric.rawValue) seconds=\(Int(seconds)) launch_ms=\(f(launchMs)) toggle_ms=\(f(toggleMs)) first_sample_ms=\(f(firstSampleMs)) first_cpu_ms=\(f(firstCPUMs)) cpu_ms=\(f(cpu)) interrupt_wakeups=\(interrupt) idle_wakeups=\(idle) footprint_kb=\(BenchProbe.footprintKilobytes()) panel_shown_at_end=\(shown)"
                     let finish: (Double) -> Void = { [self] reopenMs in
-                        print(line + " reopen_ms=\(f(reopenMs))")
+                        let cost = monitor.processStore.cost
+                        print(line + " reopen_ms=\(f(reopenMs)) process_reads=\(cost.reads) process_ms_mean=\(f(cost.meanMilliseconds)) process_ms_max=\(f(cost.maximumMilliseconds)) menu_reads=\(loadSampler.readCount) menu_read_ms=\(String(format: "%.3f", loadSampler.meanReadMilliseconds ?? -1))")
                         if popover.isShown { popover.performClose(nil) }
                         applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
                         fflush(stdout)

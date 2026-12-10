@@ -3,8 +3,8 @@ import Combine
 import SystemCore
 import DeviceCore
 
-// The rule that carries CPU usage and network rates across a sampling restart, the stores that
-// publish each tab's data separately from the panel chrome, and the footer caption rules.
+// The rule that carries CPU usage and network rates across a sampling restart, and the stores
+// that publish each tab's data separately from the panel chrome.
 
 /// Canonical JSON of a snapshot, to compare two of them field for field, including any field
 /// `SystemCore` adds later (the type is `Codable`, not `Equatable`).
@@ -33,35 +33,29 @@ func runSnapshotContinuityChecks(_ check: (Bool, String) -> Void) {
     let carried = SnapshotContinuity.carried(for: first, previouslyDisplayed: onScreen)
     check(carried == onScreen, "CPU usage and network rates are carried")
     check(SnapshotContinuity.displayed(first, carried: carried) == onScreen, "and are on screen under the first snapshot")
-    // The rows the bare first snapshot would drop stay visible, with the earlier values.
+    // What the System tab shows under the bare first snapshot: the earlier values, not gaps.
     L10n.language = .english
-    let carriedCPURows = VisibleMetrics.cpuRows(first.cpu, carried: carried)
-    check(!VisibleMetrics.cpuRows(first.cpu).contains { $0.title == L10n.cpuUsage } && VisibleMetrics.cpuGauge(first.cpu) == nil,
-          "without carried values the first snapshot has no CPU usage row or gauge")
-    check(carriedCPURows.first?.title == L10n.cpuUsage && carriedCPURows.first?.value == MonitorFormat.percent(41.5)
-            && VisibleMetrics.cpuGauge(first.cpu, carried: carried)?.fraction == 0.415,
-          "the CPU usage row and gauge stay visible")
-    check(carriedCPURows.count == VisibleMetrics.cpuRows(first.cpu).count + 1, "the other CPU rows are the measured ones")
-    let carriedNetworkRows = VisibleMetrics.networkRows(first.network, carried: carried)
-    check(VisibleMetrics.networkRows(first.network).count == 1 && carriedNetworkRows.count == 3
-            && carriedNetworkRows[0].value == MonitorFormat.bytesPerSecond(3000)
-            && carriedNetworkRows[1].value == MonitorFormat.bytesPerSecond(700)
-            && carriedNetworkRows[2] == VisibleMetrics.networkRows(first.network)[0],
-          "the network rate rows stay visible above the measured totals")
-    check(VisibleMetrics.cpuGauge(first.cpu, carried: DeltaValues(cpuUsagePercent: .nan)) == nil,
-          "a carried value that is not finite gives no gauge")
+    func cpuValue(_ snapshot: SystemSnapshot, _ carried: DeltaValues) -> String? {
+        SystemPageModel.cpu(snapshot.cpu, displayed: SnapshotContinuity.displayed(snapshot, carried: carried),
+                            history: SystemHistory(), processes: nil)?.value
+    }
+    func networkNow(_ snapshot: SystemSnapshot, _ carried: DeltaValues) -> [Double?] {
+        let network = SystemPageModel.network(snapshot.network, displayed: SnapshotContinuity.displayed(snapshot, carried: carried),
+                                              history: SystemHistory(), wifi: nil)
+        return [network?.downloadNow, network?.uploadNow]
+    }
+    check(cpuValue(first, .none) == nil, "without carried values the first snapshot has no CPU usage value")
+    check(cpuValue(first, carried) == "42", "the CPU usage value stays visible")
+    check(networkNow(first, .none) == [nil, nil] && networkNow(first, carried) == [3000, 700],
+          "the network rates stay visible")
+    check(cpuValue(first, DeltaValues(cpuUsagePercent: .nan)) == nil, "a carried value that is not finite gives no value")
 
     // Measured values are never replaced.
     let measured = makeSystemSnapshot(at: 300, usage: 5, download: 10, upload: 20)
     check(SnapshotContinuity.carried(for: measured, previouslyDisplayed: onScreen) == .none, "nothing is carried under measured values")
-    check(VisibleMetrics.cpuRows(measured.cpu, carried: onScreen).first?.value == MonitorFormat.percent(5)
-            && VisibleMetrics.cpuGauge(measured.cpu, carried: onScreen)?.fraction == 0.05
-            && VisibleMetrics.networkRows(measured.network, carried: onScreen)[0].value == MonitorFormat.bytesPerSecond(10)
-            && VisibleMetrics.networkRows(measured.network, carried: onScreen)[1].value == MonitorFormat.bytesPerSecond(20),
-          "measured values win over carried ones")
+    check(cpuValue(measured, onScreen) == "5" && networkNow(measured, onScreen) == [10, 20], "measured values win over carried ones")
     let zero = makeSystemSnapshot(at: 300, usage: 0, download: 0, upload: 0)
-    check(SnapshotContinuity.carried(for: zero, previouslyDisplayed: onScreen) == .none
-            && VisibleMetrics.cpuRows(zero.cpu, carried: onScreen).first?.value == MonitorFormat.percent(0),
+    check(SnapshotContinuity.carried(for: zero, previouslyDisplayed: onScreen) == .none && cpuValue(zero, onScreen) == "0",
           "a measured zero is a value, not a gap")
 
     // Each field is carried on its own.
@@ -77,8 +71,9 @@ func runSnapshotContinuityChecks(_ check: (Bool, String) -> Void) {
     check(SnapshotContinuity.carried(for: unreadable, previouslyDisplayed: onScreen) == .none
             && SnapshotContinuity.displayed(unreadable, carried: onScreen) == .none,
           "nothing is carried into a group that was not read")
-    check(VisibleMetrics.cpuRows(nil, carried: onScreen).isEmpty && VisibleMetrics.cpuGauge(nil, carried: onScreen) == nil
-            && VisibleMetrics.networkRows(nil, carried: onScreen).isEmpty, "a group that was not read stays absent")
+    check(SystemPageModel.cpu(nil, displayed: onScreen, history: SystemHistory(), processes: nil) == nil
+            && SystemPageModel.network(nil, displayed: onScreen, history: SystemHistory(), wifi: nil) == nil,
+          "a group that was not read stays absent")
     let unreadBefore = SnapshotContinuity.displayed(makeSystemSnapshot(at: 90, usage: nil, hasCPU: false, hasNetwork: false),
                                                     carried: onScreen)
     check(SnapshotContinuity.carried(for: first, previouslyDisplayed: unreadBefore) == .none,
@@ -144,13 +139,17 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
     check(store.carried == DeltaValues(cpuUsagePercent: 50, downloadBytesPerSecond: 1, uploadBytesPerSecond: 2),
           "a restart before the warm-up sample keeps the carried values")
 
-    // History records what was measured, including the gaps, and survives the close.
-    check(store.history.cpuUsagePercent.map { $0.value } == [nil, 20, nil, 35, nil, 50, nil, nil],
+    // History records what was measured, including the gaps, and survives the close. Every
+    // session after the first starts with a gap, so the chart never joins two sessions.
+    check(store.history.cpuUsagePercent.map { $0.value } == [nil, 20, nil, nil, 35, nil, 50, nil, nil, nil, nil],
           "history never contains carried values")
-    check(store.history.networkDownloadBytesPerSecond.map { $0.value } == [nil, 100, nil, 300, nil, 1, nil, nil],
+    check(store.history.networkDownloadBytesPerSecond.map { $0.value } == [nil, 100, nil, nil, 300, nil, 1, nil, nil, nil, nil],
           "network history as measured")
-    check(store.history.memoryUsedFraction.count == 8 && store.history.cpuUsagePercent.first?.timestamp == Date(timeIntervalSince1970: 1),
-          "history is kept across close and reopen")
+    check(store.history.memoryUsedBytes.count == 11 && store.history.coreUsagePercent.count == 11
+            && store.history.cpuUsagePercent.first?.timestamp == Date(timeIntervalSince1970: 1),
+          "history is kept across close and reopen, every trace aligned")
+    check(store.history.memoryUsedBytes.values[2] == nil && store.history.memoryUsedBytes.values[3] == 6,
+          "the session gap is a gap in every trace")
     let bounded = SystemStore(historyCapacity: 4)
     bounded.setSampling(true)
     for index in 0..<50 { bounded.publish(makeSystemSnapshot(at: Double(index), usage: Double(index))) }
@@ -179,7 +178,7 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
 
     // The model publishes page-level state only: data goes through the stores.
     let monitor = MonitorModel(initialDevices: DeviceSnapshot(status: .noDevice, message: ""),
-                               initialSystem: makeSystemSnapshot(at: 7, usage: 11))
+                               initialSystem: makeSystemSnapshot(at: 7, usage: 11), usesDeviceMonitor: false)
     check(monitor.system?.cpu?.usagePercent == 11 && monitor.devices?.status == .noDevice,
           "model accessors forward to the stores")
     check(monitor.systemStore.snapshot?.timestamp == monitor.system?.timestamp
@@ -194,34 +193,10 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
     check(chromeChanges == 0, "system samples and device reads do not invalidate the panel chrome")
     check(monitor.system?.cpu?.usagePercent == 12 && monitor.devices?.status == .timedOut && !monitor.isSampling
             && !monitor.showsDeviceProgress, "the accessors follow the stores")
-    monitor.page = .battery
+    monitor.page = .power
     check(chromeChanges == 1, "a tab change does")
     monitor.updateVisibility(true)
     monitor.updateVisibility(false)
     check(chromeChanges == 1, "opening and closing the panel on another tab publishes nothing on the model")
     chromeObserver.cancel()
-}
-
-func runSamplingCaptionChecks(_ check: (Bool, String) -> Void) {
-    for language in AppLanguage.allCases {
-        L10n.language = language
-        let tag = language.rawValue
-        check(SamplingCaption.system(isSampling: true, lowPower: false) == L10n.systemSamplingEvery(seconds: 2),
-              "system caption while sampling (\(tag))")
-        check(SamplingCaption.system(isSampling: true, lowPower: true) == L10n.systemSamplingEvery(seconds: 5),
-              "system caption in Low Power Mode (\(tag))")
-        check(SamplingCaption.system(isSampling: false, lowPower: false) == L10n.systemSamplingPaused,
-              "system caption when paused (\(tag))")
-        check(SamplingCaption.battery(hasBattery: true, lowPower: false) == L10n.batteryRefreshEvery(seconds: 5)
-                && SamplingCaption.battery(hasBattery: true, lowPower: true) == L10n.batteryRefreshEvery(seconds: 10),
-              "battery caption follows its interval (\(tag))")
-        check(SamplingCaption.battery(hasBattery: false, lowPower: false) == L10n.batteryEventsOnlyCaption,
-              "battery caption without a battery (\(tag))")
-        check(SamplingCaption.devices(lastIssue: nil, lowPower: false) == L10n.devicesCheckEvery(seconds: 10)
-                && SamplingCaption.devices(lastIssue: .deviceUnreadable, lowPower: false) == L10n.devicesCheckEvery(seconds: 10),
-              "devices caption while re-reading (\(tag))")
-        check(SamplingCaption.devices(lastIssue: nil, lowPower: true) == L10n.devicesPolicyCaption
-                && SamplingCaption.devices(lastIssue: .notificationCleanupFailed, lowPower: false) == L10n.devicesPolicyCaption,
-              "devices caption without a timer (\(tag))")
-    }
 }
