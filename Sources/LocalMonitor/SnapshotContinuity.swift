@@ -1,43 +1,47 @@
 import Foundation
 import SystemCore
 
+/// The System tab values that are differences between two reads: CPU usage and network rates.
+struct DeltaValues: Equatable {
+    var cpuUsagePercent: Double?
+    var downloadBytesPerSecond: Double?
+    var uploadBytesPerSecond: Double?
+
+    static let none = DeltaValues()
+}
+
 /// Keeps delta-based rows on screen across a sampling restart.
 ///
 /// CPU usage and network rates are differences between two reads. Every time the panel opens
 /// or returns to the System tab the reader's baselines are reset, so the first snapshot of the
 /// new session has neither, `VisibleMetrics` drops those rows, and they pop back when the
 /// warm-up sample arrives. To avoid that flicker the first snapshot of a session is shown with
-/// the last known values in exactly those fields until the warm-up sample replaces them
-/// (`SamplingPolicy.warmUpDelay`, a fraction of a second later).
+/// the values that were on screen before in exactly those rows, until the warm-up sample
+/// replaces them (`SamplingPolicy.earlyReadDelays`, a fraction of a second later).
+///
+/// The carried values travel next to the snapshot, never inside it. The snapshot a store
+/// publishes is always the one the reader returned: this file does not call any initialiser of
+/// `SystemSnapshot` or its parts, so a field that `SystemCore` adds later cannot be lost here.
 enum SnapshotContinuity {
-    /// `snapshot` with CPU usage and network rates taken from `previous` where `snapshot`
-    /// has none. Everything else, including the timestamp and all totals, stays as measured.
-    /// Nothing is invented: without an earlier value the field stays nil, and a group that
-    /// could not be read at all (`cpu` or `network` nil) stays nil.
-    static func carryingForward(_ snapshot: SystemSnapshot, from previous: SystemSnapshot?) -> SystemSnapshot {
-        guard let previous else { return snapshot }
-        var cpu = snapshot.cpu
-        if let current = snapshot.cpu, current.usagePercent == nil, let usage = previous.cpu?.usagePercent {
-            cpu = CPUStats(logicalCoreCount: current.logicalCoreCount, physicalCoreCount: current.physicalCoreCount,
-                           usagePercent: usage, loadAverage1: current.loadAverage1,
-                           loadAverage5: current.loadAverage5, loadAverage15: current.loadAverage15)
-        }
-        var network = snapshot.network
-        if let current = snapshot.network, let earlier = previous.network,
-           (current.downloadBytesPerSecond == nil && earlier.downloadBytesPerSecond != nil)
-            || (current.uploadBytesPerSecond == nil && earlier.uploadBytesPerSecond != nil) {
-            // `intervalSeconds` stays as measured (nil): it describes this read, not the carried rates.
-            network = NetworkStats(receivedBytes: current.receivedBytes, sentBytes: current.sentBytes,
-                                   downloadBytesPerSecond: current.downloadBytesPerSecond ?? earlier.downloadBytesPerSecond,
-                                   uploadBytesPerSecond: current.uploadBytesPerSecond ?? earlier.uploadBytesPerSecond,
-                                   intervalSeconds: current.intervalSeconds)
-        }
-        guard cpu?.usagePercent != snapshot.cpu?.usagePercent
-                || network?.downloadBytesPerSecond != snapshot.network?.downloadBytesPerSecond
-                || network?.uploadBytesPerSecond != snapshot.network?.uploadBytesPerSecond else { return snapshot }
-        return SystemSnapshot(timestamp: snapshot.timestamp, cpu: cpu, gpu: snapshot.gpu, memory: snapshot.memory,
-                              disk: snapshot.disk, network: network, thermalState: snapshot.thermalState,
-                              isLowPowerModeEnabled: snapshot.isLowPowerModeEnabled,
-                              uptimeSeconds: snapshot.uptimeSeconds, limitations: snapshot.limitations)
+    /// The delta values on screen while `snapshot` is shown together with `carried`: its own
+    /// where it has them, the carried ones otherwise. A group that could not be read at all
+    /// (`cpu` or `network` nil) shows nothing, whatever is carried.
+    static func displayed(_ snapshot: SystemSnapshot?, carried: DeltaValues) -> DeltaValues {
+        guard let snapshot else { return .none }
+        return DeltaValues(
+            cpuUsagePercent: snapshot.cpu.flatMap { $0.usagePercent ?? carried.cpuUsagePercent },
+            downloadBytesPerSecond: snapshot.network.flatMap { $0.downloadBytesPerSecond ?? carried.downloadBytesPerSecond },
+            uploadBytesPerSecond: snapshot.network.flatMap { $0.uploadBytesPerSecond ?? carried.uploadBytesPerSecond })
+    }
+
+    /// What to carry under `snapshot`, the first of a session: the previously displayed value
+    /// for each delta the snapshot lacks. Nothing is invented: a value the snapshot measured
+    /// is never replaced (zero is a value), a value nobody had before stays nil, and so does
+    /// everything in a group that was not read.
+    static func carried(for snapshot: SystemSnapshot, previouslyDisplayed previous: DeltaValues) -> DeltaValues {
+        DeltaValues(
+            cpuUsagePercent: snapshot.cpu.flatMap { $0.usagePercent == nil ? previous.cpuUsagePercent : nil },
+            downloadBytesPerSecond: snapshot.network.flatMap { $0.downloadBytesPerSecond == nil ? previous.downloadBytesPerSecond : nil },
+            uploadBytesPerSecond: snapshot.network.flatMap { $0.uploadBytesPerSecond == nil ? previous.uploadBytesPerSecond : nil })
     }
 }

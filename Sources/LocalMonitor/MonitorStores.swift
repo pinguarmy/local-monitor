@@ -11,9 +11,13 @@ import DeviceCore
 /// is its only writer (sampling lifecycle, timers and the reader live there); views read it.
 @MainActor
 final class SystemStore: ObservableObject {
-    /// The snapshot to display. The first snapshot of a sampling session may carry CPU usage
-    /// and network rates over from the previous one (`SnapshotContinuity`); `history` never does.
+    /// The latest snapshot, exactly as the reader returned it.
     @Published private(set) var snapshot: SystemSnapshot?
+    /// CPU usage and network rates to show where `snapshot` has none yet: set for the first
+    /// snapshot of a sampling session, from what was on screen before (`SnapshotContinuity`),
+    /// and empty for every later one. Not `@Published` on its own: it only changes together
+    /// with `snapshot` and is written first. `history` never contains carried values.
+    private(set) var carried = DeltaValues.none
     /// True while the System tab is being sampled on a timer.
     @Published private(set) var isSampling = false
     /// Recent traces for sparklines, as measured. Not `@Published` on its own: it only changes
@@ -37,12 +41,17 @@ final class SystemStore: ObservableObject {
         if isSampling != sampling { isSampling = sampling }
     }
 
-    /// Records a measured sample and publishes it; called for every sample of a session.
+    /// Records a measured sample and publishes it unchanged; called for every sample of a
+    /// session. Only the first one gets carried values next to it.
     func publish(_ measured: SystemSnapshot) {
         history.append(measured)
         let isFirstOfSession = !sessionHasSnapshot
         sessionHasSnapshot = true
-        snapshot = isFirstOfSession ? SnapshotContinuity.carryingForward(measured, from: snapshot) : measured
+        carried = isFirstOfSession
+            ? SnapshotContinuity.carried(for: measured,
+                                         previouslyDisplayed: SnapshotContinuity.displayed(snapshot, carried: carried))
+            : .none
+        snapshot = measured
     }
 }
 

@@ -33,12 +33,14 @@ enum VisibleMetrics {
 
     // MARK: System tab
 
-    /// The first frame has no delta baseline, so the usage row is absent while usagePercent is nil.
+    /// The first frame has no delta baseline, so the usage row is absent while usagePercent is nil,
+    /// unless `carried` has the value that was on screen before a sampling restart
+    /// (`SnapshotContinuity`). A measured value always wins over a carried one.
     /// Load lists only the sampled windows; the row disappears when none were read.
-    static func cpuRows(_ cpu: CPUStats?) -> [MetricItem] {
+    static func cpuRows(_ cpu: CPUStats?, carried: DeltaValues = .none) -> [MetricItem] {
         guard let cpu else { return [] }
         var rows: [MetricItem] = []
-        if let usage = cpu.usagePercent {
+        if let usage = cpu.usagePercent ?? carried.cpuUsagePercent {
             rows.append(MetricItem(title: L10n.cpuUsage, value: MonitorFormat.percent(usage)))
         }
         rows.append(MetricItem(title: L10n.cpuCores,
@@ -54,8 +56,8 @@ enum VisibleMetrics {
     }
 
     /// Present only together with the usage row, which is then the first row.
-    static func cpuGauge(_ cpu: CPUStats?) -> MetricGauge? {
-        guard let usage = cpu?.usagePercent, usage.isFinite else { return nil }
+    static func cpuGauge(_ cpu: CPUStats?, carried: DeltaValues = .none) -> MetricGauge? {
+        guard let cpu, let usage = cpu.usagePercent ?? carried.cpuUsagePercent, usage.isFinite else { return nil }
         return MetricGauge(fraction: usage / 100, spokenLabel: L10n.cpuUsageAccessibility,
                            spokenValue: MonitorFormat.percent(usage))
     }
@@ -117,14 +119,15 @@ enum VisibleMetrics {
         return usageGauge(used: diskUsedBytes(disk), total: disk.totalBytes, spokenLabel: L10n.diskUsageAccessibility)
     }
 
-    /// Rates need two samples of the same interfaces; they stay hidden until then.
-    static func networkRows(_ network: NetworkStats?) -> [MetricItem] {
+    /// Rates need two samples of the same interfaces; they stay hidden until then, unless
+    /// `carried` has the rates that were on screen before a sampling restart.
+    static func networkRows(_ network: NetworkStats?, carried: DeltaValues = .none) -> [MetricItem] {
         guard let network else { return [] }
         var rows: [MetricItem] = []
-        if let download = network.downloadBytesPerSecond {
+        if let download = network.downloadBytesPerSecond ?? carried.downloadBytesPerSecond {
             rows.append(MetricItem(title: L10n.download, value: MonitorFormat.bytesPerSecond(download)))
         }
-        if let upload = network.uploadBytesPerSecond {
+        if let upload = network.uploadBytesPerSecond ?? carried.uploadBytesPerSecond {
             rows.append(MetricItem(title: L10n.upload, value: MonitorFormat.bytesPerSecond(upload)))
         }
         rows.append(MetricItem(title: L10n.receivedSent,

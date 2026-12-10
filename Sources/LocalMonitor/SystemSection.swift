@@ -30,11 +30,13 @@ struct SystemSection: View {
     /// Each group appears only when it has rows; dividers go only between visible groups.
     @ViewBuilder
     private func systemGroups(_ snapshot: SystemSnapshot) -> some View {
-        let cpuRows = VisibleMetrics.cpuRows(snapshot.cpu)
+        // Shown under the first snapshot after a sampling restart, which has no deltas of its own.
+        let carried = store.carried
+        let cpuRows = VisibleMetrics.cpuRows(snapshot.cpu, carried: carried)
         let gpuRows = VisibleMetrics.gpuRows(snapshot.gpu)
         let memoryRows = VisibleMetrics.memoryRows(snapshot.memory)
         let diskRows = VisibleMetrics.diskRows(snapshot.disk)
-        let networkRows = VisibleMetrics.networkRows(snapshot.network)
+        let networkRows = VisibleMetrics.networkRows(snapshot.network, carried: carried)
         let showCPU = !cpuRows.isEmpty
         let showGPU = !gpuRows.isEmpty
         let showMemory = !memoryRows.isEmpty
@@ -42,7 +44,7 @@ struct SystemSection: View {
         let showNetwork = !networkRows.isEmpty
 
         if showCPU {
-            MetricGroup(title: L10n.groupCPU, rows: cpuRows, gauge: VisibleMetrics.cpuGauge(snapshot.cpu))
+            MetricGroup(title: L10n.groupCPU, rows: cpuRows, gauge: VisibleMetrics.cpuGauge(snapshot.cpu, carried: carried))
         }
         if showGPU {
             if showCPU { Divider() }
