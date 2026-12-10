@@ -1,22 +1,23 @@
 # Local Monitor
 
-A lightweight macOS menu bar app for system resources, Mac battery health, and battery information from USB-connected devices. The menu bar item can show battery charge, CPU usage or memory usage.
+A lightweight macOS menu bar instrument: CPU per core, memory and what is using it, GPU, disks, network, the Mac's power flow and battery health, and battery information from USB-connected iPhones and iPads. Minimal, monospaced and read-only.
 
 [Download 0.4.0](https://github.com/pinguarmy/local-monitor/releases/tag/v0.4.0-beta) · [MIT License](LICENSE)
 
 ## Features
 
-| Tab | Metrics |
+| Tab | What it shows |
 | --- | --- |
-| System | CPU usage, cores and load; GPU model and utilization; memory, swap and pressure; disk usage; network rates and totals. |
-| Battery | Charge and power status, time remaining or time until full, power adapter wattage, design and full-charge capacity, estimated capacity ratio, cycles, temperature, voltage, current and battery-side power. |
-| Devices | USB-connected iPhone/iPad model (with the product name for known iPhones), OS version and available battery charge, charging status, temperature, cycles and capacity. |
+| System | Total and per-core CPU (performance and efficiency cores, as bars or a heat strip) with a 2-minute chart; GPU model, cores, utilization and memory; memory composition, pressure and swap; volumes and disk read/write; network down/up per interface with Wi-Fi signal, transmit rate and channel; thermal state, processor and SSD temperature (experimental), uptime; the top apps by CPU and memory. |
+| Memory | What is using memory: the current user's apps with their helpers grouped under the app, as a sortable list (memory, CPU, process count) or a treemap; right-click a row to copy its name or PIDs; memory composition (app, wired, compressed, cached files, free), compression ratio, swap and paging activity. |
+| Power | Power flow from adapter to battery and system, charge and time estimates, adapter wattage, battery power with a chart, capacity, cycles, temperature, voltage and current. |
+| Devices | USB-connected iPhone/iPad model, OS version, battery charge, charging state and power, temperature, cycles and capacity, updated when a device is plugged in or out; battery levels of Bluetooth accessories (experimental). |
 
-Unavailable metrics are hidden. Each tab updates only while you are looking at it: system metrics every 2 seconds, the Mac battery every 5 seconds (and on power events), connected devices every 10 seconds, so plugging in a phone shows up without a refresh. Intervals lengthen in Low Power Mode, and everything in the panel stops when it closes.
+Unavailable metrics are hidden, never estimated. Each tab reads only while it is visible: System every 2 seconds (with the process list every 6 seconds, Wi-Fi and temperatures every 10 seconds), Memory every 2 seconds with the process list at most every 3 seconds, Power every 5 seconds and on power events, Devices when a device connects or disconnects, on ⌘R and every 30 seconds. Intervals lengthen in Low Power Mode. Everything stops when the panel closes, the display sleeps or the screen locks. Charts keep the last two minutes in memory only.
 
-The menu bar item shows battery charge by default, or CPU usage on a Mac without a battery. You can switch it to CPU usage, memory usage or icon only in the panel's menu. CPU and memory modes take one light reading every 3 seconds in the background; battery and icon-only modes sample nothing while the panel is closed.
+The menu bar can show battery charge, CPU usage, a CPU graph, per-core bars, memory usage, CPU and memory together, network rates, or just an icon (choose in the panel's ⋯ menu). Its width never changes with the numbers. CPU and memory styles take one light reading every 3 seconds in the background; the core and network styles read only per-core ticks or interface counters; battery and icon-only modes sample nothing while the panel is closed.
 
-The interface is available in English and Simplified Chinese and follows the system language. Shortcuts in the panel: ⌘1–⌘3 switch tabs, ⌘R refreshes, ⌘Q quits. Launch at Login is an opt-in toggle in the panel's menu.
+The interface is available in English and Simplified Chinese and follows the system language. Shortcuts in the panel: ⌘1–⌘4 switch tabs, ⌘R refreshes, ⌘P pins the panel open, ⌘Q quits. Click a value to copy it; hover a chart to read its values. Launch at Login is an opt-in toggle in the panel's menu.
 
 ## Install
 
@@ -26,11 +27,13 @@ The interface is available in English and Simplified Chinese and follows the sys
 
 Quit the previous version before replacing it. To connect a phone, use a data cable, unlock the device, and confirm trust yourself if macOS asks. Devices that are only visible over Wi-Fi are skipped.
 
-The minimum deployment target is macOS 13. The Intel build is compiled and tested in CI under Rosetta 2 but has not been run on Intel hardware. This is a Beta release with an ad-hoc signature, not Apple notarization. Use the normal macOS open process if prompted; do not disable system security protections.
+The minimum deployment target is macOS 13. The Intel build is compiled and tested under Rosetta 2 but has not been run on Intel hardware. This is a Beta release with an ad-hoc signature, not Apple notarization. Use the normal macOS open process if prompted; do not disable system security protections.
 
 ## Local and read-only
 
-No network requests, uploads, history database or root access. The only things stored are your menu bar choice and, if you turn it on, the Launch at Login registration. The app does not control charging, fans or system sleep. Mobile-device support uses non-public system interfaces and is experimental; availability varies by OS and device.
+No network requests, uploads, history database or root access. The only things stored are your menu bar choice and, if you turn it on, the Launch at Login registration. The app does not control charging, fans or system sleep. The process list is read with public libproc calls, for the current user's processes only (others are only counted) and only while it is shown; it shows app and program names, never paths or arguments. Wi-Fi link quality comes from public CoreWLAN without the network name or any address, so no Location permission is needed.
+
+Mobile-device support, the temperature sensors and accessory batteries use non-public system interfaces and are experimental; availability varies by OS and device, and each is simply hidden when it does not work. The app does not use the SMC.
 
 The capacity ratio is not an official battery health rating. Battery-side power is not whole-system power consumption. See [metric definitions](docs/DATA_SOURCES.md), [privacy](PRIVACY.md) and [security](SECURITY.md).
 
@@ -47,13 +50,18 @@ bash scripts/install-app.sh    # Quit the app before installing
 
 A full Xcode environment also supports `swift build` and `swift test`. `LOCAL_MONITOR_ARCH=x86_64 bash scripts/test-direct.sh` builds and runs the tests as x86_64 (through Rosetta 2 on Apple Silicon). The app icon is drawn at build time by `scripts/make-app-icon.swift`; the repository contains no image files.
 
+## Checks
+
+`scripts/ci-local.sh` is the project's CI. `static` runs anywhere, Linux included (privacy guard, script syntax, test registration); it is all that hosted CI runs. `full` runs on a Mac before a merge: every standalone test (also as x86_64 when Rosetta 2 is installed), the universal app, its launch, sampling and menu bar runs, and preview renders of every tab in both languages and appearances into `.build/previews`. `package` runs `swift test` where Xcode is installed.
+
 ## Command line
 
 ```bash
 .build/direct/local-monitor-cli --system
 .build/direct/local-monitor-cli --battery
-.build/direct/local-monitor-cli --devices
-.build/direct/local-monitor-cli --all
+.build/direct/local-monitor-cli --processes 20
+.build/direct/local-monitor-cli --all --sensors
+.build/direct/local-monitor-cli --system --watch 1
 ```
 
-Each invocation outputs one JSON snapshot, without continuous background sampling. Missing fields are omitted, timestamps use ISO 8601, and explanatory text in the output is English regardless of the system language.
+Sections: `--battery` (default), `--system`, `--host`, `--wifi`, `--processes [N]`, `--sensors`, `--accessories` and `--devices`; they combine into one JSON object. `--all` is battery, system, host and Wi-Fi; the process list, sensors, accessories and devices are read only when named. Without `--watch` the tool prints one snapshot (system and process sections take two readings a second apart so that rates are present); `--watch [seconds]` prints one JSON object per line until interrupted. Missing fields are omitted, timestamps use ISO 8601, and explanatory text in the output is English regardless of the system language. The process list names the apps you run: check it before sharing it.

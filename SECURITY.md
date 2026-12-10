@@ -12,9 +12,16 @@ There is no network service, automatic updater, third-party runtime dependency, 
 
 MobileDevice is a non-public system interface. Its ABI and behavior may change. Native calls run off the main thread; a timeout lets the UI return, and a single-task gate prevents repeated calls from accumulating. Socket and loop deadlines provide additional limits. These measures cannot forcibly terminate a private-framework hang or isolate a native crash. Restart the app if necessary.
 
-Device diagnostics run only while the Devices tab is open: when you open it, when you refresh it, and every 10 seconds while it stays visible (not in Low Power Mode). You can use the System and Mac Battery tabs without using the experimental device feature; closing the panel or leaving the tab stops device reads.
+Device diagnostics run only while the Devices tab is open: when you open it, when a device connects or disconnects, when you refresh it, and every 30 seconds while it stays visible (60 seconds in Low Power Mode). The device-notification subscription exists only while the tab is visible. You can use the other tabs without using the experimental device feature; closing the panel or leaving the tab stops device reads.
 
 Replies are limited to 256 KiB and only allowlisted numeric fields at a specific nested path are extracted. Values are checked for type, range and source-specific units, but untested systems and firmware may change their meaning. Do not use these readings for medical, safety or repair decisions.
+
+Two other experimental readers use undocumented functions, each resolved at run time with dlsym so that a missing symbol only hides the value:
+
+- Temperatures use four IOKit HID functions (IOHIDEventSystemClientCreate, IOHIDEventSystemClientSetMatching, IOHIDServiceClientCopyEvent, IOHIDEventGetFloatValue). The client is matched to temperature sensors only (vendor usage page 0xff00, usage 5) and never scheduled on a run loop, so no keyboard, pointer or other input event is delivered to the app. The public HID client lists the same sensors but returns no values. The SMC is not used.
+- Accessory batteries use IOPSCopyPowerSourcesByType, which IOKit exports without a public header, and keep only kind, charge and charging state.
+
+These readers run only while the tab that shows them is visible (temperatures on System every 10 seconds, accessories on Devices every 30 seconds).
 
 ## Signing
 

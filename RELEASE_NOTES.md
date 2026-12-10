@@ -1,27 +1,43 @@
-# Local Monitor v0.4.0 Beta
+# Local Monitor v0.5.0 Beta
 
-A native macOS menu bar app for system and battery monitoring.
+A native macOS menu bar instrument for system, memory, power and battery monitoring, redesigned to be minimal and monospaced, with more ways to read the data.
 
-## New in 0.4.0
+## New in 0.5.0
 
-- The menu bar item can show battery charge, CPU usage, memory usage or just an icon. Macs without an internal battery default to CPU usage instead of an empty battery.
-- English and Simplified Chinese interface that follows the system language. Explanatory text in CLI output is English.
-- Battery: time remaining on battery, time until full while charging and power adapter wattage; readings refresh every 5 seconds while the Battery tab is visible.
-- System: disk usage with a usage bar; CPU usage and network rates appear about one second after the panel opens.
-- Devices: the list refreshes by itself every 10 seconds while the Devices tab is visible, so plugging in or unplugging shows up without a click; a read finishes as soon as the connected devices are known instead of always waiting 1.5 seconds; known iPhones show their product name; devices visible only over Wi-Fi are skipped.
-- Panel: ⌘1–⌘3 switch tabs, an opt-in Launch at Login toggle, and metric rows read as single VoiceOver elements.
-- Downloads are universal (Apple Silicon and Intel) and the app has its own icon. The archive name ends in `-macos-universal.zip`.
-- CLI: `-h` is accepted; device snapshots carry a machine-readable `issue` code when a read is unavailable.
+- New panel with four tabs: System, Memory, Power and Devices (⌘1–⌘4), each showing its live value in the tab bar. One accent colour, monospaced numbers, no cards or animation. ⌘P pins the panel open; click a value to copy it; hover a chart to read its values.
+- Memory: see what is using memory. The current user's apps with their helpers grouped under the app, as a sortable list or a treemap, with memory composition (app, wired, compressed, cached files, free), compression ratio, swap and paging activity. Right-click a row to copy its name or PIDs, or open Activity Monitor.
+- System: per-core CPU with performance and efficiency cores, as bars or a heat strip; 2-minute charts for CPU, network and disk; GPU cores and memory; every local volume; disk read/write; per-interface network with Wi-Fi signal, transmit rate and channel; processor and SSD temperature (experimental); the top apps by CPU and memory.
+- Power: a power-flow view from adapter to battery and system, with the whole Mac's power where the battery driver reports it, and a battery power chart.
+- Devices: updates when an iPhone or iPad is plugged in or out instead of re-scanning every 10 seconds; shows charging power; battery levels of Bluetooth accessories (experimental).
+- Menu bar: four new styles (CPU graph, per-core bars, CPU and memory, network rates). The item's width no longer changes with the number of digits, and it is redrawn only when what it shows changes.
+- CLI: `--processes [N]`, `--host`, `--wifi`, `--sensors` and `--accessories` sections that combine into one object, and `--watch [seconds]` for one JSON line per interval.
 
-## Behaviour changes from 0.3.x
+## Faster and lighter
 
-- The Battery and Devices tabs now refresh on a timer while they are visible. Earlier versions refreshed them only on power events, on opening the tab and on manual refresh.
-- With CPU or memory selected for the menu bar, one light reading is taken every 3 seconds while the panel is closed. Battery and icon-only modes still sample nothing in the background.
-- The app stores one preference (the menu bar choice).
+Measured on an M2 MacBook Air, CPU time of the app over 30 seconds (median of three runs, same session):
+
+| | 0.4.0 | 0.5.0 |
+| --- | --- | --- |
+| Menu bar showing memory, panel closed | 304 ms | 31 ms |
+| Menu bar showing CPU, panel closed | 317 ms | 203 ms |
+| Panel open on Power (0.4.0: Battery) | 244 ms | 154 ms |
+| Panel open on Devices | 86 ms | 34 ms |
+| Panel open on System | 369 ms | 473 ms (draws far more: per-core bars, three charts, temperatures, Wi-Fi, top apps) |
+
+- Opening the panel no longer waits for battery or login-item reads, and CPU and network values no longer disappear for a second when the panel opens or a tab changes.
+- No Metal device is created; the GPU name comes from the registry.
+- A system reading reuses its buffers and driver handles instead of matching drivers and allocating on every sample, and builds no unused data; formatters are shared, and the panel re-renders only the parts whose data changed.
+- Sampling pauses while the display sleeps or the screen is locked.
+
+## Behaviour changes from 0.4.x
+
+- `--all` in the CLI now means battery, system, host and Wi-Fi; the process list, sensors, accessories and devices are read only when named.
+- Network totals use 64-bit interface counters and no longer wrap at 4 GiB.
+- Volume sizes are shown in decimal GB, like Finder.
 
 ## Unchanged
 
 - Unavailable metrics stay hidden. Everything in the panel stops when it closes.
-- Local, read-only operation without telemetry, a history database or a background daemon.
+- Local, read-only operation without telemetry, a history database or a background daemon. The app stores one preference (the menu bar choice).
 
-Extract the download and place `LocalMonitor.app` in Applications. The app is ad-hoc signed and not Apple-notarized. The Intel build is tested in CI under Rosetta 2 but has not been run on Intel hardware. Mobile-device support is experimental.
+Extract the download and place `LocalMonitor.app` in Applications. The app is ad-hoc signed and not Apple-notarized. The Intel build is tested under Rosetta 2 but has not been run on Intel hardware. Mobile-device support, temperatures and accessory batteries are experimental.
