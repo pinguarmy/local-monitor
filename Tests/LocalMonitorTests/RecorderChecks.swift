@@ -334,8 +334,9 @@ private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
     check(parts.get().count == atStop, "nothing is read while the recorder is paused")
     recorder.apply(RecorderPlan(interval: interval))
     check(pumpMainRunLoop(timeout: 2) { parts.get().count > atStop }, "it resumes")
-    let resumed = recorder.currentHistory().fine.suffix(300)
-    check(resets.get() == 2 && resumed.contains { $0.isGap }, "a resumed session resets the baselines and leaves a gap")
+    // The read is counted before it is recorded: wait for the history.
+    check(pumpMainRunLoop(timeout: 2) { recorder.currentHistory().fine.suffix(300).contains { $0.isGap } } && resets.get() == 2,
+          "a resumed session resets the baselines and leaves a gap")
 
     // While the panel samples, a tick is the panel's: the recorder reads nothing itself.
     recorder.apply(RecorderPlan(interval: interval, panelSampling: true))
@@ -447,7 +448,8 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
     check(parts.get().count == paused, "nothing is recorded while the screen is locked")
     monitor.setRecorderSuspended(false)
     check(pumpMainRunLoop(timeout: 2) { parts.get().count > paused }, "recording resumes when it is unlocked")
-    check(monitor.recorder.currentHistory().fine.suffix(300).contains { $0.isGap }, "the locked time is a gap")
+    check(pumpMainRunLoop(timeout: 2) { monitor.recorder.currentHistory().fine.suffix(300).contains { $0.isGap } },
+          "the locked time is a gap")
 
     // Off: everything as before; the history recorded so far stays.
     let before = monitor.recorder.currentHistory().fine.count
