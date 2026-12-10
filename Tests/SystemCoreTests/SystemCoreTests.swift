@@ -312,6 +312,15 @@ final class SystemCoreTests: XCTestCase {
         XCTAssertEqual(NetworkReader.withFullCounters(record, (name: "en7", received: 1, sent: 1)), record)
         let unnamed = NetworkReader.Record(index: 3, name: "", flags: 0, received: 5, sent: 5)
         XCTAssertEqual(NetworkReader.withFullCounters(unnamed, (name: "", received: 9, sent: 9)), unnamed)
+        // An interface whose routing-table counters did not move reuses the last full counters
+        // instead of asking the MIB again; any change, or another name, asks again.
+        let cached = NetworkReader.FullCounters(name: "en0", listedReceived: record.received, listedSent: record.sent,
+                                                received: full.received, sent: full.sent)
+        XCTAssertEqual(NetworkReader.reusable(cached, for: record), cached)
+        XCTAssertNil(NetworkReader.reusable(nil, for: record))
+        XCTAssertNil(NetworkReader.reusable(cached, for: NetworkReader.Record(index: 11, name: "en0", flags: 0, received: record.received + 1, sent: record.sent)))
+        XCTAssertNil(NetworkReader.reusable(cached, for: NetworkReader.Record(index: 11, name: "en0", flags: 0, received: record.received, sent: record.sent + 1)))
+        XCTAssertNil(NetworkReader.reusable(cached, for: NetworkReader.Record(index: 11, name: "en9", flags: 0, received: record.received, sent: record.sent)))
     }
 
     func testNetworkRatesSurviveInterfacesAppearingAndDisappearing() {

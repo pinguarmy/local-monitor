@@ -2,7 +2,8 @@ import Foundation
 import Darwin
 
 /// Interface byte counters: one routing-table sysctl lists the interfaces, then one interface
-/// MIB sysctl per eligible interface reads its 64-bit byte counters.
+/// MIB sysctl per eligible interface whose counters moved since the last read gets its 64-bit
+/// byte counters.
 ///
 /// NET_RT_IFLIST2 returns one RTM_IFINFO2 record per interface. Asking for the link-level
 /// family only (AF_LINK) makes the kernel leave out every IPv4/IPv6 address record, so the
@@ -13,8 +14,11 @@ import Darwin
 /// wrap every 4 GiB. The interface MIB ({CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA,
 /// index, IFDATA_GENERAL}, the source of `netstat -ib`) returns the full counters; of its
 /// reply (`ifmibdata`: name, queue figures, `if_data64`, no address of any kind) only the
-/// name and the two byte counters are read. Only when that call fails for an interface are
-/// the routing-table counters used, marked as possibly 32-bit.
+/// name and the two byte counters are read. An interface whose routing-table counters are
+/// exactly what they were at the last read has not moved (both would have to advance by a
+/// multiple of 4 GiB), so its full counters from that read are reused: idle ports cost
+/// nothing after the first read. Only when the MIB call fails for an interface are the
+/// routing-table counters used, marked as possibly 32-bit.
 /// Not thread-safe: the buffers and the kind cache belong to the owner's queue.
 final class NetworkReader {
     private var buffer = [UInt8](repeating: 0, count: 16 * 1024)
@@ -22,6 +26,8 @@ final class NetworkReader {
     /// The interface index goes into element 4 before each call.
     private var interfaceMIB: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, 0, IFDATA_GENERAL]
     private var interfaceData = ifmibdata()
+    /// The MIB's last answer per interface index.
+    private var full: [UInt32: FullCounters] = [:]
     /// Wi-Fi or Ethernet per interface index; the name detects an index that was reused.
     private var kinds: [UInt32: (name: String, kind: NetworkInterfaceKind)] = [:]
 
@@ -42,10 +48,19 @@ final class NetworkReader {
         guard let records = buffer.withUnsafeBytes({ Self.parse(buffer: $0, size: size) }) else { return nil }
         var seen = Set<UInt32>()
         let eligible = records.filter { $0.index > 0 && SystemMetrics.isEligibleInterface(name: $0.name, flags: $0.flags) && seen.insert($0.index).inserted }
-        let counted = eligible.map { Self.withFullCounters($0, fullCounters(index: $0.index)) }
+        let counted = eligible.map { record -> Record in
+            if let cached = Self.reusable(full[record.index], for: record) {
+                return Self.withFullCounters(record, (cached.name, cached.received, cached.sent))
+            }
+            let result = Self.withFullCounters(record, fullCounters(index: record.index))
+            full[record.index] = result.wrapsAt32Bits ? nil : FullCounters(name: record.name, listedReceived: record.received, listedSent: record.sent,
+                                                                           received: result.received, sent: result.sent)
+            return result
+        }
         let named = classify(counted)
         // Forget interfaces that are gone, so a reused index is looked at again.
         if kinds.count > named.count { kinds = kinds.filter { seen.contains($0.key) } }
+        if full.count > named.count { full = full.filter { seen.contains($0.key) } }
         return named.sorted { $0.index < $1.index }
     }
 
@@ -57,6 +72,24 @@ final class NetworkReader {
         let sent: UInt64
         /// True for the routing-table counters, which may hold only the low 32 bits.
         var wrapsAt32Bits = true
+    }
+
+    /// One interface's full counters from the MIB, with the routing-table counters that were
+    /// listed for it in the same read.
+    struct FullCounters: Equatable {
+        let name: String
+        let listedReceived: UInt64
+        let listedSent: UInt64
+        let received: UInt64
+        let sent: UInt64
+    }
+
+    /// `cached` when it still describes `record`: same interface name and the same
+    /// routing-table counters in both directions, so the interface has not moved since.
+    static func reusable(_ cached: FullCounters?, for record: Record) -> FullCounters? {
+        guard let cached, !record.name.isEmpty, cached.name == record.name,
+              cached.listedReceived == record.received, cached.listedSent == record.sent else { return nil }
+        return cached
     }
 
     /// The interface MIB's answer for `index`: its name and full byte counters. Nil when the
