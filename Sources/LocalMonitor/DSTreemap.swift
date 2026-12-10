@@ -313,13 +313,17 @@ struct DSTreemap: View, Equatable {
     }
 }
 
-/// The treemap with pointer handling: it outlines the cell under the pointer and reports a
-/// click on a cell (the page then switches to the list with that app expanded).
+/// The treemap with pointer handling. It holds no state (like the table): the page keeps the
+/// hovered id and passes it back in.
+/// - `onHover`: the pointer moved onto the cell with that id, or off the cells (nil). It is
+///   called only when the id changes, not for every pointer move.
+/// - `onSelect`: a cell was clicked (the page then switches to the list with that app expanded).
 struct DSTreemapPanel: View {
     let items: [DSTreemapItem]
     var size = CGSize(width: DSGrid.column, height: 300)
+    var hoveredID: String? = nil
+    var onHover: (String?) -> Void = { _ in }
     var onSelect: (String) -> Void = { _ in }
-    @State private var hoveredID: String? = nil
 
     var body: some View {
         DSTreemap(items: items, size: size, hoveredID: hoveredID)
@@ -329,13 +333,13 @@ struct DSTreemapPanel: View {
                 switch phase {
                 case .active(let point):
                     let id = DSTreemap.id(at: point, items: items, size: size)
-                    if id != hoveredID { hoveredID = id }
+                    if id != hoveredID { onHover(id) }
                 case .ended:
-                    if hoveredID != nil { hoveredID = nil }
+                    if hoveredID != nil { onHover(nil) }
                 }
             }
-            .onTapGesture {
-                if let hoveredID { onSelect(hoveredID) }
+            .onTapGesture(coordinateSpace: CoordinateSpace.local) { point in
+                if let id = DSTreemap.id(at: point, items: items, size: size) { onSelect(id) }
             }
     }
 }
