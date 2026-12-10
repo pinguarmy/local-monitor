@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import SwiftUI
 
 private let megabyte = 1_048_576.0
 
