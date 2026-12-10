@@ -234,6 +234,17 @@ enum DSTreemapLabels {
         return candidate(low) ?? shortest
     }
 
+    /// The name a tile draws when its full name does not fit `room`, or nil when the tile should
+    /// show its rank key. The remainder falls back to its short name ("Other apps" → "Other"),
+    /// never to a cut one ("Other…" reads as a word that was cut), and only when that fits; any
+    /// other tile to the longest prefix that fits (`truncated`).
+    static func shortName(_ name: String, isOther: Bool, room: CGFloat, width: (String) -> CGFloat) -> String? {
+        guard isOther else { return truncated(name, room: room, width: width) }
+        let short = DSStrings.treemapOther
+        guard room > 0, short != name, width(short) <= room else { return nil }
+        return short
+    }
+
     /// The first word of a name, when the name has more than one. No longer used by the map
     /// (a first word misnames apps such as "Visual Studio Code"); kept for callers.
     static func firstWord(of name: String) -> String? {
@@ -437,11 +448,9 @@ struct DSTreemapCells: View, Equatable {
             name = resolved
             nameWidth = context.dsMeasure(resolved).width
             if nameWidth > room {
-                // The remainder tile falls back to its short name ("Other apps" → "Other"), not
-                // to a cut one: "Other…" would read as a word that was cut.
-                let short = item.isOther && item.name != DSStrings.treemapOther
-                    ? DSStrings.treemapOther
-                    : L.truncated(item.name, room: room) { context.dsMeasure(DSType.text($0, .cellName, ink)).width }
+                let short = L.shortName(item.name, isOther: item.isOther, room: room) {
+                    context.dsMeasure(DSType.text($0, .cellName, ink)).width
+                }
                 if let short {
                     let resolvedShort = context.resolve(DSType.text(short, .cellName, ink))
                     truncated = resolvedShort

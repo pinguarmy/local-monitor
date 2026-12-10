@@ -202,4 +202,16 @@ private func runSmallDrawingFixChecks(_ check: (Bool, String) -> Void) {
     let zh = DSMenuBarDualLine(cpuPercent: 23, memoryPercent: 71)
     check(zh.size.width >= DSMenuBarDualLine.width(labels: DSMenuBarDualLine.latinLabels), "the zh item is wide enough for MEM")
     L10n.language = .english
+    // Map remainder: "Other" when it fits, else the key (nil), never "Other…".
+    let sevenPerCharacter: (String) -> CGFloat = { CGFloat($0.count * 7) }
+    typealias L = DSTreemapLabels
+    check(L.shortName("Other apps", isOther: true, room: 40, width: sevenPerCharacter) == "Other",
+          "a narrow remainder tile says Other")
+    check(L.shortName("Other apps", isOther: true, room: 30, width: sevenPerCharacter) == nil
+            && L.plan(cell: CGSize(width: 42, height: 60), nameWidth: 70, truncatedWidth: nil, keyWidth: 7,
+                      sizeWidth: 40, shareWidth: 30) == DSTreemapLabelPlan.keyOnly,
+          "a remainder tile too narrow for Other shows its key")
+    check(L.shortName("Other", isOther: true, room: 30, width: sevenPerCharacter) == nil, "Other is not cut")
+    check(L.shortName("Visual Studio Code", isOther: false, room: 60, width: sevenPerCharacter) == "Visual…",
+          "an app tile still cuts its name")
 }
