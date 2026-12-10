@@ -201,7 +201,7 @@ extension DSGallery {
         let up = uploadSeries()
         let hovered = 44
         let aligned = DSChartHover.reading(index: hovered, series: [down, up])
-        let quiet: [Double?] = up.map { sample -> Double? in sample.map { $0 / 30 } }
+        let quiet: [Double?] = up.map { sample -> Double? in sample.map { $0 / 60 } }
         return DSSection {
             DSSectionHeader(tr("Network", "网络"), meta: [
                 .reading(nil, DSChartHover.readout(aligned, interval: 2, unit: .rate, prefixes: ["↓", "↑"]), strong: true),
