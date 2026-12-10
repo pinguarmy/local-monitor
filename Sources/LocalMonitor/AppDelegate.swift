@@ -63,9 +63,16 @@ final class StatusItemImageCache {
 /// The pointer must stay for `dwell` before `onDwell` runs, so one that only crosses the item
 /// on its way along the menu bar triggers nothing. A click follows the pointer's arrival by
 /// a few hundred milliseconds, which leaves room for the dwell and the work it starts.
+///
+/// Not confirmed on a real menu bar: nobody has yet watched the tracking area of a status item
+/// button deliver these events on macOS 27 (the tests drive `pointerEntered` directly). The
+/// counters exist so that `--hover-test` can show whether it does.
 final class StatusItemHoverObserver: NSResponder {
     static let defaultDwell: TimeInterval = 0.1
     var onDwell: (() -> Void)?
+    /// Pointer arrivals seen, and those that stayed for the dwell.
+    private(set) var enteredCount = 0
+    private(set) var dwellCount = 0
     private let dwell: TimeInterval
     private var pending: DispatchWorkItem?
 
@@ -82,10 +89,12 @@ final class StatusItemHoverObserver: NSResponder {
 
     /// Starts the dwell; entering again restarts it.
     func pointerEntered() {
+        enteredCount += 1
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pending = nil
+            self.dwellCount += 1
             self.onDwell?()
         }
         pending = work
@@ -118,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// What the button currently shows; nil until the first update.
     private var appliedStatus: StatusItemContent?
     private let statusImages = StatusItemImageCache()
-    private let hoverObserver = StatusItemHoverObserver()
+    let hoverObserver = StatusItemHoverObserver()
     /// The panel's view hierarchy has been built and laid out once (by `prewarmPanel` or a show).
     private(set) var panelIsWarm = false
     let popover = NSPopover()
@@ -252,6 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// (measured on an M2: about 70 ms of main-thread work and 4.5 MB, against 30 to 40 ms
     /// saved on the first click; warming at launch instead would charge every user that
     /// memory for a saving that happens once per launch).
+    /// The saving exists only if the hover is delivered (see `StatusItemHoverObserver`): a
+    /// first click that nothing announced takes as long as it did without this.
     /// Does nothing once the panel has been laid out, by this or by an actual show.
     func prewarmPanel() {
         guard !panelIsWarm, !popover.isShown, let view = popover.contentViewController?.view else { return }

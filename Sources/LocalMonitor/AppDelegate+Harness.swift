@@ -13,6 +13,7 @@ import DeviceCore
 /// --preview-fixture (render built-in representative data instead of live data),
 /// --menu-bar-metric battery|cpu|memory|iconOnly (this run only, never persisted),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
+/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
 /// --render-gallery <directory> (design-system component sheets, see DSGallery.swift).
 struct HarnessOptions {
     let arguments: [String]
@@ -32,10 +33,49 @@ struct HarnessOptions {
     /// Overrides the stored menu bar choice for this run; unknown values are ignored.
     var menuBarMetric: MenuBarMetric? { value(after: "--menu-bar-metric").flatMap { MenuBarMetric(rawValue: $0) } }
 
+    /// How long `--hover-test` waits for the pointer, at most two minutes.
+    var hoverTestSeconds: TimeInterval? {
+        value(after: "--hover-test").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 120) : nil }
+    }
+
     func value(after flag: String) -> String? {
         guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
         return arguments[index + 1]
     }
+}
+
+/// How the interaction test judges the panel's close.
+///
+/// The popover closes with an animation, and AppKit reports it closed only when the animation
+/// has completed. On a locked screen or with the display asleep that never happens (measured
+/// on macOS 27: still shown after several seconds, on every run, on builds that close in a
+/// fraction of a second with the display on). A panel that is still shown is therefore a
+/// failure only when the session could have completed the close; otherwise the check is
+/// reported as not verified, so a test run on an unattended Mac does not fail for a reason
+/// that has nothing to do with the build.
+enum PanelCloseVerdict: Equatable {
+    case closed
+    /// Still shown, in a session that cannot complete the close animation.
+    case unverified
+    case failed
+
+    static func judge(stillShown: Bool, screenLocked: Bool, displayAsleep: Bool) -> PanelCloseVerdict {
+        guard stillShown else { return .closed }
+        return screenLocked || displayAsleep ? .unverified : .failed
+    }
+
+    var passes: Bool { self != .failed }
+}
+
+/// Whether this login session can currently draw: read once, at the moment a harness check
+/// needs it. Never used outside the harness.
+enum SessionDisplayState {
+    static var isScreenLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
+    static var isDisplayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 }
 
 extension AppDelegate {
@@ -66,6 +106,10 @@ extension AppDelegate {
             runSamplingTest(options)
             return
         }
+        if let seconds = options.hoverTestSeconds {
+            runHoverTest(seconds: seconds)
+            return
+        }
         if options.smokeTest {
             runSmokeTest(options)
         }
@@ -93,13 +137,46 @@ extension AppDelegate {
                 popover.performClose(nil)
                 // Closing is animated; isShown stays true until AppKit completes it.
                 let precedingChecksPassed = success
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
-                    print("UI_PANEL_CLOSED shown=\(popover.isShown)")
-                    finishSmoke(success: precedingChecksPassed && !popover.isShown)
+                whenPanelCloses(timeout: 3) { [self] stillShown in
+                    let locked = SessionDisplayState.isScreenLocked
+                    let asleep = SessionDisplayState.isDisplayAsleep
+                    let verdict = PanelCloseVerdict.judge(stillShown: stillShown, screenLocked: locked, displayAsleep: asleep)
+                    print("UI_PANEL_CLOSED shown=\(stillShown)")
+                    if verdict == .unverified {
+                        print("UI_PANEL_CLOSE_UNVERIFIED screenLocked=\(locked) displayAsleep=\(asleep)")
+                    }
+                    finishSmoke(success: precedingChecksPassed && verdict.passes)
                 }
                 return
             }
             finishSmoke(success: success)
+        }
+    }
+
+    /// Calls `done` as soon as the popover reports closed, or after `timeout` with it still
+    /// shown. A fixed wait would have to be as long as the slowest close animation.
+    private func whenPanelCloses(timeout: TimeInterval, started: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                                 _ done: @escaping @MainActor (_ stillShown: Bool) -> Void) {
+        let stillShown = popover.isShown
+        if !stillShown || ProcessInfo.processInfo.systemUptime - started >= timeout {
+            done(stillShown)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [self] in
+            whenPanelCloses(timeout: timeout, started: started, done)
+        }
+    }
+
+    /// `--hover-test <seconds>`: reports whether the status item's tracking area delivered the
+    /// pointer and whether that pre-warmed the panel. Needs a person: rest the pointer on this
+    /// run's menu bar item for a moment within the window. `entered` counts arrivals, `dwelled`
+    /// those that stayed long enough to start the pre-warm.
+    private func runHoverTest(seconds: TimeInterval) {
+        print("UI_HOVER_READY seconds=\(Int(seconds)) trackingAreas=\(item?.button?.trackingAreas.count ?? 0)")
+        fflush(stdout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
+            print("UI_HOVER entered=\(hoverObserver.enteredCount) dwelled=\(hoverObserver.dwellCount) panelWarm=\(panelIsWarm)")
+            finishSmoke(success: hoverObserver.dwellCount > 0 && panelIsWarm)
         }
     }
 

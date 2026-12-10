@@ -156,6 +156,7 @@ func runHoverObserverChecks(_ check: (Bool, String) -> Void) {
     observer.pointerEntered()
     pumpMainRunLoop(timeout: 0.15) { false }
     check(reports == 2, "entering twice without leaving still gives a single report")
+    check(observer.enteredCount == 4 && observer.dwellCount == 2, "arrivals and dwells are counted for --hover-test")
 
     check(StatusItemHoverObserver.defaultDwell >= 0.05 && StatusItemHoverObserver.defaultDwell <= 0.2,
           "the default dwell filters a pass and still precedes a click")

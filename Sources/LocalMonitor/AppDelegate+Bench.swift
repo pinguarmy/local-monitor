@@ -15,7 +15,8 @@ import Darwin
 /// first one carrying a CPU percentage (panel runs only, `-1` when not observed within 4 s);
 /// then, over the steady window that starts after a 4 s settle: `cpu_ms` (user + system),
 /// `interrupt_wakeups`, `idle_wakeups`, and `footprint_kb` at the end of the window; finally
-/// `reopen_ms`, the synchronous part of opening the panel a second time (panel runs only).
+/// `reopen_ms`, the synchronous part of opening the panel a second time (panel runs only; `-1`
+/// when the first close had not completed, which is always the case on a locked screen).
 extension HarnessOptions {
     var benchSeconds: TimeInterval? {
         value(after: "--bench").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 600) : nil }
@@ -124,6 +125,8 @@ extension AppDelegate {
                     // Second open: close, let the close animation finish, then time reopening.
                     popover.performClose(nil)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                        // Still shown: a toggle would close the panel, not reopen it.
+                        guard !popover.isShown else { return finish(-1) }
                         let reopened = ProcessInfo.processInfo.systemUptime
                         togglePanel()
                         let reopenMs = (ProcessInfo.processInfo.systemUptime - reopened) * 1000
