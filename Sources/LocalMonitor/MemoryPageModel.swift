@@ -169,7 +169,7 @@ enum MemoryPageModel {
     ///   real Mac "Other" holds a few hundred groups and outweighs any app several times over,
     ///   which would shrink every app bar to a sliver. The bucket's bar is clamped at full
     ///   width; it is a remainder, not a peer.
-    /// - The bucket is "Other processes" as soon as it holds an executable group, which on a
+    /// - The bucket is "Others" as soon as it holds an executable group, which on a
     ///   real Mac it always does; "Other apps" only when it holds apps alone.
     static func table(apps: [DSProcessApp], state: DSProcessListState, unreadableCount: Int) -> DSProcessTableContent {
         var content = DSProcessList.content(apps: apps, state: state, unreadableCount: unreadableCount)

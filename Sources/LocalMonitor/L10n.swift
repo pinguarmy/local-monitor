@@ -216,7 +216,9 @@ enum L10n {
     static var byKindNote: String { tr(en: "what the kernel says", zh: "内核统计") }
     static var byAppSection: String { tr(en: "By app", zh: "按应用") }
     /// The table's bucket when it holds helpers, daemons or command-line tools, not only apps.
-    static var otherProcesses: String { tr(en: "Other processes", zh: "其他进程") }
+    /// The bucket row of apps and processes together. Short in English: the row adds
+    /// "· 370 more" and the name column is about 190 pt next to the number columns.
+    static var otherProcesses: String { tr(en: "Others", zh: "其他进程") }
     static var footprintKey: String { tr(en: "footprint", zh: "占用合计") }
     static var copyName: String { tr(en: "Copy Name", zh: "拷贝名称") }
     static var copyPIDs: String { tr(en: "Copy PIDs", zh: "拷贝进程号") }
