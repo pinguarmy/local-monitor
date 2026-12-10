@@ -8,7 +8,13 @@ shopt -s nullglob
 # Always rebuild: a pre-existing archive can be older than the sources being tested.
 # build-direct.sh reads the same LOCAL_MONITOR_ARCH from the environment.
 bash "$ROOT/scripts/build-direct.sh"
-COMMON=(-swift-version 5 -sdk "$(xcrun --show-sdk-path)" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$OUT" -L "$OUT" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit)
+# The shipped libraries have no -enable-testing, so `@testable import` cannot see into them.
+# The tests link a second copy, compiled from the same sources with the same flags plus
+# -enable-testing, in $OUT/testing. Nothing from that directory is ever packaged.
+source "$ROOT/scripts/direct-core.sh"
+TESTING="$OUT/testing"
+build_core_libraries "$TESTING" -enable-testing
+COMMON=(-swift-version 5 -sdk "$SDK" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$TESTING" -L "$TESTING" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit)
 # Run a test binary only after checking it is exactly the selected architecture, so an
 # x86_64 pass cannot silently test a native build. A foreign slice runs via `arch`, which
 # fails loudly (instead of falling back) when Rosetta 2 is not installed.
@@ -58,7 +64,7 @@ run_test_binary "$OUT/battery-core-tests"
 # Standalone module tests: compile every Tests/<dir>/*.swift as one binary with its own @main.
 # A missing or empty test directory is a hard failure, never a silent skip.
 # Each module passes its explicit -D flag (documented at the top of its StandaloneRunner.swift);
-# the module libraries are built with -enable-testing so @testable import works.
+# the libraries in $OUT/testing are built with -enable-testing so @testable import works.
 run_standalone_tests() {
   local dir="$1" bin="$2"
   shift 2
