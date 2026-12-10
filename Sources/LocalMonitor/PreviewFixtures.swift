@@ -132,17 +132,24 @@ enum PreviewFixtures {
         var history = SystemHistory(capacity: samples)
         let now = Date()
         for index in 0..<samples {
-            let time = now.addingTimeInterval(-Double(samples - 1 - index) * interval)
-            let burst = index > 28 && index < 36 ? 40 * wave(index - 29, 14) : 0
-            let cpu = 18 + 10 * wave(index, 17) + burst
+            let age: Double = Double(samples - 1 - index) * interval
+            let time: Date = now.addingTimeInterval(-age)
+            let inBurst: Bool = index > 28 && index < 36
+            let burst: Double = inBurst ? 40 * wave(index - 29, 14) : 0
+            let swing: Double = 10 * wave(index, 17)
+            let cpu: Double = 18 + swing + burst
             let cores = (0..<8).map { core -> CPUCoreStats in
-                let scale = core < 4 ? 1.6 - Double(core) * 0.25 : 0.25 - Double(core - 4) * 0.04
-                return CPUCoreStats(index: core, kind: core < 4 ? .performance : .efficiency,
-                                    usagePercent: min(100, cpu * scale * (0.7 + 0.6 * wave(index + core * 7, 9))))
+                let scale: Double = core < 4 ? 1.6 - Double(core) * 0.25 : 0.25 - Double(core - 4) * 0.04
+                let jitter: Double = 0.7 + 0.6 * wave(index + core * 7, 9)
+                let load: Double = min(100, cpu * scale * jitter)
+                let kind: CPUCoreKind = core < 4 ? .performance : .efficiency
+                return CPUCoreStats(index: core, kind: kind, usagePercent: load)
             }
-            let down = 900_000 + 1_700_000 * wave(index, 23, 1)
-            let up = 60_000 + 220_000 * wave(index, 13, 2)
-            let used = Double(5700 * mib) + Double(160 * mib) * wave(index, 40)
+            let down: Double = 900_000 + 1_700_000 * wave(index, 23, 1)
+            let up: Double = 60_000 + 220_000 * wave(index, 13, 2)
+            let base: Double = Double(5700 * mib)
+            let drift: Double = Double(160 * mib) * wave(index, 40)
+            let used: Double = base + drift
             let snapshot = SystemSnapshot(
                 timestamp: time,
                 cpu: CPUStats(logicalCoreCount: 8, physicalCoreCount: 8, usagePercent: cpu, loadAverage1: nil,
