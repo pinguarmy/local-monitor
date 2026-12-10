@@ -1,5 +1,6 @@
 // Compile with -D SYSTEM_STANDALONE -parse-as-library alongside the other files in this folder.
-// --live also reads the real machine: three system reads with one 2-second interval and a reset.
+// --live also reads the real machine: three system reads with one 2-second interval and a
+// reset, and three process sweeps.
 #if SYSTEM_STANDALONE
 import Foundation
 import Darwin
@@ -32,6 +33,7 @@ func XCTAssertNil(_ actual: Any?, file: StaticString = #filePath, line: UInt = #
 struct StandaloneRunner {
     static func main() throws {
         let system = SystemCoreTests()
+        let processes = ProcessReaderTests()
         let cases: [(String, () throws -> Void)] = [
             ("CPU baseline and busy ticks", system.testCPUNeedsTwoSamplesAndCountsNiceAsBusy),
             ("CPU tick wrap and implausible deltas", system.testCPUTickWrapIsExactAndImplausibleDeltasAreRejected),
@@ -64,7 +66,18 @@ struct StandaloneRunner {
             ("additive snapshot fields", system.testNewSnapshotFieldsAreAdditiveAndRoundTrip),
             ("compact JSON line", system.testCompactJSONIsOneStableLine),
             ("menu bar load sample", system.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
-            ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal)
+            ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal),
+            ("process identity and grouping", processes.testIdentityGroupsHelpersUnderTheOutermostApp),
+            ("process identity carries no path", processes.testIdentityNeverCarriesThePath),
+            ("first process sweep", processes.testFirstSweepReportsMemoryOnly),
+            ("process CPU, power and disk rates", processes.testCPUPowerAndDiskRatesComeFromCounterDeltas),
+            ("process counters going backwards", processes.testCountersThatWentBackwardsContributeNothing),
+            ("pid reuse and new processes", processes.testPidReuseAndNewProcesses),
+            ("process minimum interval", processes.testMinimumIntervalKeepsTheBaseline),
+            ("process sorting, truncation and totals", processes.testGroupsAreSortedTruncatedAndTotalsCoverEverything),
+            ("process ordering helper", processes.testOrderingHelpersPutUnknownLast),
+            ("Mach tick conversion", processes.testTickConversionDoesNotOverflow),
+            ("process JSON", processes.testProcessJSONIsStableAndContainsNamesOnly)
         ]
         for (name, test) in cases {
             let before = failureCount
@@ -79,8 +92,12 @@ struct StandaloneRunner {
     private static func verifyLive() throws {
         let reader = SystemReader()
         let loadReader = SystemLoadReader()
+        let processReader = ProcessReader()
         let firstLoad = loadReader.read()
         XCTAssertNil(firstLoad.cpuUsagePercent)
+        let firstProcesses = processReader.read()
+        XCTAssertNil(firstProcesses.readableCPUPercent)
+        XCTAssertTrue(firstProcesses.readableProcessCount > 0)
         let start = ProcessInfo.processInfo.systemUptime
         let first = reader.read()
         let firstCost = ProcessInfo.processInfo.systemUptime - start
@@ -156,11 +173,29 @@ struct StandaloneRunner {
         XCTAssertNil(reset.memory?.activity)
         XCTAssertNil(reset.diskIO?.intervalSeconds)
 
+        let sweepStart = ProcessInfo.processInfo.systemUptime
+        let secondProcesses = processReader.read(limit: 5, membersPerGroup: 2, order: .memory)
+        let sweepCost = ProcessInfo.processInfo.systemUptime - sweepStart
+        XCTAssertTrue(secondProcesses.groups.count <= 5)
+        XCTAssertTrue(secondProcesses.groupCount >= secondProcesses.groups.count)
+        XCTAssertTrue((secondProcesses.intervalSeconds ?? 0) >= 2)
+        XCTAssertTrue((secondProcesses.readableCPUPercent ?? -1) >= 0)
+        for (index, group) in secondProcesses.groups.enumerated() {
+            XCTAssertTrue(group.processes.count <= 2 && group.processCount >= group.processes.count)
+            XCTAssertFalse(group.id.contains("/") || group.name.contains("/"))
+            XCTAssertFalse(group.processes.contains { $0.name.contains("/") })
+            if index > 0 { XCTAssertTrue(secondProcesses.groups[index - 1].footprintBytes >= group.footprintBytes) }
+        }
+        XCTAssertTrue(secondProcesses.groups.reduce(UInt64(0)) { $0 + $1.footprintBytes } <= secondProcesses.readableFootprintBytes)
+        processReader.reset()
+        XCTAssertNil(processReader.read(limit: 1).readableCPUPercent)
+
         let data = try SnapshotJSON.pretty(second)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         _ = try decoder.decode(SystemSnapshot.self, from: data)
-        print("LIVE first_read_ms=\(firstCost * 1000) second_read_ms=\(secondCost * 1000)")
+        _ = try decoder.decode(ProcessSnapshot.self, from: SnapshotJSON.line(secondProcesses))
+        print("LIVE first_read_ms=\(firstCost * 1000) second_read_ms=\(secondCost * 1000) process_sweep_ms=\(sweepCost * 1000)")
         print(String(decoding: data, as: UTF8.self))
         print("PASS live baseline, interval, reset and JSON validation")
     }
