@@ -195,6 +195,16 @@ private func runDSScopeChecks(_ check: (Bool, String) -> Void) {
     check(DSScopeScale.memory(totalBytes: 8 * gb).labels == ["8G", "4G", "0"] && DSScopeScale.memory(totalBytes: 36 * gb).labels == ["36G", "18G", "0"],
           "ds memory scale is 0…total")
     check(!DSScopeScale.memory(totalBytes: 0).isUsable && !DSScopeScale.memory(totalBytes: .nan).isUsable, "ds a scale without a total is unusable")
+    // The grid ends 4 pt into the gutter, clear of the widest label, without shaping any text.
+    check(system.lineEnd(labels: DSScopeScale.percent.labels) == 280, "ds percent grid ends 4 pt into the gutter")
+    check(memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 8 * gb).labels) == 232
+            && memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 36 * gb).labels) == 232
+            && memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 128 * gb).labels) == 228,
+          "ds memory grid ends 4 pt into the gutter, at the plot when \"128G\" needs the room")
+    check(system.lineEnd(labels: ["100000"]) == 276 && system.lineEnd(labels: []) == 280,
+          "ds a wide label pulls the grid back to the plot, never further")
+    let percentWidth = DSMono.width(of: "100", size: DSSeriesText.gutterSize)
+    check(system.lineEnd(labels: ["100"]) <= system.size.width - percentWidth - 1.5, "ds the grid stays 1.5 pt clear of the label")
 
     // Mirror chart.
     typealias Mirror = DSMirrorGeometry

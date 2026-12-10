@@ -356,9 +356,11 @@ enum DSChartHover {
 enum DSSeriesText {
     /// Gutter labels are digits and a unit letter only, so they keep SF Mono 8 in every
     /// language: the chart geometry then does not depend on the language.
+    static let gutterSize: CGFloat = 8
+
     static func gutter(_ string: String, _ color: Color) -> Text {
         Text(verbatim: string)
-            .font(.system(size: 8, design: .monospaced))
+            .font(.system(size: gutterSize, design: .monospaced))
             .foregroundColor(color)
     }
 }

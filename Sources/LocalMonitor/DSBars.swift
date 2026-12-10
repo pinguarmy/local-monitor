@@ -177,10 +177,19 @@ struct DSCoreStrip: View, Equatable {
                 }
             }
             .frame(width: layout.size.width, height: layout.size.height)
+            .background(alignment: .topLeading) {
+                // The core names ("P1"…"E4") never change between samples: drawn in a layer of
+                // their own, they are not shaped again for every new load.
+                if case .bars(let left, let right, let rowHeight) = layout {
+                    DSCoreStripLabels(columns: [left.map(\.label), right.map(\.label)], rowHeight: rowHeight,
+                                      size: layout.size).equatable()
+                }
+            }
             .dsInstrument(label: DSStrings.coresLabel, value: layout.spoken)
         }
     }
 
+    /// The bars and the percentages; the core names are `DSCoreStripLabels`.
     private static func drawBars(_ context: inout GraphicsContext, columns: [[DSCoreRow]], rowHeight: CGFloat,
                                  colors: DSPalette) {
         typealias L = DSCoreStripLayout
@@ -189,8 +198,6 @@ struct DSCoreStrip: View, Equatable {
             let x0 = CGFloat(column) * (DSGrid.halfColumn + DSGrid.gutter)
             for (index, row) in rows.enumerated() {
                 let midY = (CGFloat(index) + 0.5) * rowHeight
-                context.draw(DSType.text(row.label, .meta, colors.color(.ink2)),
-                             at: CGPoint(x: x0, y: midY), anchor: .leading)
                 context.dsSegmentedBar(origin: CGPoint(x: x0 + L.labelWidth + L.labelGap, y: midY - L.barHeight / 2),
                                        segments: segments, height: L.barHeight, radius: 0.75,
                                        fraction: row.percent / 100, ink: .accent, palette: colors)
@@ -230,6 +237,32 @@ struct DSCoreStrip: View, Equatable {
         for step in 1...5 {
             context.fill(steps[step], with: .color(colors.accent.color(opacity: L.heatOpacity(step: step))))
         }
+    }
+}
+
+/// The core names of the bar layout, in the same places `DSCoreStrip` would draw them: a
+/// layer that is redrawn only when the cores or the row height change, not on every sample.
+struct DSCoreStripLabels: View, Equatable {
+    let columns: [[String]]
+    let rowHeight: CGFloat
+    let size: CGSize
+    @DSTheme() private var palette
+
+    var body: some View {
+        let colors = palette
+        let columns = columns
+        let rowHeight = rowHeight
+        Canvas { context, _ in
+            for (column, labels) in columns.enumerated() {
+                let x0 = CGFloat(column) * (DSGrid.halfColumn + DSGrid.gutter)
+                for (index, label) in labels.enumerated() {
+                    context.draw(DSType.text(label, .meta, colors.color(.ink2)),
+                                 at: CGPoint(x: x0, y: (CGFloat(index) + 0.5) * rowHeight), anchor: .leading)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .accessibilityHidden(true)
     }
 }
 

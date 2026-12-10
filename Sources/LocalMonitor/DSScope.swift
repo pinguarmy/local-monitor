@@ -61,6 +61,14 @@ struct DSScopeGeometry: Equatable {
 
     var layout: DSSeriesLayout { DSSeriesLayout(capacity: capacity, width: plotWidth) }
 
+    /// Where the grid lines end: a little into the gutter so the end dot stands on them, but
+    /// never into a label (1.5 pt clear of the widest). The labels are SF Mono digits and a unit
+    /// letter, so their width is their length times the advance (`DSMono`); no text is shaped.
+    func lineEnd(labels: [String]) -> CGFloat {
+        let labelWidth = labels.map { DSMono.width(of: $0, size: DSSeriesText.gutterSize) }.max() ?? 0
+        return max(plotWidth, min(plotWidth + 4, size.width - labelWidth - 1.5))
+    }
+
     /// y of a value on a 0…`maximum` scale; values outside the scale are drawn at its edge.
     func y(_ value: Double, maximum: Double) -> CGFloat {
         guard maximum > 0, value.isFinite else { return baseline }
@@ -92,25 +100,25 @@ struct DSScopeTrace: View, Equatable {
             let currentScale = scale
             let currentAxis = axis
             Canvas { context, _ in
-                Self.draw(&context, samples: window, scale: currentScale, geometry: geometry,
-                          axis: currentAxis, colors: colors)
+                Self.draw(&context, samples: window, scale: currentScale, geometry: geometry, colors: colors)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .overlay(alignment: .topLeading) {
+                // The scale and time labels do not move with the samples: a layer of their own,
+                // drawn on top as before, is not shaped again on every sample.
+                DSScopeLabels(scale: currentScale, size: size, axis: currentAxis, capacity: geometry.capacity)
+                    .equatable()
+                    .allowsHitTesting(false)
+            }
             .dsInstrument(label: label, value: DSSeriesStats.spoken(window, unit: scale.unit, window: axis.spokenWindow))
         }
     }
 
+    /// The area, the grid and the trace; the labels and ticks are `DSScopeLabels`.
     private static func draw(_ context: inout GraphicsContext, samples: [Double?], scale: DSScopeScale,
-                             geometry: DSScopeGeometry, axis: DSTimeAxis, colors: DSPalette) {
-        let labelColor = colors.color(.ink3)
+                             geometry: DSScopeGeometry, colors: DSPalette) {
         let gridColor = colors.ink3.color(opacity: 0.7)
-        let right = geometry.size.width
-        var labelWidth: CGFloat = 0
-        for label in scale.labels {
-            labelWidth = max(labelWidth, context.dsMeasure(DSSeriesText.gutter(label, labelColor)).width)
-        }
-        // The grid runs a little into the gutter so the end dot stands on it, but never into a label.
-        let lineEnd = max(geometry.plotWidth, min(geometry.plotWidth + 4, right - labelWidth - 1.5))
+        let lineEnd = geometry.lineEnd(labels: scale.labels)
         let middle = DSSeriesLayout.crisp((geometry.top + geometry.baseline) / 2)
         let lines = DSSeries.polylines(samples, layout: geometry.layout) { geometry.y($0, maximum: scale.maximum) }
         let hasTrace = DSSeries.presentCount(samples) >= 2
@@ -135,7 +143,36 @@ struct DSScopeTrace: View, Equatable {
                 layer.dsEndDot(at: point, color: accent.color)
             }
         }
+    }
+}
 
+/// The gutter labels, the time ticks and their labels of a scope trace, in the same places the
+/// trace would draw them. They depend on the scale and the axis only, so this layer is drawn
+/// again only when those change.
+struct DSScopeLabels: View, Equatable {
+    let scale: DSScopeScale
+    let size: DSScopeSize
+    let axis: DSTimeAxis
+    let capacity: Int
+    @DSTheme() private var palette
+
+    var body: some View {
+        let colors = palette
+        let geometry = DSScopeGeometry.make(size, capacity: capacity)
+        let scale = scale
+        let axis = axis
+        Canvas { context, _ in
+            Self.draw(&context, scale: scale, geometry: geometry, axis: axis, colors: colors)
+        }
+        .frame(width: geometry.size.width, height: geometry.size.height)
+        .accessibilityHidden(true)
+    }
+
+    private static func draw(_ context: inout GraphicsContext, scale: DSScopeScale, geometry: DSScopeGeometry,
+                             axis: DSTimeAxis, colors: DSPalette) {
+        let labelColor = colors.color(.ink3)
+        let right = geometry.size.width
+        let middle = DSSeriesLayout.crisp((geometry.top + geometry.baseline) / 2)
         let rows: [CGFloat] = [geometry.top, middle, geometry.baseline]
         for (index, label) in scale.labels.prefix(3).enumerated() {
             context.dsGutterLabel(label, right: right, centerY: rows[index],
