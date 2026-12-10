@@ -118,9 +118,9 @@ enum PreviewFixtures {
         let diskIO: DiskIOStats = DiskIOStats(readBytes: 40 * gib, writtenBytes: 12 * gib,
                                               readBytesPerSecond: 13_000_000, writeBytesPerSecond: 3_250_000,
                                               intervalSeconds: 2)
-        let uptime: TimeInterval = 3 * 86_400 + 4 * 3600 + 12 * 60
+        let uptime: TimeInterval = 274_320 // 3 d 04 h 12 min
         // Awake 3 d 04 h, booted 5 d 02 h ago: the tile shows the time since boot.
-        let sinceBoot: TimeInterval = 5 * 86_400 + 2 * 3600 + 47 * 60
+        let sinceBoot: TimeInterval = 442_020 // 5 d 02 h 47 min
         return SystemSnapshot(
             timestamp: Date(), cpu: cpu, gpu: gpu, memory: memory, disk: disk, network: network,
             thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: uptime, limitations: [],
