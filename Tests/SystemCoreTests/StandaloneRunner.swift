@@ -65,6 +65,10 @@ struct StandaloneRunner {
             ("snapshot Codable, unknowns and privacy", system.testSnapshotRoundTripKeepsUnknownsAndNoIdentifiers),
             ("additive snapshot fields", system.testNewSnapshotFieldsAreAdditiveAndRoundTrip),
             ("compact JSON line", system.testCompactJSONIsOneStableLine),
+            ("Wi-Fi link needs a signal", WiFiReaderTests().testLinkNeedsANegativeSignalLevel),
+            ("Wi-Fi noise, rate and channel checks", WiFiReaderTests().testNoiseRateAndChannelAreCheckedIndependently),
+            ("Wi-Fi band, width and mode values", WiFiReaderTests().testBandWidthAndModeUseOnlyDocumentedRawValues),
+            ("Wi-Fi JSON and privacy", WiFiReaderTests().testWiFiSnapshotJSONHasNoNetworkIdentity),
             ("menu bar load sample", system.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
             ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal),
             ("host text sanitising", HostInfoTests().testTextKeepsDisplayStringsAndRejectsGarbage),
@@ -203,6 +207,7 @@ struct StandaloneRunner {
         print(String(decoding: data, as: UTF8.self))
         print("PASS live baseline, interval, reset and JSON validation")
         try HostInfoTests.verifyLive()
+        try WiFiReaderTests.verifyLive()
     }
 }
 #endif

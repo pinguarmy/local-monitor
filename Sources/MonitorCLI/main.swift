@@ -71,6 +71,14 @@ private let sections: [Section] = [
             return SectionResult(value: snapshot, exitStatus: snapshot.readableProcessCount == 0 ? 5 : nil)
         })
     },
+    Section(flag: "--wifi", key: "wifi", help: """
+        --wifi: Wi-Fi link quality: signal and noise in dBm, signal-to-noise ratio, transmit
+                   rate, channel, band, width and 802.11 mode. The network name and all
+                   addresses are never read, so no Location permission is needed.
+        """) { _ in
+        let reader = WiFiReader()
+        return SectionReader(read: { SectionResult(value: reader.read()) })
+    },
     Section(flag: "--devices", key: "devices", inAll: false, watchable: false, help: """
         --devices: one local iPhone/iPad query, no pairing or user-content reads.
         """) { _ in

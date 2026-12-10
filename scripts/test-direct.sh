@@ -14,7 +14,7 @@ bash "$ROOT/scripts/build-direct.sh"
 source "$ROOT/scripts/direct-core.sh"
 TESTING="$OUT/testing"
 build_core_libraries "$TESTING" -enable-testing
-COMMON=(-swift-version 5 -sdk "$SDK" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$TESTING" -L "$TESTING" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit)
+COMMON=(-swift-version 5 -sdk "$SDK" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$TESTING" -L "$TESTING" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit -framework CoreWLAN)
 # Run a test binary only after checking it is exactly the selected architecture, so an
 # x86_64 pass cannot silently test a native build. A foreign slice runs via `arch`, which
 # fails loudly (instead of falling back) when Rosetta 2 is not installed.
