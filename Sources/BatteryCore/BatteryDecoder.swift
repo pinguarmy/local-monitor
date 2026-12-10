@@ -18,13 +18,11 @@ public enum BatteryDecoder {
         powerSources: [[String: Any]], registry: [String: Any], date: Date,
         readErrors: [BatteryReadError] = [], registryTemperatureUnit: BatteryTemperatureUnit? = nil,
         amperageEncoding: BatteryAmperageEncoding = .signedMilliAmps,
-        adapter: [String: Any] = [:]
+        adapter: [String: Any] = [:], powerTelemetry: [String: Any] = [:]
     ) -> BatterySnapshot {
         var notes: [String] = []
-        let internalSources = powerSources.filter {
-            ($0["Type"] as? String) == "InternalBattery" || ($0["Transport Type"] as? String) == "Internal"
-        }
-        let source = internalSources.first { boolean($0["Is Present"]) != false } ?? internalSources.first
+        let internalSources = Self.internalSources(in: powerSources)
+        let source = Self.selectedSource(in: powerSources)
         if internalSources.count > 1 { notes.append("Multiple internal batteries were reported; only the first present battery is shown.") }
         let sourcePresence = boolean(source?["Is Present"])
         let registryPresence = boolean(registry["BatteryInstalled"])
@@ -160,6 +158,11 @@ public enum BatteryDecoder {
             watts = voltageMV * current / 1_000_000
             notes.append("Power is the signed battery-side estimate Voltage[mV] × Amperage[mA] / 1e6 W; Amperage may be averaged and the values are not atomic. It is not wall-adapter or total system power.")
         } else { notes.append("Battery-side instantaneous power requires both voltage and amperage.") }
+        // The reader copies only the allowlisted numeric fields of PowerTelemetryData.
+        let systemPower = PowerTelemetryDecoder.decode(powerTelemetry, now: date)
+        if systemPower != nil {
+            notes.append("System power is the battery driver's own telemetry (system load = adapter input - battery power). The driver refreshes it only every 13 to 60 seconds; it is not a live reading and was not checked against an external meter.")
+        }
         return BatterySnapshot(
             timestamp: date, isPresent: true, percentage: percentage, powerSource: power,
             isCharging: charging, isCharged: charged, condition: condition,
@@ -167,8 +170,37 @@ public enum BatteryDecoder {
             cycleCount: cycles, temperatureCelsius: temperature, voltageVolts: voltageMV.map { $0 / 1000 },
             amperageMA: current, powerWatts: watts, limitations: notes,
             availability: availability, readErrors: readErrors, temperatureSource: temperatureSource,
-            timeToEmptyMinutes: timeToEmpty, timeToFullChargeMinutes: timeToFull, adapterWatts: adapterWatts
+            timeToEmptyMinutes: timeToEmpty, timeToFullChargeMinutes: timeToFull, adapterWatts: adapterWatts,
+            systemPower: systemPower
         )
+    }
+
+    // What the reader may skip. Copying a container out of the registry is the dearest part
+    // of a battery read, so each one is fetched only when `decode` would use it. Both rules
+    // apply the same checks as `decode`, so skipping never changes a snapshot.
+
+    /// True when `decode` falls back to the BatteryData container of AppleSmartBattery for a
+    /// capacity: the top-level raw maximum or design capacity is missing or out of range.
+    static func needsBatteryData(registry: [String: Any]) -> Bool {
+        capacity(registry["AppleRawMaxCapacity"]) == nil || capacity(registry["DesignCapacity"]) == nil
+    }
+
+    /// True when `decode` falls back to AppleSmartBatteryPack for the temperature: the
+    /// selected power source has no valid public Celsius value.
+    static func needsPackTemperature(powerSources: [[String: Any]]) -> Bool {
+        temperatureValue(selectedSource(in: powerSources)?["Temperature"], unit: .celsius) == nil
+    }
+
+    private static func internalSources(in powerSources: [[String: Any]]) -> [[String: Any]] {
+        powerSources.filter {
+            ($0["Type"] as? String) == "InternalBattery" || ($0["Transport Type"] as? String) == "Internal"
+        }
+    }
+
+    /// The internal battery `decode` describes: the first present one, else the first.
+    private static func selectedSource(in powerSources: [[String: Any]]) -> [String: Any]? {
+        let sources = internalSources(in: powerSources)
+        return sources.first { boolean($0["Is Present"]) != false } ?? sources.first
     }
 
     private static func numericObject(_ value: Any?) -> NSNumber? {

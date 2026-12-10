@@ -1,5 +1,5 @@
 // Excluded from the SwiftPM test target. Compile with -D BATTERY_STANDALONE -parse-as-library
-// alongside BatteryDecoderTests.swift when the local toolchain does not contain XCTest.
+// alongside the other files in this folder when the local toolchain does not contain XCTest.
 #if BATTERY_STANDALONE
 import Foundation
 import Darwin
@@ -60,6 +60,14 @@ struct StandaloneRunner {
             ("time to empty gating", tests.testTimeToEmptyOnlyWhileDischargingOnBatteryPower),
             ("time to full charge gating", tests.testTimeToFullChargeOnlyWhileCharging),
             ("adapter watts range and allowlist", tests.testAdapterWattsIsRangeCheckedAndOnlyWattsIsKept),
+            ("power telemetry units and sign", PowerTelemetryTests().testTelemetryConvertsMilliUnitsAndKeepsTheSign),
+            ("power telemetry signed bit patterns", PowerTelemetryTests().testSignedValuesArriveAsUnsignedBitPatterns),
+            ("power telemetry ranges", PowerTelemetryTests().testOutOfRangeAndNonIntegerValuesAreDropped),
+            ("no power value, no telemetry", PowerTelemetryTests().testNoPowerValueMeansNoTelemetry),
+            ("power telemetry update time", PowerTelemetryTests().testUpdateTimeMustBePlausible),
+            ("telemetry needs a present battery", PowerTelemetryTests().testSnapshotCarriesTelemetryOnlyForAPresentBattery),
+            ("skipped registry containers", PowerTelemetryTests().testContainerReadsAreSkippedOnlyWhenDecodeWouldNotUseThem),
+            ("system power Codable", PowerTelemetryTests().testSystemPowerRoundTripsAndOldJSONStillDecodes),
             ("time and adapter Codable", tests.testTimeAndAdapterFieldsRoundTripAndOldJSONStillDecodes)
         ]
         for (name, test) in cases {

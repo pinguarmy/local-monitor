@@ -57,10 +57,6 @@ for module in ('BatteryCoreTests', 'SystemCoreTests', 'DeviceCoreTests'):
 print(f'Standalone registration: {total} tests across all modules')
 PY
 printf 'Standalone tests: architecture %s, output %s\n' "$ARCH" "$OUT"
-xcrun swiftc "${COMMON[@]}" -D BATTERY_STANDALONE \
-  "$ROOT/Tests/BatteryCoreTests/BatteryDecoderTests.swift" \
-  "$ROOT/Tests/BatteryCoreTests/StandaloneRunner.swift" -o "$OUT/battery-core-tests"
-run_test_binary "$OUT/battery-core-tests"
 # Standalone module tests: compile every Tests/<dir>/*.swift as one binary with its own @main.
 # A missing or empty test directory is a hard failure, never a silent skip.
 # Each module passes its explicit -D flag (documented at the top of its StandaloneRunner.swift);
@@ -76,6 +72,7 @@ run_standalone_tests() {
   xcrun swiftc "${COMMON[@]}" "$@" "${files[@]}" -o "$OUT/$bin"
   run_test_binary "$OUT/$bin"
 }
+run_standalone_tests BatteryCoreTests battery-core-tests -D BATTERY_STANDALONE
 run_standalone_tests SystemCoreTests system-core-tests -D SYSTEM_STANDALONE
 run_standalone_tests DeviceCoreTests device-core-tests -D DEVICE_STANDALONE
 # UI tests: link all three modules and compile every UI source plus every UI test file.

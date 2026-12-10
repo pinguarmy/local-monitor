@@ -37,8 +37,9 @@ private struct Section {
 
 private let sections: [Section] = [
     Section(flag: "--battery", key: "battery", help: """
-        --battery: one event-independent read-only battery snapshot. This is the default
-                   when no section is named.
+        --battery: one event-independent read-only battery snapshot, with the whole Mac's
+                   power where the battery driver publishes it. This is the default when
+                   no section is named.
         """) { _ in
         SectionReader(read: {
             let snapshot = BatteryReader().read()

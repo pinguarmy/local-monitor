@@ -9,7 +9,7 @@ public struct BatteryReader: Sendable {
 
     public func read() -> BatterySnapshot {
         let sources = Self.powerSources()
-        let registry = Self.registry()
+        let registry = Self.registry(packTemperatureNeeded: BatteryDecoder.needsPackTemperature(powerSources: sources.values))
         #if arch(x86_64)
         // Apple's open-source Intel driver publishes the original SBS decikelvin value.
         let unit: BatteryTemperatureUnit? = .deciKelvin
@@ -20,7 +20,7 @@ public struct BatteryReader: Sendable {
         return BatteryDecoder.decode(
             powerSources: sources.values, registry: registry.values, date: Date(),
             readErrors: sources.errors + registry.errors, registryTemperatureUnit: unit,
-            adapter: Self.adapter()
+            adapter: Self.adapter(), powerTelemetry: registry.telemetry
         )
     }
 
@@ -57,8 +57,12 @@ public struct BatteryReader: Sendable {
         return ["Watts": watts]
     }
 
-    private static func registry() -> (values: [String: Any], errors: [BatteryReadError]) {
+    /// One lookup of the battery service serves the battery values and the power telemetry.
+    /// Each top-level value is requested by name, so the entry's other properties (a serial
+    /// number among them) are never copied into this process.
+    private static func registry(packTemperatureNeeded: Bool) -> (values: [String: Any], telemetry: [String: Any], errors: [BatteryReadError]) {
         var values: [String: Any] = [:]
+        var telemetry: [String: Any] = [:]
         var errors: [BatteryReadError] = []
         var iterator: io_iterator_t = 0
         let status = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"), &iterator)
@@ -69,37 +73,51 @@ public struct BatteryReader: Sendable {
             let service = IOIteratorNext(iterator)
             if service != IO_OBJECT_NULL {
                 defer { IOObjectRelease(service) }
-                for key in ["BatteryInstalled", "DesignCapacity", "AppleRawMaxCapacity", "MaxCapacity", "CycleCount", "Temperature", "VirtualTemperature", "Voltage", "Amperage"] {
+                // VirtualTemperature is not requested: the decoder never substitutes it.
+                for key in ["BatteryInstalled", "DesignCapacity", "AppleRawMaxCapacity", "MaxCapacity", "CycleCount", "Temperature", "Voltage", "Amperage"] {
                     values[key] = property(service, key)
                 }
-                let data = numericBatteryData(service, keys: ["FullChargeCapacity", "DesignCapacity"])
-                if !data.isEmpty { values["BatteryData"] = data }
+                // The container is copied only when a top-level capacity is missing.
+                if BatteryDecoder.needsBatteryData(registry: values) {
+                    let data = numericFields(service, container: "BatteryData", keys: ["FullChargeCapacity", "DesignCapacity"])
+                    if !data.isEmpty { values["BatteryData"] = data }
+                }
                 // Missing optional temperature is not an error. A matched service with no
                 // readable allowlisted properties is unavailable, not evidence of no battery.
                 if values.isEmpty { errors.append(.registryUnavailable) }
+                // Whole-system power lives on the same service. It is kept apart from `values`
+                // so that it can never be what makes a battery look present.
+                telemetry = numericFields(service, container: "PowerTelemetryData", keys: PowerTelemetryDecoder.fields)
+                if !telemetry.isEmpty, let updated = property(service, PowerTelemetryDecoder.updateTimeKey) as? NSNumber,
+                   CFGetTypeID(updated) != CFBooleanGetTypeID() {
+                    telemetry[PowerTelemetryDecoder.updateTimeKey] = updated
+                }
             }
         }
 
         // Newer macOS versions expose temperature on this separate service. Match its
         // fixed name, read only BatteryData, and immediately discard everything but Temperature.
         // Reference: https://github.com/exelban/stats/blob/master/Modules/Battery/readers.swift
-        let pack = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("AppleSmartBatteryPack"))
-        if pack != IO_OBJECT_NULL {
-            defer { IOObjectRelease(pack) }
-            let data = numericBatteryData(pack, keys: ["Temperature"])
-            if !data.isEmpty { values["BatteryPackData"] = data }
+        // Skipped when IOPowerSources already supplied a valid temperature, which the decoder prefers.
+        if packTemperatureNeeded {
+            let pack = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("AppleSmartBatteryPack"))
+            if pack != IO_OBJECT_NULL {
+                defer { IOObjectRelease(pack) }
+                let data = numericFields(pack, container: "BatteryData", keys: ["Temperature"])
+                if !data.isEmpty { values["BatteryPackData"] = data }
+            }
         }
-        return (values, errors)
+        return (values, telemetry, errors)
     }
 
     private static func property(_ service: io_registry_entry_t, _ key: String) -> CFTypeRef? {
         IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
     }
 
-    private static func numericBatteryData(_ service: io_registry_entry_t, keys: [String]) -> [String: Any] {
+    private static func numericFields(_ service: io_registry_entry_t, container: String, keys: [String]) -> [String: Any] {
         // IOKit cannot fetch a nested field independently. Never enumerate, log, persist,
         // or forward the container; copy only numeric fields from the explicit allowlist.
-        guard let data = property(service, "BatteryData") as? [String: Any] else { return [:] }
+        guard let data = property(service, container) as? [String: Any] else { return [:] }
         var result: [String: Any] = [:]
         for key in keys {
             if let number = data[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { result[key] = number }
