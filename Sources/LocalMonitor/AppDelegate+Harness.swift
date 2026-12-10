@@ -253,7 +253,9 @@ extension AppDelegate {
                 let extrasRequested = monitor.extras.lastLinkReadAt
                 let recording = monitor.recorderEnabled
                 let recorderReadsAtClose = recording ? monitor.recorder.hiddenReadCount : 0
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
+                // The recorder's next tick comes at most an interval and its leeway (3 s) after
+                // the close: a little longer, so a busy machine still shows one.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (recording ? 4.5 : 3.2)) { [self] in
                     let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
                         && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
                         && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
