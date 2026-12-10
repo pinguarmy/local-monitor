@@ -211,7 +211,7 @@ private func runChartRangeChecks(_ check: (Bool, String) -> Void) {
                                         tops: .empty, extras: .none, range: range,
                                         coreHistory: store.coreWindow(range, interval: 2))
         let memory = MemoryPageModel.make(snapshot: store.snapshot, history: store.window(range, interval: 2), processes: nil,
-                                          range: range)
+                                          apps: [], range: range)
         check(page.cpu?.capacity == range.capacity(interval: 2) && page.cpu?.axis == range.axis
                 && page.network?.capacity == range.capacity(interval: 2) && memory.header?.capacity == range.capacity(interval: 2),
               "\(range.label): every chart takes the range's window")
