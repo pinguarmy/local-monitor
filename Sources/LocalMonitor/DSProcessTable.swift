@@ -26,9 +26,25 @@ enum DSProcessColumns {
     }
 
     /// Width of a row's bar fill: proportional, but a row with any memory keeps a visible stub.
-    static func barFill(fraction: Double?) -> CGFloat {
+    /// A row beyond the scale (`overflows`) stops `breakGap` short of the end, where a diagonal
+    /// tick says it goes on: it never reads as long as a row that just fills the scale.
+    static func barFill(fraction: Double?, overflows: Bool = false) -> CGFloat {
+        if overflows { return barWidth - breakGap }
         guard let fraction, fraction.isFinite, fraction > 0 else { return 0 }
         return min(barWidth, max(1.5, DSGrid.snap(CGFloat(min(1, fraction)) * barWidth)))
+    }
+
+    /// The cut at the end of an overflowing bar, with its 1 pt diagonal tick.
+    static let breakGap: CGFloat = 4
+
+    /// The tick of an overflowing bar whose track is `bar`: a 1 pt diagonal across the cut,
+    /// a little taller than the bar.
+    static func breakTick(bar: CGRect) -> Path {
+        var path = Path()
+        let x = bar.maxX - breakGap
+        path.move(to: CGPoint(x: x + 0.5, y: bar.maxY + 1.5))
+        path.addLine(to: CGPoint(x: x + breakGap - 0.5, y: bar.minY - 1.5))
+        return path
     }
 }
 
@@ -110,6 +126,10 @@ struct DSProcessHeaderRow: View {
         DSType.text(text, .tileLabel, active ? .ink1 : .ink3, in: palette).dsSingleLine()
     }
 
+    /// Tracking puts space after a label's last glyph: a right-aligned label moves right by it,
+    /// so its last glyph ends at the column edge where the values below end.
+    static var trailingTracking: CGFloat { DSTextRole.tileLabel.style.tracking }
+
     static let chevronGap: CGFloat = 4
     static let chevronWidth: CGFloat = 9
     /// Space kept between a sorted label and the end of the label before it ("PROC").
@@ -147,7 +167,7 @@ struct DSProcessHeaderRow: View {
                 }
             }
             .fixedSize()
-            .offset(x: sort.key != key ? 0
+            .offset(x: sort.key != key ? Self.trailingTracking
                     : chevronHangs ? Self.chevronGap + Self.chevronWidth
                     : Self.overhang(labelWidth: DSTextRole.tileLabel.style.width(of: text), column: width))
             .frame(width: width, height: 18, alignment: .trailing)
@@ -162,7 +182,8 @@ struct DSProcessHeaderRow: View {
         HStack(alignment: .center, spacing: 0) {
             label(DSStrings.columnRank).frame(width: DSProcessColumns.rank + DSProcessColumns.disclosure, alignment: .leading)
             label(DSStrings.columnApp).frame(maxWidth: .infinity, alignment: .leading)
-            label(DSStrings.columnProcesses).frame(width: DSProcessColumns.processes, alignment: .trailing)
+            label(DSStrings.columnProcesses).offset(x: Self.trailingTracking)
+                .frame(width: DSProcessColumns.processes, alignment: .trailing)
             sortable(DSStrings.columnCPU, .cpu, width: DSProcessColumns.cpu)
             sortable(DSStrings.columnMemory, .memory, width: DSProcessColumns.memory)
             Color.clear.frame(width: DSProcessColumns.bar, height: 1)
@@ -212,6 +233,10 @@ struct DSProcessRowView: View, Equatable {
     @DSTheme() private var palette
 
     private var isChild: Bool { row.kind == .group || row.kind == .groupMore }
+    /// A hovered or expanded app row sits on the hover wash.
+    private var isRaised: Bool { hovered || (row.kind == .app && row.isExpanded) }
+    /// The row's palette: on the wash, ink3 runs are drawn in ink2 (`DSPalette.raised`).
+    private var colors: DSPalette { isRaised ? palette.raised : palette }
 
     /// The rank of an app row; the bucket row has a drawn mark instead (`DSBucketMark`).
     private var rankText: String {
@@ -227,19 +252,21 @@ struct DSProcessRowView: View, Equatable {
     private var nameText: Text {
         switch row.kind {
         case .app:
-            return DSType.text(row.name, .name, .ink1, in: palette)
+            let name = DSType.text(row.name, .name, .ink1, in: colors)
+            // An expanded app's power ("≈ 1.8 W"), quieter than its name.
+            return row.detail.map { name + DSType.text("  " + $0, .nameSmall, .ink3, in: colors) } ?? name
         case .group:
             if let suffix = row.countSuffix, row.name.hasSuffix(suffix), row.name.count > suffix.count {
-                return DSType.text(String(row.name.dropLast(suffix.count)), .nameSmall, .ink1, in: palette)
-                    + DSType.text(suffix, .nameSmall, .ink3, in: palette)
+                return DSType.text(String(row.name.dropLast(suffix.count)), .nameSmall, .ink1, in: colors)
+                    + DSType.text(suffix, .nameSmall, .ink3, in: colors)
             }
-            return DSType.text(row.name, .nameSmall, .ink1, in: palette)
+            return DSType.text(row.name, .nameSmall, .ink1, in: colors)
         case .groupMore:
-            return DSType.text(row.name, .nameSmall, .ink2, in: palette)
+            return DSType.text(row.name, .nameSmall, .ink2, in: colors)
         case .other:
-            var text = DSType.text(row.name, .name, .ink2, in: palette)
+            var text = DSType.text(row.name, .name, .ink2, in: colors)
             if let detail = row.detail {
-                text = text + DSType.text(" " + detail, .nameSmall, .ink3, in: palette)
+                text = text + DSType.text(" " + detail, .nameSmall, .ink3, in: colors)
             }
             return text
         }
@@ -267,8 +294,13 @@ struct DSProcessRowView: View, Equatable {
         typealias L = DSProcessRowLayout
         let midY = size.height / 2
         let child = row.kind == .group || row.kind == .groupMore
+        // One baseline for the row: the name's (a Text centred in the row), so the rank,
+        // counts and values of other sizes line up with it instead of each being centred.
+        let reference = context.resolve(DSType.text("0", child ? .nameSmall : .name, colors.color(.ink1)))
+        let referenceSize = reference.measure(in: CGSize(width: 1_000, height: 1_000))
+        let baseline = (size.height - referenceSize.height) / 2 + reference.firstBaseline(in: referenceSize)
         if !rank.isEmpty {
-            context.draw(DSType.text(rank, .tableRank, colors.color(.ink3)), at: CGPoint(x: 0, y: midY), anchor: .leading)
+            context.dsDraw(DSType.text(rank, .tableRank, colors.color(.ink3)), x: 0, baseline: baseline)
         } else if row.kind == .other {
             context.stroke(DSBucketMark.path(center: CGPoint(x: DSBucketMark.rowCenterX, y: DSGrid.snap(midY)),
                                              size: DSBucketMark.rowSize, open: row.isExpanded),
@@ -285,20 +317,28 @@ struct DSProcessRowView: View, Equatable {
                            style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
         }
         if let count = row.processCount {
-            context.draw(DSType.text("\(count)", .tableNumber, colors.color(.ink2)),
-                         at: CGPoint(x: L.processRight(width: size.width), y: midY), anchor: .trailing)
+            context.dsDraw(DSType.text("\(count)", .tableNumber, colors.color(.ink2)),
+                           x: L.processRight(width: size.width), baseline: baseline, anchor: .trailing)
         }
         if let cpu = cpuText(row, child: child, colors: colors) {
-            context.draw(cpu, at: CGPoint(x: L.cpuRight(width: size.width), y: midY), anchor: .trailing)
+            context.dsDraw(cpu, x: L.cpuRight(width: size.width), baseline: baseline, anchor: .trailing)
         }
         if let memory = memoryText(row, child: child, colors: colors) {
-            context.draw(memory, at: CGPoint(x: L.memoryRight(width: size.width), y: midY), anchor: .trailing)
+            context.dsDraw(memory, x: L.memoryRight(width: size.width), baseline: baseline, anchor: .trailing)
         }
         if let fraction = row.barFraction {
             let bar = CGRect(x: L.barLeading(width: size.width), y: midY - DSProcessColumns.barHeight / 2,
                              width: DSProcessColumns.barWidth, height: DSProcessColumns.barHeight)
+            let fill = DSProcessColumns.barFill(fraction: fraction, overflows: row.barOverflows)
+            if row.barOverflows {
+                // Off the scale: the bar is cut before the end and a tick crosses the cut.
+                context.fill(Path(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: fill, height: bar.height), cornerRadius: 1),
+                             with: .color(colors.color(.ink3)))
+                context.stroke(DSProcessColumns.breakTick(bar: bar), with: .color(colors.color(.ink2)),
+                               style: StrokeStyle(lineWidth: 1, lineCap: .butt))
+                return
+            }
             context.fill(Path(roundedRect: bar, cornerRadius: 1), with: .color(colors.track.color))
-            let fill = DSProcessColumns.barFill(fraction: fraction)
             if fill > 0 {
                 context.fill(Path(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: fill, height: bar.height), cornerRadius: 1),
                              with: .color(colors.color(row.kind == .app ? .accent : .ink3)))
@@ -307,7 +347,7 @@ struct DSProcessRowView: View, Equatable {
     }
 
     var body: some View {
-        let colors = palette
+        let colors = self.colors
         let content = row
         let rank = rankText
         nameText
@@ -323,9 +363,10 @@ struct DSProcessRowView: View, Equatable {
                 }
             }
             .background {
-                if hovered || (row.kind == .app && row.isExpanded) {
+                if isRaised {
+                    // ink1 laid over the material, so the wash shows on any vibrancy.
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(palette.color(.hover))
+                        .fill(palette.ink1.color(opacity: palette.hoverOpacity))
                         .padding(.horizontal, -DSProcessColumns.hoverBleed)
                 }
             }

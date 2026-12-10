@@ -167,8 +167,10 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
     let mono: (String) -> CGFloat = { CGFloat($0.count) * 6 }
     check(Labels.truncated("Visual Studio Code", room: 60, width: mono) == "Visual St…", "ds a long name is truncated to what fits")
     check(Labels.truncated("Visual Studio Code", room: 50, width: mono) == "Visual…", "ds a truncated name drops the trailing space")
-    check(Labels.truncated("Visual Studio Code", room: 29, width: mono) == nil && Labels.truncated("Visual Studio Code", room: 30, width: mono) == "Visu…",
-          "ds a truncated name keeps at least four characters")
+    check(Labels.truncated("Visual Studio Code", room: 41, width: mono) == nil && Labels.truncated("Visual Studio Code", room: 42, width: mono) == "Visual…",
+          "ds a truncated name keeps at least six characters, else the cell shows its key")
+    check(Labels.truncated("Photos", room: 30, width: mono) == nil && Labels.truncated("Microsoft Word", room: 42, width: mono) == "Micros…",
+          "ds a short name is never cut to a stub")
     check(Labels.truncated("Terminal", room: 100, width: mono) == nil && Labels.truncated("微信", room: 5, width: mono) == nil
           && Labels.truncated("Xcode", room: 0, width: mono) == nil && Labels.truncated("", room: 10, width: mono) == nil,
           "ds a name that fits, a short name or no room is not truncated")

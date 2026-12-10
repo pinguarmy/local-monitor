@@ -362,12 +362,19 @@ private func runMemoryPageChecks(_ check: (Bool, String) -> Void) {
     check(terminal?.groups.map { $0.count } == [1, 2] && terminal?.groups.last?.memoryBytes == Double(100 * mib),
           "two zsh processes: one group of two")
 
-    // Treemap: the twelve largest and an "other" tile for the rest.
-    check(MemoryPageModel.treemapItems(apps).count == 12 && !MemoryPageModel.treemapItems(apps).contains { $0.isOther },
-          "twelve apps: no other tile")
-    let thirteen = apps + [DSProcessApp(id: "extra", name: "Extra", processCount: 1, cpuPercent: 0, memoryBytes: 1, groups: [])]
-    let items = MemoryPageModel.treemapItems(thirteen)
-    check(items.count == 13 && items.last?.isOther == true && items.last?.bytes == 1, "thirteen apps: the smallest goes to other")
+    // Treemap: the table's first eight and a remainder tile named like the table's bucket.
+    let eight = Array(DSProcessList.sorted(apps, by: DSProcessSort()).prefix(8))
+    check(MemoryPageModel.treemapItems(eight).count == 8 && !MemoryPageModel.treemapItems(eight).contains { $0.isOther },
+          "eight apps: no other tile")
+    let nine = eight + [DSProcessApp(id: "app:extra", name: "Extra", processCount: 1, cpuPercent: 0, memoryBytes: 1, groups: [])]
+    let items = MemoryPageModel.treemapItems(nine)
+    check(items.count == 9 && items.last?.isOther == true && items.last?.bytes == 1 && items.last?.name == DSStrings.otherApps,
+          "nine apps: the smallest goes to the remainder, named Other apps")
+    let mapped = MemoryPageModel.treemapItems(apps)
+    let table = MemoryPageModel.table(apps: apps, state: DSProcessListState(), unreadableCount: 0)
+    check(mapped.filter { !$0.isOther }.map { $0.id } == table.rows.filter { $0.kind == .app }.map { $0.id }
+            && mapped.last?.bytes == table.other?.memoryBytes && mapped.last?.name == table.other?.name,
+          "the map names the table's apps and its remainder equals the table's bucket, under the same name")
 
     // Header and activity: zero rates hidden, compression ratio first.
     let fixture = MemoryPageModel.make(snapshot: PreviewFixtures.system, history: PreviewFixtures.history,

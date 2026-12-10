@@ -88,6 +88,11 @@ extension DSStrings {
     static var menuBarCPU: String { "CPU" }
     /// Chinese has no three-letter abbreviation that reads at 6.5 pt, so the label is the word.
     static var menuBarMemory: String { tr(en: "MEM", zh: "内存") }
+    /// What an expanded app row adds after its name: "≈ 1.8 W"; nil without a positive reading.
+    static func approximatePower(_ watts: Double?) -> String? {
+        guard let watts, watts.isFinite, watts > 0, let text = DSFormat.watts(watts) else { return nil }
+        return tr(en: "≈ \(text) W", zh: "约 \(text) W")
+    }
 }
 
 extension DSFormat {

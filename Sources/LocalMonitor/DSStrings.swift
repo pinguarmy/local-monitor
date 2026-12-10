@@ -105,6 +105,10 @@ enum DSStrings {
     static func cpuSpoken(_ value: String) -> String { tr(en: "\(value) percent CPU", zh: "CPU \(value)%") }
     static var expanded: String { tr(en: "expanded", zh: "已展开") }
     static var collapsed: String { tr(en: "collapsed", zh: "已折叠") }
+    /// The accessibility action of a row that can be expanded: named by what it does.
+    static var expandAction: String { tr(en: "Expand", zh: "展开") }
+    static var collapseAction: String { tr(en: "Collapse", zh: "收起") }
+    static func disclosureAction(isExpanded: Bool) -> String { isExpanded ? collapseAction : expandAction }
     static var footprintNote: String {
         tr(en: "Footprint includes compressed and swapped memory, so apps can add up to more than RAM in use.",
            zh: "占用量包含已压缩和已换出的内存，因此各应用之和可能超过已用内存。")

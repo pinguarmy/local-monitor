@@ -157,8 +157,9 @@ enum DSTreemapLabels {
     /// Smallest cell that still shows its rank key; anything smaller stays blank.
     static let keyMinWidth: CGFloat = 12
     static let keyMinHeight: CGFloat = 14
-    /// A truncated name keeps at least this many characters, or it is not shown.
-    static let truncationMinCharacters = 4
+    /// A truncated name keeps at least this many characters, or the cell shows its rank key
+    /// instead ("Phot…" says less than "5").
+    static let truncationMinCharacters = 6
 
     /// Labels are drawn only where they fit whole: a clipped name in a small cell is noise.
     /// The name falls back to a truncated name ("Visual Stu…"), then to the rank key, then to
@@ -206,7 +207,7 @@ enum DSTreemapLabels {
     }
 
     /// The longest prefix of `name` that fits `room` with "…" after it, measured by `width`;
-    /// nil when fewer than four characters would fit (a stub such as "Vi…" says nothing), when
+    /// nil when fewer than six characters would fit (a stub such as "Phot…" says nothing), when
     /// the whole name fits, or when the name is too short to truncate. Trailing spaces of the
     /// prefix are dropped ("Visual…", not "Visual …").
     static func truncated(_ name: String, room: CGFloat, minimumCharacters: Int = truncationMinCharacters,

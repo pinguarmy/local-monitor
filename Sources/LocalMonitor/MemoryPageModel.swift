@@ -30,7 +30,9 @@ struct MemoryPage: Equatable {
 
 enum MemoryPageModel {
     /// Cells of the treemap before the rest is merged into one "other" cell.
-    static let treemapLimit = 12
+    /// Apps the map names before its remainder tile: the table's first page, so switching
+    /// between list and map keeps which apps are named and what the rest is called.
+    static let treemapLimit = DSProcessList.defaultVisible
 
     static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?,
                      carried: DeltaValues = .none) -> MemoryPage {
@@ -74,18 +76,26 @@ enum MemoryPageModel {
             }
         }
         // The compression ratio leads the activity line: the header line has room for two items.
+        // The compression rate joins it ("compression 2.1×  40/s") rather than standing apart.
         var activityItems: [DSMetaItem] = []
+        var rates = Self.activity(activity ?? memory.activity)
         if let ratio = memory.compressionRatio, ratio.isFinite, ratio >= 1 {
-            activityItems.append(.reading(L10n.compressionKey, String(format: "%.1f×", ratio)))
+            var item = DSMetaItem.reading(L10n.compressionKey, String(format: "%.1f×", ratio))
+            if let index = rates.firstIndex(where: { $0.key == L10n.compressKey }) {
+                item.values += rates[index].values
+                rates.remove(at: index)
+            }
+            activityItems.append(item)
         }
-        activityItems += Self.activity(activity ?? memory.activity)
+        activityItems += rates
         return MemoryPage.Header(value: DSFormat.gigabytes(used), sub: sub, meta: meta,
                                  activity: activityItems, samples: ChartTime.display(history.memoryUsedBytes.values),
                                  times: history.memoryUsedBytes.timestamps,
                                  totalBytes: total)
     }
 
-    /// "swap in 0.4/s out 1.2/s · pages in 12/s out 3/s", each pair only when it is not zero.
+    /// "swap in 0.4/s out 1.2/s · pages in 12/s out 3/s · compress 120/s", each rate only when
+    /// it is not zero. In Chinese the groups have no key: "换入 0.4/s 换出 1.2/s · 页入 12/s".
     static func activity(_ activity: MemoryActivity?) -> [DSMetaItem] {
         guard let activity else { return [] }
         func rate(_ value: Double) -> String? {
@@ -95,10 +105,13 @@ enum MemoryPageModel {
         var items: [DSMetaItem] = []
         let swap = [(L10n.swapInKey, rate(activity.swapInsPerSecond)), (L10n.swapOutKey, rate(activity.swapOutsPerSecond))]
             .compactMap { pair in pair.1.map { pair.0 + " " + $0 } }
-        if !swap.isEmpty { items.append(DSMetaItem(key: L10n.swapKey, values: swap.map { .init(text: $0) })) }
+        if !swap.isEmpty { items.append(DSMetaItem(key: L10n.activityGroupKey(L10n.swapKey), values: swap.map { .init(text: $0) })) }
         let pages = [(L10n.pageInKey, rate(activity.pageInsPerSecond)), (L10n.pageOutKey, rate(activity.pageOutsPerSecond))]
             .compactMap { pair in pair.1.map { pair.0 + " " + $0 } }
-        if !pages.isEmpty { items.append(DSMetaItem(key: L10n.pagesKey, values: pages.map { .init(text: $0) })) }
+        if !pages.isEmpty { items.append(DSMetaItem(key: L10n.activityGroupKey(L10n.pagesKey), values: pages.map { .init(text: $0) })) }
+        if let compress = rate(activity.compressionsPerSecond) {
+            items.append(DSMetaItem(key: L10n.compressKey, values: [.init(text: compress)]))
+        }
         return items
     }
 
@@ -172,7 +185,7 @@ enum MemoryPageModel {
             let disclosed = groups.count == 1 && groups[0].count == 1 ? [] : groups
             return DSProcessApp(id: group.id, name: displayName(group.name, isApp: groupIsApp), processCount: group.processCount,
                                 cpuPercent: group.cpuPercent ?? carriedCPU[group.id], memoryBytes: Double(group.footprintBytes),
-                                groups: disclosed)
+                                groups: disclosed, watts: group.powerWatts)
         }
     }
 
@@ -180,8 +193,8 @@ enum MemoryPageModel {
     ///
     /// - Bars are scaled to the largest listed row (FINAL-SPEC O1), not to the bucket: on a
     ///   real Mac "Other" holds a few hundred groups and outweighs any app several times over,
-    ///   which would shrink every app bar to a sliver. The bucket's bar is clamped at full
-    ///   width; it is a remainder, not a peer.
+    ///   which would shrink every app bar to a sliver. A bucket beyond that scale is drawn as
+    ///   a broken bar (`DSProcessRow.barOverflows`), never as long as the largest app's.
     /// - The bucket is "Others" as soon as it holds an executable group, which on a
     ///   real Mac it always does; "Other apps" only when it holds apps alone.
     static func table(apps: [DSProcessApp], state: DSProcessListState, unreadableCount: Int) -> DSProcessTableContent {
@@ -197,13 +210,12 @@ enum MemoryPageModel {
             }
             if let other = content.other {
                 content.other?.barFraction = fraction(other.memoryBytes, scale)
+                content.other?.barOverflows = (other.memoryBytes ?? 0) > scale
             }
         }
         if content.other != nil {
             let listed = Set(content.rows.filter { $0.kind == .app }.map { $0.id })
-            if apps.contains(where: { !listed.contains($0.id) && !isApp($0.id) }) {
-                content.other?.name = L10n.otherProcesses
-            }
+            content.other?.name = bucketName(apps.filter { !listed.contains($0.id) })
         }
         return content
     }
@@ -243,10 +255,17 @@ enum MemoryPageModel {
             guard let bytes = app.memoryBytes, bytes > 0 else { return nil }
             return DSTreemapItem(id: app.id, name: app.name, bytes: bytes)
         }
-        let rest = sorted.dropFirst(treemapLimit).compactMap { $0.memoryBytes }.reduce(0, +)
+        let remainder = sorted.dropFirst(treemapLimit)
+        let rest = remainder.compactMap { $0.memoryBytes }.reduce(0, +)
         if rest > 0 {
-            items.append(DSTreemapItem(id: DSProcessList.otherID, name: DSStrings.treemapOther, bytes: rest, isOther: true))
+            items.append(DSTreemapItem(id: DSProcessList.otherID, name: bucketName(remainder), bytes: rest, isOther: true))
         }
         return items
+    }
+
+    /// The remainder's name, the same in the table and the map: "Others" as soon as it holds
+    /// an executable group, "Other apps" when it holds apps alone.
+    static func bucketName<Apps: Sequence>(_ remainder: Apps) -> String where Apps.Element == DSProcessApp {
+        remainder.contains { !isApp($0.id) } ? L10n.otherProcesses : DSStrings.otherApps
     }
 }

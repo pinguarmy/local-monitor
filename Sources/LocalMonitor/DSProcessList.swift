@@ -30,6 +30,8 @@ struct DSProcessApp: Equatable, Identifiable {
     var memoryBytes: Double? = nil
     /// The app's process groups; an app without groups has nothing to disclose.
     var groups: [DSProcessGroup] = []
+    /// Average power of the app's processes in watts; shown on the expanded row ("≈ 1.8 W").
+    var watts: Double? = nil
 }
 
 enum DSProcessSortKey: Equatable {
@@ -129,6 +131,9 @@ struct DSProcessRow: Equatable, Identifiable {
     var memoryBytes: Double? = nil
     /// The row's memory relative to the largest row of the table, 0…1.
     var barFraction: Double? = nil
+    /// The row holds more than the bars' scale (a bucket bar clamped at full length): its bar
+    /// is drawn broken, never as long as a row that fills the scale (`DSProcessColumns.barFill`).
+    var barOverflows = false
     var isExpandable = false
     var isExpanded = false
     /// The last group row of an app: its tree guide ends at the stub.
@@ -293,7 +298,9 @@ enum DSProcessList {
             let expanded = expandable && state.expanded.contains(app.id)
             let memory = finite(app.memoryBytes)
             rows.append(DSProcessRow(id: app.id, kind: .app, toggleID: expandable ? app.id : nil, appIndex: index,
-                                     rank: index + 1, name: app.name, processCount: app.processCount,
+                                     rank: index + 1, name: app.name,
+                                     detail: expanded ? DSStrings.approximatePower(app.watts) : nil,
+                                     processCount: app.processCount,
                                      cpuPercent: finite(app.cpuPercent), memoryBytes: memory,
                                      barFraction: memory.flatMap { scale > 0 ? min(1, max(0, $0 / scale)) : nil },
                                      isExpandable: expandable, isExpanded: expanded))

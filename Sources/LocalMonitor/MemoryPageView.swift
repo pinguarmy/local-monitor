@@ -46,21 +46,21 @@ struct MemoryPageView: View {
                             }
                         }
                         .padding(.top, page.composition == nil ? 0 : 12)
-                        if state.mode == .list {
+                        switch state.mode {
+                        case .list:
                             AttributionBarHost(content: content, highlight: state.highlight)
+                        case .map:
+                            // The map is the By-app view itself: it sits under its header and
+                            // toggle, in the same section, with no rule between them.
+                            TreemapHost(items: MemoryPageModel.treemapItems(apps), state: state, highlight: state.highlight)
+                            DSCaption(text: content.footnote ?? DSStrings.footprintNote).padding(.top, 6)
                         }
                     }
                 }
             }
-            if !content.isEmpty {
+            if !content.isEmpty && state.mode == .list {
                 DSSection {
-                    switch state.mode {
-                    case .list:
-                        ProcessTableView(content: content, apps: apps, state: state, ui: ui, processes: processes)
-                    case .map:
-                        TreemapHost(items: MemoryPageModel.treemapItems(apps), state: state, highlight: state.highlight)
-                        DSCaption(text: content.footnote ?? DSStrings.footprintNote).padding(.top, 6)
-                    }
+                    ProcessTableView(content: content, apps: apps, state: state, ui: ui, processes: processes)
                 }
             }
         }
@@ -211,12 +211,12 @@ private struct ProcessRowHost: View {
     var body: some View {
         DSProcessRowView(row: row, hovered: highlight.hoveredID == row.id || highlight.selectedID == row.id)
             .equatable()
-            .onTapGesture { [state, row] in if let id = row.toggleID { state.toggle(id) } }
+            .onTapGesture { [state, row] in state.tap(row) }
             .onHover { [state, highlight, row] inside in
                 if inside { state.setHovered(row.id) } else if highlight.hoveredID == row.id { state.setHovered(nil) }
             }
             .contextMenu { menu }
-            .accessibilityAction(named: Text(verbatim: row.isExpanded ? DSStrings.collapsed : DSStrings.expanded)) {
+            .accessibilityAction(named: Text(verbatim: DSStrings.disclosureAction(isExpanded: row.isExpanded))) {
                 if let id = row.toggleID { state.toggle(id) }
             }
     }

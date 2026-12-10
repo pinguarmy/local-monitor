@@ -211,6 +211,13 @@ final class MemoryPageState: ObservableObject {
         if list.isFrozen { list.release() }
     }
 
+    /// A click on a table row: an app row becomes the selection (so ↑ ↓ ← → start from it)
+    /// and an expandable row opens or closes.
+    func tap(_ row: DSProcessRow) {
+        if row.kind == .app { highlight.select(row.id) }
+        if let id = row.toggleID { list.toggle(id) }
+    }
+
     /// Selects an app (a treemap cell that was clicked).
     func select(_ id: String) {
         highlight.select(id)
