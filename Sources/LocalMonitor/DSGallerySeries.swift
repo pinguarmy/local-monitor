@@ -78,9 +78,14 @@ extension DSGallery {
     static func coreSeries(core: Int, level: Double, count: Int = 60, shift: Int = 0) -> [Double?] {
         (0..<count).map { index -> Double? in
             let t = Double((index + shift) % 60) / 59
+            // Mostly idle with two bursts, the way real cores look: a strip that is evenly
+            // half-loaded would show the eight steps as one flat wash.
             let wave = 0.5 + 0.5 * sin(t * (5 + Double(core)) + Double(core) * 1.7)
-            let burst = bump(t, at: 0.35 + 0.05 * Double(core % 4), width: 0.09)
-            return min(100, max(0, level * (0.35 + 0.5 * wave) + 55 * burst * (level / 60) + 6 * noise(index + shift, seed: 20 + core)))
+            let scale = level / 65
+            let first = 88 * scale * bump(t, at: 0.30 + 0.04 * Double(core % 4), width: 0.075)
+            let second = 52 * scale * bump(t, at: 0.76 - 0.05 * Double(core % 3), width: 0.05)
+            let tail = level * 0.45 * bump(t, at: 1.0, width: 0.07)
+            return min(100, max(0, level * 0.18 * wave + first + second + tail + 7 * noise(index + shift, seed: 20 + core)))
         }
     }
 

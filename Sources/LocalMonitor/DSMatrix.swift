@@ -278,9 +278,9 @@ struct DSHeatStrip: View, Equatable {
     }
 
     private static func text(_ string: String, compact: Bool, _ color: Color) -> Text {
-        // Rows 8 pt apart cannot carry the 10 pt meta style without their labels touching.
-        compact ? Text(verbatim: string).font(.system(size: 8.5, design: .monospaced)).foregroundColor(color)
-                : DSType.text(string, .meta, color)
+        // Rows are 10 pt apart (8 pt when there are more than ten), so the labels are set
+        // smaller than the 10 pt meta style: digits and a letter only, SF Mono in every language.
+        Text(verbatim: string).font(.system(size: compact ? 8 : 9, design: .monospaced)).foregroundColor(color)
     }
 
     private static func draw(_ context: inout GraphicsContext, layout: DSHeatStripLayout, colors: DSPalette) {
