@@ -137,6 +137,31 @@ private final class LiveExtraReaders: @unchecked Sendable {
 
 // MARK: - Sampler
 
+/// One Wi-Fi link and temperature read, begun by `ExtrasSampler.beginJoinedLink`.
+struct JoinedLinkRead: Sendable {
+    fileprivate let sources: ExtraSources
+    fileprivate let queue: DispatchQueue
+    fileprivate let wifi: Bool
+    fileprivate let temperatures: Bool
+
+    /// The reads, on the sampler's queue (the readers live there); the calling queue waits.
+    /// Never call this on the main thread or on that queue.
+    func run() -> JoinedLinkResult {
+        queue.sync { perform() }
+    }
+
+    /// The reads themselves; only on the sampler's queue.
+    fileprivate func perform() -> JoinedLinkResult {
+        JoinedLinkResult(link: wifi ? WiFiLinkReading.make(sources.wifi()) : nil,
+                         sensors: temperatures ? sources.temperatures() : nil)
+    }
+}
+
+struct JoinedLinkResult: @unchecked Sendable {
+    let link: WiFiLinkReading?
+    let sensors: TemperatureSnapshot?
+}
+
 /// Runs the part B reads on one utility queue when `MonitorModel` asks, and writes the mapped
 /// results into the `ExtrasStore`. No timer of its own except the one-shot that lets the
 /// temperature reader go after its tab has been hidden for a while.
@@ -184,26 +209,38 @@ final class ExtrasSampler {
     /// Network section does not show it then). `isWanted` decides, when the result is back,
     /// whether its tab is still shown; a result for a hidden tab is dropped.
     func readLink(wifi: Bool, isWanted: @escaping @MainActor () -> Bool) {
+        guard let read = beginJoinedLink(wifi: wifi) else { return }
+        queue.async { [weak self] in
+            let result = read.perform()
+            Task { @MainActor [weak self] in
+                self?.finishJoinedLink(read, result: result, isWanted: isWanted())
+            }
+        }
+    }
+
+    /// Starts a link read whose reads the caller runs (`JoinedLinkRead.run`, on the system
+    /// sampling queue after that tick's system read) and hands back with `finishJoinedLink` in
+    /// the same main-thread turn as the system snapshot. Nil when nothing is to be read or a
+    /// read is still running.
+    func beginJoinedLink(wifi: Bool) -> JoinedLinkRead? {
         let temperatures = !temperaturesUnsupported
-        guard !linkInFlight, wifi || temperatures else { return }
+        guard !linkInFlight, wifi || temperatures else { return nil }
         cancelTemperatureReset()
         linkInFlight = true
         lastLinkReadAt = ProcessInfo.processInfo.systemUptime
         if temperatures { temperaturesOpen = true }
-        queue.async { [sources, weak self] in
-            let link = wifi ? WiFiLinkReading.make(sources.wifi()) : nil
-            let sensors = temperatures ? sources.temperatures() : nil
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.linkInFlight = false
-                self.linkReadCount += 1
-                if sensors?.status == .unsupported { self.temperaturesUnsupported = true }
-                guard isWanted() else { return }
-                self.store.update { readings in
-                    if wifi { readings.wifi = link }
-                    if temperatures { readings.temperatures = sensors.flatMap(TemperatureReadings.make) }
-                }
-            }
+        return JoinedLinkRead(sources: sources, queue: queue, wifi: wifi, temperatures: temperatures)
+    }
+
+    /// Publishes a link read; dropped when its tab is no longer shown (`isWanted` false).
+    func finishJoinedLink(_ read: JoinedLinkRead, result: JoinedLinkResult, isWanted: Bool) {
+        linkInFlight = false
+        linkReadCount += 1
+        if result.sensors?.status == .unsupported { temperaturesUnsupported = true }
+        guard isWanted else { return }
+        store.update { readings in
+            if read.wifi { readings.wifi = result.link }
+            if read.temperatures { readings.temperatures = result.sensors.flatMap(TemperatureReadings.make) }
         }
     }
 

@@ -278,8 +278,8 @@ final class MonitorModel: ObservableObject {
             let settled = delay == SamplingPolicy.settledReadDelay
             return oneShotRead(after: firstReadAt + delay - now) { model in
                 let withProcesses = settled && SamplingPolicy.processTickDivisor(page: model.page) != nil
-                let joined = !model.inFlight && model.refreshSystem(withProcesses: withProcesses)
-                if withProcesses && !joined { model.processes.read() }
+                let joined = model.inFlight ? JoinedReads() : model.refreshSystem(withProcesses: withProcesses)
+                if withProcesses && !joined.contains(.processes) { model.processes.read() }
             }
         }
     }
@@ -287,29 +287,42 @@ final class MonitorModel: ObservableObject {
     /// Regular ticks skip the system read while one is still running instead of queueing a
     /// back-to-back read. Every other tick (Memory) or every third (System) also reads
     /// processes, joined to the system read so both are published in one main-thread turn.
+    ///
+    /// The Wi-Fi link and temperature read that falls due on a tick (every 10 s on the System
+    /// tab) is joined the same way.
     private func timerTick() {
         tickCount += 1
         let withProcesses = SamplingPolicy.readsProcesses(onTick: tickCount, page: page, interval: systemInterval ?? 2)
-        let joined = !inFlight && refreshSystem(withProcesses: withProcesses)
-        if withProcesses && !joined { processes.read() }
-        readSystemExtrasIfDue(opening: false)
+        let link = systemExtrasDue(opening: false)
+        let joined = inFlight ? JoinedReads() : refreshSystem(withProcesses: withProcesses, link: link)
+        if withProcesses && !joined.contains(.processes) { processes.read() }
+        if let wifi = link, !joined.contains(.link) { readLink(wifi: wifi) }
     }
 
     /// The Wi-Fi link and the temperatures, on the System tab only (`SamplingPolicy
     /// .readsSystemExtras`). The Wi-Fi link only when the interface the Network section names
     /// is Wi-Fi in the latest snapshot.
     private func readSystemExtrasIfDue(opening: Bool) {
-        guard panelVisible, !sleeping, systemInterval != nil else { return }
+        if let wifi = systemExtrasDue(opening: opening) { readLink(wifi: wifi) }
+    }
+
+    /// Nil when no link read is due now; otherwise whether it includes the Wi-Fi link.
+    private func systemExtrasDue(opening: Bool) -> Bool? {
+        guard panelVisible, !sleeping, systemInterval != nil else { return nil }
         let since = extras.lastLinkReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
         guard SamplingPolicy.readsSystemExtras(page: page, sinceLastRead: since, lowPower: lowPower, opening: opening) else {
-            return
+            return nil
         }
         let primary = systemStore.snapshot?.network.flatMap(SystemPageModel.primaryInterface)
-        extras.readLink(wifi: SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)) { [weak self] in
-            guard let self else { return false }
-            return self.page == .system && self.systemInterval != nil
-        }
+        return SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)
     }
+
+    private func readLink(wifi: Bool) {
+        extras.readLink(wifi: wifi) { [weak self] in self?.wantsLink ?? false }
+    }
+
+    /// Whether a link result that is back now is still shown.
+    private var wantsLink: Bool { page == .system && systemInterval != nil }
 
     /// The sensor connection is let go a while after the System tab stops being sampled.
     private func configureTemperatureReset() {
@@ -326,15 +339,16 @@ final class MonitorModel: ObservableObject {
     /// its CPU usage and network rates are measured over exactly that gap.
     ///
     /// `withProcesses` also sweeps the process list on the sampling queue right after the system
-    /// read and publishes both results in the same main-thread turn, so the panel updates once.
-    /// Returns whether that joined sweep was started; when it was not (no read now, or a sweep
-    /// still running), the caller reads the processes on their own if it wants them.
+    /// read, and `link` (whether with the Wi-Fi link) reads the link and temperatures there, and
+    /// all results are published in the same main-thread turn, so the panel updates once.
+    /// Returns which of those were joined; for one that was not (no read now, or that read
+    /// still running), the caller reads it on its own if it wants it.
     @discardableResult
-    func refreshSystem(withProcesses: Bool = false) -> Bool {
-        guard panelVisible, page == .system || page == .memory, !sleeping else { return false }
+    func refreshSystem(withProcesses: Bool = false, link: Bool? = nil) -> JoinedReads {
+        guard panelVisible, page == .system || page == .memory, !sleeping else { return [] }
         guard !inFlight else {
             refreshPending = true
-            return false
+            return []
         }
         let sinceLastRead = lastReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
         let wait = SamplingPolicy.delayBeforeRead(sinceLastRead: sinceLastRead)
@@ -345,7 +359,7 @@ final class MonitorModel: ObservableObject {
                     model.refreshSystem()
                 }
             }
-            return false
+            return []
         }
         refreshPending = false
         // This read also serves a request that was still waiting for the window.
@@ -354,10 +368,12 @@ final class MonitorModel: ObservableObject {
         inFlight = true
         let requestGeneration = generation
         let join = withProcesses ? processes.beginJoinedRead() : nil
+        let linkJoin = link.flatMap { extras.beginJoinedLink(wifi: $0) }
         queue.async { [reader, weak self] in
             let sample = reader.read()
             let returnedAt = ProcessInfo.processInfo.systemUptime
             let swept = join?.run()
+            let linked = linkJoin?.run()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlight = false
@@ -365,6 +381,9 @@ final class MonitorModel: ObservableObject {
                 // Published in this same turn as the system snapshot below: one panel update.
                 if let join, let swept {
                     self.processes.finishJoinedRead(join, snapshot: swept.snapshot, milliseconds: swept.milliseconds)
+                }
+                if let linkJoin, let linked {
+                    self.extras.finishJoinedLink(linkJoin, result: linked, isWanted: self.wantsLink)
                 }
                 if self.generation == requestGeneration, self.isSampling {
                     let isFirstOfSession = self.lastReadAt == nil
@@ -383,7 +402,17 @@ final class MonitorModel: ObservableObject {
                 }
             }
         }
-        return join != nil
+        var joined: JoinedReads = []
+        if join != nil { joined.insert(.processes) }
+        if linkJoin != nil { joined.insert(.link) }
+        return joined
+    }
+
+    /// The reads `refreshSystem` took together with the system read.
+    struct JoinedReads: OptionSet {
+        let rawValue: Int
+        static let processes = JoinedReads(rawValue: 1 << 0)
+        static let link = JoinedReads(rawValue: 1 << 1)
     }
 
     /// ⌘R: re-reads what the visible tab shows.
@@ -391,7 +420,8 @@ final class MonitorModel: ObservableObject {
         switch page {
         case .system, .memory:
             let withProcesses = SamplingPolicy.processTickDivisor(page: page) != nil && systemInterval != nil
-            if !refreshSystem(withProcesses: withProcesses) && withProcesses { processes.read() }
+            let joined = refreshSystem(withProcesses: withProcesses)
+            if withProcesses && !joined.contains(.processes) { processes.read() }
         case .power: battery?.refresh()
         case .devices:
             refreshDevices()

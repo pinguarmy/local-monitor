@@ -198,3 +198,47 @@ func runJoinedProcessPublishChecks(_ check: (Bool, String) -> Void) {
     systemObserver.cancel()
     processObserver.cancel()
 }
+
+/// The Wi-Fi link and temperature read that a System tick joins to its system read: one read
+/// at a time, run off the main thread, published only while its tab is wanted.
+@MainActor
+func runJoinedLinkChecks(_ check: (Bool, String) -> Void) {
+    let onMainThread = Locked(false)
+    let reads = Locked(0)
+    let sources = ExtraSources(host: { PreviewFixtures.host },
+                               wifi: {
+                                   if Thread.isMainThread { onMainThread.update { $0 = true } }
+                                   reads.update { $0 += 1 }
+                                   return PreviewFixtures.wifi
+                               },
+                               temperatures: { PreviewFixtures.temperatures },
+                               accessories: { PreviewFixtures.accessories })
+    let store = ExtrasStore()
+    let sampler = ExtrasSampler(store: store, sources: sources)
+    guard let first = sampler.beginJoinedLink(wifi: true) else {
+        check(false, "a joined link read starts when none is running")
+        return
+    }
+    check(sampler.beginJoinedLink(wifi: true) == nil, "a second link read does not start while one runs")
+    check(sampler.lastLinkReadAt != nil, "a joined read counts for the link cadence when it starts")
+    let result = Locked<JoinedLinkResult?>(nil)
+    DispatchQueue.global(qos: .utility).async { result.update { $0 = first.run() } }
+    check(pumpMainRunLoop { result.get() != nil }, "the joined read runs on the calling queue")
+    if let value = result.get() {
+        sampler.finishJoinedLink(first, result: value, isWanted: false)
+        check(store.readings.wifi == nil && store.readings.temperatures == nil && sampler.linkReadCount == 1,
+              "a result for a hidden tab is counted and dropped")
+    }
+    guard let second = sampler.beginJoinedLink(wifi: true) else {
+        check(false, "the next link read starts after the first finished")
+        return
+    }
+    result.update { $0 = nil }
+    DispatchQueue.global(qos: .utility).async { result.update { $0 = second.run() } }
+    check(pumpMainRunLoop { result.get() != nil }, "the second joined read runs")
+    if let value = result.get() {
+        sampler.finishJoinedLink(second, result: value, isWanted: true)
+        check(store.readings.wifi != nil && store.readings.temperatures != nil, "a wanted result is published")
+    }
+    check(reads.get() == 2 && !onMainThread.get(), "each joined read reads once, never on the main thread")
+}

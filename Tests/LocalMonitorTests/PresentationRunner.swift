@@ -36,6 +36,7 @@ struct PresentationRunner {
         runReadSchedulePolicyChecks(check)
         runSystemReadScheduleChecks(check)
         runJoinedProcessPublishChecks(check)
+        runJoinedLinkChecks(check)
         runLoadSamplerEarlyReadChecks(check)
         runHarnessRuleChecks(check)
         runPanelReviewChecks(check)
