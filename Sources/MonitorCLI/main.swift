@@ -4,20 +4,85 @@ import SystemCore
 import DeviceCore
 import Darwin
 
+/// What one reading of a section produced.
+private struct SectionResult {
+    let value: any Encodable
+    /// Set when the section could not be read; the numbers are listed in the usage text.
+    var exitStatus: Int32?
+}
+
+/// What the tool keeps for a requested section from one reading to the next.
+private struct SectionReader {
+    /// Takes a first reading that only serves as the baseline for rates and percentages.
+    /// Nil for a section that has none.
+    var baseline: (() -> Void)?
+    let read: () async -> SectionResult
+}
+
+/// One section of the output: its flag, its key in a combined object, its help text and the
+/// way to read it. Each section is one entry of `sections` and nothing else in this file
+/// knows about it, so a section can be added or removed without touching the others.
+private struct Section {
+    let flag: String
+    let key: String
+    /// Whether --all includes it.
+    var inAll = true
+    /// Whether --watch may repeat it.
+    var watchable = true
+    let help: String
+    /// Called once, before the first reading. A reader that keeps state between readings
+    /// (a baseline, a connection) lives in the closures this returns.
+    let makeReader: (Options) -> SectionReader
+}
+
+private let sections: [Section] = [
+    Section(flag: "--battery", key: "battery", help: """
+        --battery: one event-independent read-only battery snapshot. This is the default
+                   when no section is named.
+        """) { _ in
+        SectionReader(read: {
+            let snapshot = BatteryReader().read()
+            return SectionResult(value: snapshot, exitStatus: snapshot.availability == .unknown ? 3 : nil)
+        })
+    },
+    Section(flag: "--system", key: "system", help: """
+        --system: CPU (with per-core usage), GPU, memory, disks, disk I/O and network.
+        """) { _ in
+        let reader = SystemReader()
+        return SectionReader(baseline: { _ = reader.read() }, read: { SectionResult(value: reader.read()) })
+    },
+    Section(flag: "--processes", key: "processes", help: """
+        --processes [N]: the current user's processes grouped per app, the N groups with the
+                   largest memory footprint (default 15, at most 1000) and totals. Processes
+                   of other users cannot be read and are only counted.
+        """) { options in
+        let reader = ProcessReader()
+        return SectionReader(baseline: { _ = reader.read(limit: 0, membersPerGroup: 0) }, read: {
+            let snapshot = reader.read(limit: options.processLimit)
+            // The tool's own process is always readable, so an empty list means the listing failed.
+            return SectionResult(value: snapshot, exitStatus: snapshot.readableProcessCount == 0 ? 5 : nil)
+        })
+    },
+    Section(flag: "--devices", key: "devices", inAll: false, watchable: false, help: """
+        --devices: one local iPhone/iPad query, no pairing or user-content reads.
+        """) { _ in
+        SectionReader(read: {
+            let snapshot = await DeviceReader().read(timeout: 5)
+            return SectionResult(value: snapshot, exitStatus: snapshot.status == .unavailable || snapshot.status == .timedOut ? 4 : nil)
+        })
+    },
+]
+
 /// What the arguments ask for. Parsing is separate from running so that a bad argument
 /// stops the tool before anything is read.
 private struct Options {
-    var battery = false
-    var system = false
-    var processes = false
-    var devices = false
+    /// Keys of the requested sections.
+    var requested: Set<String> = []
     var help = false
     /// Groups listed by --processes.
     var processLimit = 15
     /// Seconds between lines with --watch; nil prints one snapshot and exits.
     var watchInterval: Double?
-
-    var sectionCount: Int { [battery, system, processes, devices].filter { $0 }.count }
 
     /// Nil for anything the tool does not understand.
     static func parse(_ arguments: [String]) -> Options? {
@@ -30,61 +95,51 @@ private struct Options {
             return arguments[index]
         }
         while index < arguments.count {
-            switch arguments[index] {
+            let argument = arguments[index]
+            switch argument {
             case "--help", "-h": options.help = true
-            case "--battery": options.battery = true
-            case "--system": options.system = true
-            case "--devices": options.devices = true
             case "--all":
-                options.battery = true
-                options.system = true
-                options.processes = true
-            case "--processes":
-                options.processes = true
-                if let value = optionalValue() {
-                    guard let limit = Int(value), (1...1000).contains(limit) else { return nil }
-                    options.processLimit = limit
-                }
+                for section in sections where section.inAll { options.requested.insert(section.key) }
             case "--watch":
                 options.watchInterval = 2
                 if let value = optionalValue() {
                     guard let seconds = Double(value), (0.2...3600).contains(seconds) else { return nil }
                     options.watchInterval = seconds
                 }
-            default: return nil
+            default:
+                guard let section = sections.first(where: { $0.flag == argument }) else { return nil }
+                options.requested.insert(section.key)
+                if section.key == "processes", let value = optionalValue() {
+                    guard let limit = Int(value), (1...1000).contains(limit) else { return nil }
+                    options.processLimit = limit
+                }
             }
             index += 1
         }
         // The battery snapshot is the default section, as it always was.
-        if options.sectionCount == 0 { options.battery = true }
+        if options.requested.isEmpty { options.requested.insert("battery") }
         // A device query can take seconds and opens a device session: not something to repeat in a loop.
-        if options.watchInterval != nil, options.devices { return nil }
+        if options.watchInterval != nil, sections.contains(where: { !$0.watchable && options.requested.contains($0.key) }) { return nil }
         return options
     }
 }
 
-/// Several sections in one object. Sections that were not asked for are omitted.
-private struct CombinedSnapshot: Encodable {
-    var battery: BatterySnapshot?
-    var system: SystemSnapshot?
-    var processes: ProcessSnapshot?
-    var devices: DeviceSnapshot?
+/// Lets values of different snapshot types share one JSON object. The snapshot encodes
+/// itself into the given encoder, so dates and key order follow `SnapshotJSON`.
+private struct AnyEncodable: Encodable {
+    let base: any Encodable
+    func encode(to encoder: Encoder) throws { try base.encode(to: encoder) }
 }
 
 @main
 struct MonitorCLI {
-    private static let usage = """
-        Usage: local-monitor-cli [--battery] [--system] [--processes [N]] [--devices] [--all]
-                                 [--watch [seconds]] [--help | -h]
+    private static var usage: String {
+        """
+        Usage: local-monitor-cli [section ...] [--all] [--watch [seconds]] [--help | -h]
         Sections can be combined. One section prints that snapshot; several print one object
-        with the keys "battery", "system", "processes" and "devices".
-        (default) --battery: one event-independent read-only battery snapshot.
-        --system: CPU (with per-core usage), GPU, memory, disks, disk I/O and network.
-        --processes [N]: the current user's processes grouped per app, the N groups with the
-                   largest memory footprint (default 15, at most 1000) and totals. Processes
-                   of other users cannot be read and are only counted.
-        --devices: one local iPhone/iPad query, no pairing or user-content reads.
-        --all: --battery --system --processes; does not query mobile devices.
+        with one key per section: the flag without its dashes.
+        \(sections.map { $0.help }.joined(separator: "\n"))
+        --all: every section except --devices; does not query mobile devices.
         --watch [seconds]: print one compact JSON object per line (NDJSON) every `seconds`
                    (default 2, 0.2 to 3600) until interrupted. The first line has no rates or
                    CPU percentages; they start with the second. Not available with --devices.
@@ -95,7 +150,9 @@ struct MonitorCLI {
         Exit: 0 snapshot/no device, 1 encoding error, 2 invalid arguments,
               3 battery availability unknown, 4 device interface unavailable/timeout,
               5 process list unavailable. When several apply, the lowest is returned.
+              Every other section exits 0: a value that is absent is an answer, not an error.
         """
+    }
 
     static func main() async {
         guard let options = Options.parse(Array(CommandLine.arguments.dropFirst())) else {
@@ -108,65 +165,48 @@ struct MonitorCLI {
         }
         do {
             // Readers keep the baselines that rates and percentages are measured against.
-            let systemReader = options.system ? SystemReader() : nil
-            let processReader = options.processes ? ProcessReader() : nil
+            let active = sections.filter { options.requested.contains($0.key) }.map { (key: $0.key, reader: $0.makeReader(options)) }
             if let interval = options.watchInterval {
                 let start = ProcessInfo.processInfo.systemUptime
                 var line = 0
                 while true {
-                    let snapshot = await collect(options, systemReader: systemReader, processReader: processReader)
-                    FileHandle.standardOutput.write(try encode(snapshot, options: options, compact: true))
+                    let results = await collect(active)
+                    FileHandle.standardOutput.write(try encode(results, compact: true))
                     // Lines stay on a fixed schedule; a slow read does not shift the following ones.
                     line += 1
                     let pause = start + Double(line) * interval - ProcessInfo.processInfo.systemUptime
                     if pause > 0 { try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
                 }
             }
-            if systemReader != nil || processReader != nil {
+            let baselines = active.compactMap { $0.reader.baseline }
+            if !baselines.isEmpty {
                 // A baseline first: CPU percentages and rates describe the second that follows.
-                _ = systemReader?.read()
-                _ = processReader?.read(limit: 0, membersPerGroup: 0)
+                for baseline in baselines { baseline() }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
-            let snapshot = await collect(options, systemReader: systemReader, processReader: processReader)
-            FileHandle.standardOutput.write(try encode(snapshot, options: options, compact: false))
-            if let status = exitStatus(snapshot) { exit(status) }
+            let results = await collect(active)
+            FileHandle.standardOutput.write(try encode(results, compact: false))
+            if let status = results.compactMap({ $0.result.exitStatus }).min() { exit(status) }
         } catch {
             FileHandle.standardError.write(Data("Could not produce monitoring snapshot: \(error.localizedDescription)\n".utf8))
             exit(1)
         }
     }
 
-    private static func collect(_ options: Options, systemReader: SystemReader?, processReader: ProcessReader?) async -> CombinedSnapshot {
-        var snapshot = CombinedSnapshot()
-        if options.battery { snapshot.battery = BatteryReader().read() }
-        snapshot.system = systemReader?.read()
-        snapshot.processes = processReader?.read(limit: options.processLimit)
-        if options.devices { snapshot.devices = await DeviceReader().read(timeout: 5) }
-        return snapshot
+    /// Reads the requested sections one after the other, in the order of `sections`.
+    private static func collect(_ active: [(key: String, reader: SectionReader)]) async -> [(key: String, result: SectionResult)] {
+        var results: [(key: String, result: SectionResult)] = []
+        for entry in active { results.append((entry.key, await entry.reader.read())) }
+        return results
     }
 
     /// A single section is printed as that snapshot itself, as the tool always did; several
     /// sections are printed as one object.
-    private static func encode(_ snapshot: CombinedSnapshot, options: Options, compact: Bool) throws -> Data {
+    private static func encode(_ results: [(key: String, result: SectionResult)], compact: Bool) throws -> Data {
         func data<T: Encodable>(_ value: T) throws -> Data {
             try compact ? SnapshotJSON.line(value) : SnapshotJSON.pretty(value)
         }
-        if options.sectionCount == 1 {
-            if let battery = snapshot.battery { return try data(battery) }
-            if let system = snapshot.system { return try data(system) }
-            if let processes = snapshot.processes { return try data(processes) }
-            if let devices = snapshot.devices { return try data(devices) }
-        }
-        return try data(snapshot)
-    }
-
-    /// Nil when every requested section could be read.
-    private static func exitStatus(_ snapshot: CombinedSnapshot) -> Int32? {
-        if snapshot.battery?.availability == .unknown { return 3 }
-        if let devices = snapshot.devices, devices.status == .unavailable || devices.status == .timedOut { return 4 }
-        // The tool's own process is always readable, so an empty list means the listing failed.
-        if let processes = snapshot.processes, processes.readableProcessCount == 0 { return 5 }
-        return nil
+        if results.count == 1 { return try data(AnyEncodable(base: results[0].result.value)) }
+        return try data(Dictionary(uniqueKeysWithValues: results.map { ($0.key, AnyEncodable(base: $0.result.value)) }))
     }
 }
