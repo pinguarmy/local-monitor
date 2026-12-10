@@ -13,4 +13,7 @@ func runDesignSystemChecks(_ check: (Bool, String) -> Void) {
     runDSBarChecks(check)
     runDSTableChecks(check)
     runDSTreemapChecks(check)
+    runDSSeriesChecks(check)
+    runDSInstrumentChecks(check)
+    runDSMenuBarChecks(check)
 }

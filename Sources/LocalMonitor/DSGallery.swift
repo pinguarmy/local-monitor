@@ -4,8 +4,11 @@ import SwiftUI
 /// `--render-gallery <directory>`: renders the design-system components with fixed sample data
 /// into PNG files, so a change to a component can be checked by eye without live readings.
 /// Nothing is sampled and nothing outside the given directory is written.
+/// With `--gallery-timing` the run also draws every instrument offscreen 200 times and prints
+/// one `UI_GALLERY_TIMING name= ms_per_draw=` line each (see DSGalleryTiming.swift).
 extension HarnessOptions {
     var galleryDirectory: String? { value(after: "--render-gallery") }
+    var galleryTiming: Bool { arguments.contains("--gallery-timing") }
 }
 
 extension AppDelegate {
@@ -42,6 +45,7 @@ extension AppDelegate {
                 }
             }
         }
+        if options.galleryTiming { DSGallery.runTiming() }
         print("UI_GALLERY_RESULT success=\(success && written > 0)")
         fflush(stdout)
         exit(success && written > 0 ? 0 : 1)
@@ -62,7 +66,8 @@ struct DSGallerySheet {
 @MainActor
 enum DSGallery {
     static func sheets() -> [DSGallerySheet] {
-        [tokensSheet(), chromeSheet(), barsSheet(), tableSheet(), treemapSheet()]
+        [tokensSheet(), chromeSheet(), barsSheet(), tableSheet(), treemapSheet(),
+         seriesSheet(), flowSheet(), menuBarSheet()]
     }
 
     /// Renders a sheet offscreen at 2x. No window is created.
