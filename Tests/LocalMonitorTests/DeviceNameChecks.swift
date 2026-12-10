@@ -46,16 +46,23 @@ func runDeviceNameChecks(_ check: (Bool, String) -> Void) {
     }
     L10n.language = .english
 
-    // The preview fixture shows one named iPhone with every tile and one iPad with its battery tiles.
+    // The preview fixture shows one iPhone on USB with every tile and one iPad on Wi-Fi with its
+    // battery tiles. The rule changed: a device's own name is its title, and the marketing name
+    // moves to the detail line; with names hidden the title is the marketing name again.
     let fixture = PreviewFixtures.devices
     check(fixture.status == .available && fixture.devices.count == 2, "fixture has two devices")
     check(DevicesPageModel.status(fixture) == nil, "fixture shows device cards")
     if fixture.devices.count == 2 {
         let phone = DevicesPageModel.device(fixture.devices[0])
-        check(phone.title == "iPhone 15 Pro" && phone.detail == "iPhone16,1 · iOS 18.1", "fixture iPhone is named")
+        check(phone.title == "Work iPhone" && phone.detail == "iPhone 15 Pro · iOS 18.1" && phone.transport == "USB",
+              "fixture iPhone shows its name, model and transport")
+        let hidden = DevicesPageModel.device(fixture.devices[0], hidesNames: true)
+        check(hidden.title == "iPhone 15 Pro" && hidden.detail == "iPhone16,1 · iOS 18.1" && hidden.transport == "USB",
+              "fixture iPhone with names hidden shows its model")
         check(phone.tiles.count == 4, "fixture iPhone has every tile")
         let tablet = DevicesPageModel.device(fixture.devices[1])
-        check(fixture.devices[1].kind == .iPad && tablet.tiles.count == 3 && tablet.tone != .normal,
-              "fixture iPad has battery tiles and a low charge")
+        check(fixture.devices[1].kind == .iPad && tablet.tiles.count == 3 && tablet.tone != .normal
+                && tablet.title == "Studio iPad" && tablet.transport == "Wi-Fi",
+              "fixture iPad has battery tiles, a low charge and its name, on Wi-Fi")
     }
 }

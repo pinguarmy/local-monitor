@@ -79,7 +79,9 @@ extension DeviceMonitor: DeviceSource {}
 ///   the system read and published with it in one main-thread turn.
 /// - Power: a battery refresh every 5 s, which also feeds the battery power history.
 /// - Devices: one `DeviceMonitor` subscription, read on every attach or detach, on ⌘R and on
-///   a slow timer for the battery values.
+///   a slow timer for the battery values; the peripherals (`PeripheralSampler`: USB, displays,
+///   audio, controllers, the opt-in Bluetooth list) on their event sources, ⌘R and the
+///   accessory timer.
 /// - Part B (`ExtrasSampler`): host facts once, the first time the panel shows (header chip);
 ///   the Wi-Fi link and the temperatures on the System tab's ticks every 10 s (Network meta,
 ///   machine tiles); accessory batteries when the Devices tab appears and every 30 s while it
@@ -102,6 +104,17 @@ final class MonitorModel: ObservableObject {
     let tabValues: TabValuesStore
     /// Host, Wi-Fi, temperature and accessory reads.
     let extras: ExtrasSampler
+    /// USB devices, displays, audio devices, controllers and the Bluetooth list (Devices tab).
+    let peripheralStore = PeripheralStore()
+    /// Hide device names; show all Bluetooth devices. A preview reads them and never writes.
+    private(set) lazy var deviceSettings: DeviceViewSettings = DeviceViewSettings(persists: !isPreview)
+    /// The peripheral reads. The real readers only where the real device monitor runs, so
+    /// checks and previews read nothing unless they call `usePeripheralSources`.
+    private(set) lazy var peripherals: PeripheralSampler = makePeripheralSampler(
+        sources: devicesSource is DeviceMonitor && !isPreview ? .live() : .none)
+    /// Rows of the Devices tab outside the iPhone section, for the tab strip; updated when
+    /// accessories or peripherals are published.
+    private var peripheralRowCount: Int?
     /// At most one device read runs at a time, shown or silent.
     private(set) var isReadingDevices = false
     /// Refreshed by the Power tab's timer only; set by AppDelegate and by the previews, whose
@@ -200,6 +213,8 @@ final class MonitorModel: ObservableObject {
         // fixture) although the model never reads.
         isPreview = previewSampling != nil
         if let previewSampling { systemStore.setSampling(previewSampling) }
+        // The app's own model offers its "Hide Device Names" in the ⋯ menu.
+        if devicesSource is DeviceMonitor && !isPreview { DeviceViewSettings.forMenu = deviceSettings }
         updateTabValues()
     }
 
@@ -216,7 +231,11 @@ final class MonitorModel: ObservableObject {
     var isDeviceTimerRunning: Bool { deviceTimer != nil }
     /// The accessory battery refresh; it runs exactly while the Devices tab is visible.
     var isAccessoryTimerRunning: Bool { accessoryTimer != nil }
-    var isMonitoringDevices: Bool { devicesMonitored }
+    /// The peripheral event sources; held exactly while the Devices tab is visible.
+    var isWatchingPeripherals: Bool { peripherals.isWatching }
+    var peripheralReadCount: Int { peripherals.readCount }
+    /// The device subscription or the peripheral event sources are held (Devices tab visible).
+    var isMonitoringDevices: Bool { devicesMonitored || peripherals.isWatching }
     /// The interval of the reads on the visible tab, for the header's "live · 2 s".
     var liveInterval: TimeInterval? {
         systemInterval ?? (batteryTimer?.timeInterval) ?? (deviceTimer?.timeInterval)
@@ -250,6 +269,7 @@ final class MonitorModel: ObservableObject {
         configureBatteryTimer()
         configureDevices()
         configureAccessories()
+        configurePeripherals()
         configureLightLoad()
         configureTemperatureReset()
         // A tab that stopped being sampled drops its value from the strip.
@@ -523,6 +543,7 @@ final class MonitorModel: ObservableObject {
         case .devices:
             refreshDevices()
             if accessoryTimer != nil { readAccessories() }
+            peripherals.read()
         }
     }
 
@@ -576,6 +597,7 @@ final class MonitorModel: ObservableObject {
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.readAccessories()
+                self?.peripherals.read()
                 self?.readLightLoad()
             }
         }
@@ -585,7 +607,42 @@ final class MonitorModel: ObservableObject {
     }
 
     private func readAccessories() {
-        extras.readAccessories { [weak self] in self?.accessoryTimer != nil }
+        extras.readAccessories(isWanted: { [weak self] in self?.accessoryTimer != nil },
+                               published: { [weak self] in self?.peripheralsPublished() })
+    }
+
+    // MARK: Peripherals
+
+    private func makePeripheralSampler(sources: PeripheralSources) -> PeripheralSampler {
+        let sampler = PeripheralSampler(store: peripheralStore, settings: deviceSettings, sources: sources)
+        sampler.onPublish = { [weak self] in self?.peripheralsPublished() }
+        return sampler
+    }
+
+    /// Replaces the peripheral readers (checks); call before the Devices tab is shown.
+    func usePeripheralSources(_ sources: PeripheralSources) {
+        peripherals.setActive(false)
+        peripherals = makePeripheralSampler(sources: sources)
+        configureSampling()
+    }
+
+    /// The peripheral event sources and reads: exactly while the Devices tab is visible and
+    /// the Mac is awake, like the device subscription.
+    private func configurePeripherals() {
+        peripherals.setActive(SamplingPolicy.monitorsDevices(panelVisible: panelVisible, page: page, isSleeping: sleeping))
+    }
+
+    /// The Bluetooth switch on the Devices tab.
+    func setShowsAllBluetooth(_ shows: Bool) {
+        peripherals.setShowsAllBluetooth(shows)
+    }
+
+    /// Accessories or peripherals were published: the tab strip counts their rows.
+    private func peripheralsPublished() {
+        peripheralRowCount = DevicesPageModel.peripheralRowCount(accessories: extrasStore.readings.accessories,
+                                                                 peripherals: peripheralStore.readings)
+        if devicesMonitored || peripherals.isWatching { devicesReadThisSession = true }
+        updateTabValues()
     }
 
     // MARK: Devices
@@ -650,7 +707,8 @@ final class MonitorModel: ObservableObject {
         deviceReadTask?.cancel()
         let session = deviceGeneration
         deviceReadTask = Task { @MainActor [weak self] in
-            let result = await source.read(timeout: 5, staleFallback: !userInitiated)
+            // Long enough for a device on Wi-Fi after the cabled ones (DeviceTransportPolicy).
+            let result = await source.read(timeout: 8, staleFallback: !userInitiated)
             guard let self, !Task.isCancelled, session == self.deviceGeneration, self.devicesMonitored else { return }
             self.isReadingDevices = false
             // "Not running": the subscription was stopped under the read; nothing to show.
@@ -686,7 +744,7 @@ final class MonitorModel: ObservableObject {
     private func updateTabValues(battery snapshot: BatterySnapshot? = nil) {
         tabValues.update(PanelChromeModel.tabValues(
             system: systemStore.snapshot, carried: systemStore.carried,
-            battery: snapshot ?? battery?.snapshot, devices: deviceStore.snapshot,
+            battery: snapshot ?? battery?.snapshot, devices: deviceStore.snapshot, peripheralCount: peripheralRowCount,
             systemLive: isPreview || systemInterval != nil,
             devicesLive: isPreview || devicesMonitored || devicesReadThisSession,
             light: lightLoad))

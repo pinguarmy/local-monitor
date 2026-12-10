@@ -17,4 +17,5 @@
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Local Monitor lists your connected Bluetooth devices on its Devices tab when you turn on Show all Bluetooth devices. Nothing is sent anywhere.</string>
 </dict></plist>

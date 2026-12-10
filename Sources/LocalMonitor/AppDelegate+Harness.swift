@@ -12,6 +12,8 @@ import DeviceCore
 /// power), --language en|zh-Hans (`--language` is read by `AppLanguage.launchDefault()`),
 /// --appearance light|dark (of the rendered preview; light by default),
 /// --preview-fixture (render built-in representative data instead of live data),
+/// --hide-names (the rendered preview hides device names, as the ⋯ menu's choice does),
+/// --preview-full-height (the rendered page at its natural height, without the scroll view),
 /// --memory-view list|map (the Memory tab's "By app" view in the rendered preview),
 /// --menu-bar-metric battery|cpu|cpuGraph|cores|memory|cpuMemory|network|iconOnly (this run
 /// only, never persisted),
@@ -38,6 +40,10 @@ struct HarnessOptions {
     var previewDark: Bool { value(after: "--appearance") == "dark" }
     /// `--render-preview` uses `PreviewFixtures` instead of live battery, device and system data.
     var previewFixture: Bool { arguments.contains("--preview-fixture") }
+    /// `--hide-names` renders the preview with device names replaced by kinds.
+    var hideNames: Bool { arguments.contains("--hide-names") }
+    /// `--preview-full-height` renders the whole page, however long, instead of the popover's viewport.
+    var previewFullHeight: Bool { arguments.contains("--preview-full-height") }
     /// `--memory-view map` renders the Memory tab with the treemap instead of the table.
     var memoryView: MemoryPageState.ViewMode? {
         switch value(after: "--memory-view") {
@@ -117,7 +123,7 @@ extension AppDelegate {
         }
         if options.deviceLayoutTest {
             Task { @MainActor [self] in
-                let devices = await DeviceReader().read(timeout: 5)
+                let devices = await DeviceReader().read(timeout: 8)
                 print("DEVICE_LAYOUT status=\(devices.status.rawValue) count=\(devices.devices.count)")
                 var success = devices.status == .available && !devices.devices.isEmpty
                 if let path = options.previewPath {
@@ -233,8 +239,15 @@ extension AppDelegate {
                 }
                 let accessoryRows = monitor.extrasStore.readings.accessories.map { String($0.count) } ?? "none"
                 let batteryHistory = monitor.powerStore.history.values.compactMap { $0 }.count
+                let peripherals = monitor.peripheralStore.readings.snapshot
+                print("SAMPLING_PERIPHERALS visible=\(monitor.isWatchingPeripherals) reads=\(monitor.peripheralReadCount) usb=\(peripherals?.usb.map { String($0.count) } ?? "none") displays=\(peripherals?.displays.map { String($0.count) } ?? "none") audio=\(peripherals?.audio.map { String($0.count) } ?? "none") controllers=\(peripherals?.controllers.map { String($0.count) } ?? "none") tabCount=\(monitor.tabValues.values.deviceCount.map { String($0) } ?? "none")")
                 popover.performClose(nil)
                 monitor.stop()
+                // Nothing of the Devices tab may run once the panel is closed: no event source, no read.
+                let peripheralReadsAtClose = monitor.peripheralReadCount
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [self] in
+                    print("SAMPLING_PERIPHERALS_HIDDEN watching=\(monitor.isWatchingPeripherals) reads=\(monitor.peripheralReadCount - peripheralReadsAtClose)")
+                }
                 let checks = success
                 // Requested reads; one requested just before the close may still come back.
                 let extrasRequested = monitor.extras.lastLinkReadAt
@@ -296,13 +309,21 @@ extension AppDelegate {
             previewBattery = model
             previewMonitor = monitor
         }
+        let harness = HarnessOptions()
+        if previewMonitor !== monitor {
+            // The Devices tab's peripherals and name choice, as the live panel has them (or the fixture's).
+            previewMonitor.peripheralStore.publish(fixture ? PreviewFixtures.peripherals : monitor.peripheralStore.readings)
+            previewMonitor.deviceSettings.setHidesNames(harness.hideNames || monitor.deviceSettings.hidesNames)
+            previewMonitor.deviceSettings.setShowsAllBluetooth(fixture || monitor.deviceSettings.showsAllBluetooth)
+        }
         let pages = PanelPageStates()
         if let mode = HarnessOptions().memoryView { pages.memory.setMode(mode) }
         if let range = HarnessOptions().chartRange { pages.range.select(range) }
         pages.range.setRecording(recorderSettings.enabled)
         let view = NSHostingView(rootView: MonitorPanel(battery: previewBattery, monitor: previewMonitor,
                                                         launchAtLogin: launchAtLogin, menuBar: menuBar, ui: PanelUIState(),
-                                                        pages: pages, togglePin: {}, quit: {})
+                                                        pages: pages, togglePin: {}, quit: {},
+                                                        fullHeight: harness.previewFullHeight)
             .environment(\.colorScheme, dark ? .dark : .light)
             .background(Color(nsColor: .windowBackgroundColor)))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

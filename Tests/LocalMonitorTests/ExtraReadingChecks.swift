@@ -206,13 +206,40 @@ private func runAccessoryMappingChecks(_ check: (Bool, String) -> Void) {
     check(unpaired.map { $0.id } == ["headphones-1", "headphones-2", "chargingCase-1"],
           "accessories: with two pairs the case stays its own row; an accessory without a value is dropped")
     check(unpaired.first?.parts.map { $0.key } == ["L", "R"], "accessories: left before right")
+    // Names are shown now (the rule changed); earbuds and a case with the same name are one row,
+    // two named ones that differ never are.
+    check(rows.map { $0.name } == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"], "accessories: names carried")
+    let strangers = AccessoryBatterySnapshot(isAvailable: true, accessories: [
+        AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 40),
+                                                                        AccessoryBatteryPart(side: .right, percent: 50)],
+                         name: "Earbuds A"),
+        AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 90, name: "Earbuds B"),
+    ])
+    check((AccessoryReading.make(strangers) ?? []).count == 2, "accessories: a case named for other earbuds is not joined")
+    let byName = AccessoryBatterySnapshot(isAvailable: true, accessories: [
+        AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 40),
+                                                                        AccessoryBatteryPart(side: .right, percent: 50)],
+                         name: "Earbuds A"),
+        AccessoryBattery(id: "headphones-2", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 60),
+                                                                        AccessoryBatteryPart(side: .right, percent: 70)],
+                         name: "Earbuds B"),
+        AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 90, name: "Earbuds B"),
+    ])
+    let joined = AccessoryReading.make(byName) ?? []
+    check(joined.map { $0.id } == ["headphones-1", "headphones-2"] && joined.last?.parts.map { $0.key } == ["L", "R", "C"]
+            && joined.first?.parts.count == 2, "accessories: with two pairs the case joins the earbuds of its name")
     for language in AppLanguage.allCases {
         L10n.language = language
-        let page = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: rows)
+        let shown = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: rows)
+        check(shown.accessories.map { $0.name } == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"],
+              "accessories (\(language.rawValue)): names shown")
+        let page = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: rows, hidesNames: true)
         let names = page.accessories.map { $0.name }
         check(names == [L10n.accessoryKind("headphones"), L10n.accessoryKind("keyboard"), L10n.accessoryKind("mouse")]
                 && page.accessories.first?.gauges.map { $0.key } == ["L", "R", "C"],
-              "accessories (\(language.rawValue)): kind names and part keys: \(names)")
+              "accessories (\(language.rawValue)): hidden names are kinds, with part keys: \(names)")
+        check(!page.accessories.contains { $0.copyText.contains("Travel") || $0.copyText.contains("Desk") },
+              "accessories (\(language.rawValue)): a hidden name is not copied either")
         check(language == .english ? names == ["Headphones", "Keyboard", "Mouse"] : names == ["耳机", "键盘", "鼠标"],
               "accessories (\(language.rawValue)): translated kinds")
         check(L10n.accessoryKind("chargingCase") != L10n.accessoryKind("accessory")

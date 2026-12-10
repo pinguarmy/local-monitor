@@ -28,6 +28,7 @@ struct PresentationRunner {
         runSnapshotContinuityChecks(check)
         runStoreChecks(check)
         runDeviceSamplingChecks(check)
+        runPeripheralChecks(check)
         runBackgroundReadChecks(check)
         runStatusItemUpdateChecks(check)
         runHoverObserverChecks(check)

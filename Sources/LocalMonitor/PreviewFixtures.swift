@@ -49,18 +49,19 @@ enum PreviewFixtures {
         TemperatureSnapshot(status: .available, socCelsius: 46.2, storageCelsius: 38.0, batteryCelsius: 31.4)
     }
 
-    /// Earbuds with their case, a keyboard and a mouse low on charge.
+    /// Earbuds with their case, a keyboard and a mouse low on charge, with neutral names.
     static var accessories: AccessoryBatterySnapshot {
-        AccessoryBatterySnapshot(isAvailable: true, accessories: [
-            AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 80),
-                                                                            AccessoryBatteryPart(side: .right, percent: 85)]),
-            AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 62),
-            AccessoryBattery(id: "keyboard-1", kind: .keyboard, percent: 100),
-            AccessoryBattery(id: "mouse-1", kind: .mouse, percent: 14),
+        let sides: [AccessoryBatteryPart] = [AccessoryBatteryPart(side: .left, percent: 80),
+                                             AccessoryBatteryPart(side: .right, percent: 85)]
+        return AccessoryBatterySnapshot(isAvailable: true, accessories: [
+            AccessoryBattery(id: "headphones-1", kind: .headphones, parts: sides, name: "Travel Earbuds"),
+            AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 62, name: "Travel Earbuds"),
+            AccessoryBattery(id: "keyboard-1", kind: .keyboard, percent: 100, name: "Desk Keyboard"),
+            AccessoryBattery(id: "mouse-1", kind: .mouse, percent: 14, name: "Desk Mouse"),
         ])
     }
 
-    /// One iPhone charging with full details and one iPad low on charge.
+    /// One iPhone on USB charging with full details and one iPad on Wi-Fi low on charge.
     static var devices: DeviceSnapshot {
         DeviceSnapshot(
             status: .available,
@@ -69,10 +70,12 @@ enum PreviewFixtures {
                     id: "0", productType: "iPhone16,1", productVersion: "18.1", kind: .iPhone,
                     batteryPercentage: 64, chargingState: .charging, externalPowerConnected: true,
                     temperatureCelsius: 29.8, cycleCount: 312, designCapacityMAh: 3274, fullChargeCapacityMAh: 3041,
-                    batteryDetailsStatus: "available", batteryVoltageMillivolts: 4120, batteryCurrentMilliamps: 1450),
+                    batteryDetailsStatus: "available", batteryVoltageMillivolts: 4120, batteryCurrentMilliamps: 1450,
+                    name: "Work iPhone", transport: .usb),
                 ConnectedDeviceSnapshot(id: "1", productType: "iPad13,16", productVersion: "17.6", kind: .iPad,
                                         batteryPercentage: 18, chargingState: .notCharging, cycleCount: 87,
-                                        designCapacityMAh: 7606, fullChargeCapacityMAh: 7420),
+                                        designCapacityMAh: 7606, fullChargeCapacityMAh: 7420,
+                                        name: "Studio iPad", transport: .wifi),
             ],
             frameworkLoaded: true,
             message: "Preview fixture")

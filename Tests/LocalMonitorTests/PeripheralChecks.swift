@@ -1,0 +1,475 @@
+import Foundation
+import AppKit
+import BatteryCore
+import SystemCore
+import DeviceCore
+
+// The Devices tab beyond iPhone and iPad: its sections from the fixture in both languages,
+// names shown and hidden (in what is drawn and in what is copied), rows that fit the column,
+// the empty states, the Bluetooth switch's notes, the tab strip's count, the formats, the
+// settings and the ⋯ menu item, and the sampler: active only while the tab is visible, events
+// coalesced, Bluetooth asked for only when the switch is turned on, nothing while hidden.
+@MainActor
+func runPeripheralChecks(_ check: (Bool, String) -> Void) {
+    runPeripheralCatalogChecks(check)
+    runPeripheralPageChecks(check)
+    runPeripheralEmptyStateChecks(check)
+    runPeripheralFormatChecks(check)
+    runPeripheralSettingsChecks(check)
+    runPeripheralSamplerChecks(check)
+    runPeripheralModelChecks(check)
+    L10n.language = .english
+}
+
+// MARK: - Catalog
+
+@MainActor
+private func runPeripheralCatalogChecks(_ check: (Bool, String) -> Void) {
+    var translated: [(String, () -> String)] = [
+        ("phoneSection", { L10n.phoneSection }), ("displaysSection", { L10n.displaysSection }),
+        ("audioSection", { L10n.audioSection }), ("controllersSection", { L10n.controllersSection }),
+        ("deviceCount", { L10n.deviceCount(3) }), ("deviceCountOne", { L10n.deviceCount(1) }),
+        ("displayCount", { L10n.displayCount(2) }), ("noDevicesFound", { L10n.noDevicesFound }),
+        ("noDevicesFoundDetail", { L10n.noDevicesFoundDetail }), ("peripheralNote", { L10n.peripheralNote }),
+        ("hideDeviceNames", { L10n.hideDeviceNames }), ("showAllBluetooth", { L10n.showAllBluetooth }),
+        ("bluetoothOffHint", { L10n.bluetoothOffHint }), ("bluetoothDenied", { L10n.bluetoothDenied }),
+        ("bluetoothNotAsked", { L10n.bluetoothNotAsked }), ("bluetoothRequesting", { L10n.bluetoothRequesting }),
+        ("bluetoothUnavailable", { L10n.bluetoothUnavailable }), ("bluetoothNoneConnected", { L10n.bluetoothNoneConnected }),
+        ("busCurrentKey", { L10n.busCurrentKey }), ("busLimitKey", { L10n.busLimitKey }),
+        ("builtInDisplay", { L10n.builtInDisplay }), ("externalDisplay", { L10n.externalDisplay }),
+        ("mainDisplayTag", { L10n.mainDisplayTag }), ("mirrorDisplayTag", { L10n.mirrorDisplayTag }),
+        ("audioOutputKind", { L10n.audioOutputKind }), ("audioInputKind", { L10n.audioInputKind }),
+        ("audioDeviceKind", { L10n.audioDeviceKind }), ("audioOutput", { L10n.audioOutput }),
+        ("audioInput", { L10n.audioInput }), ("audioDefaultKey", { L10n.audioDefaultKey }),
+        ("gameControllerKind", { L10n.gameControllerKind }), ("controllerCharging", { L10n.controllerCharging }),
+        ("controllerFull", { L10n.controllerFull }), ("deviceNote", { L10n.deviceNote }),
+        ("noDeviceDetail", { L10n.noDeviceDetail }), ("stepConnectCable", { L10n.stepConnectCable }),
+        ("stepKeepConnectedAndUnlock", { L10n.stepKeepConnectedAndUnlock }),
+    ]
+    for kind in BluetoothDeviceKind.allCases { translated.append(("bluetooth \(kind.rawValue)", { L10n.bluetoothKind(kind) })) }
+    for kind in USBDeviceKind.allCases { translated.append(("usb \(kind.rawValue)", { L10n.usbKind(kind) })) }
+    for transport in [AudioTransport.builtIn, .bluetooth, .bluetoothLE, .thunderbolt, .virtual, .aggregate, .continuity] {
+        translated.append(("audio transport \(transport.rawValue)", { L10n.audioTransport(transport) ?? "" }))
+    }
+    for (name, text) in translated {
+        L10n.language = .english
+        let english = text()
+        L10n.language = .simplifiedChinese
+        let chinese = text()
+        check(!english.isEmpty && !chinese.isEmpty && english != chinese, "devices catalog \(name) translated")
+        check(!containsCJK(english) && containsCJK(chinese), "devices catalog \(name) in the right script")
+    }
+    // Words that read the same in both languages.
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        check(L10n.transportBadge(.usb) == "USB" && L10n.transportBadge(.wifi) == "Wi-Fi", "transport badges (\(language.rawValue))")
+        check(L10n.audioTransport(.usb) == "USB" && L10n.audioTransport(.hdmi) == "HDMI" && L10n.audioTransport(.airPlay) == "AirPlay"
+                && L10n.audioTransport(.unknown) == nil, "audio transport names (\(language.rawValue))")
+    }
+    check(HarnessOptions(arguments: ["app", "--hide-names", "--preview-full-height"]).hideNames
+            && HarnessOptions(arguments: ["app", "--hide-names", "--preview-full-height"]).previewFullHeight
+            && !HarnessOptions(arguments: ["app"]).hideNames && !HarnessOptions(arguments: ["app"]).previewFullHeight,
+          "--hide-names and --preview-full-height parsed")
+}
+
+// MARK: - Page
+
+@MainActor
+private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
+    let accessories = AccessoryReading.make(PreviewFixtures.accessories)
+    let peripherals = PreviewFixtures.peripherals
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let tag = language.rawValue
+        let page = DevicesPageModel.make(snapshot: PreviewFixtures.devices, showsProgress: false, accessories: accessories,
+                                         peripherals: peripherals, showsAllBluetooth: true)
+        check(page.visibleSections == [.phone, .bluetooth, .usb, .displays, .audio, .controllers],
+              "every section, in order (\(tag)): \(page.visibleSections)")
+        check(page.phoneSection == .devices && page.devices.count == 2 && page.emptyState == nil, "iPhone and iPad shown (\(tag))")
+        check(page.accessories.map { $0.name } == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"]
+                && page.bluetoothDevices.map { $0.name } == ["Trackpad", "Kitchen Speaker"],
+              "Bluetooth: accessories by name, then the other connected devices, none twice (\(tag))")
+        check(page.bluetoothDevices.first?.tag == L10n.bluetoothKind(.pointer) && page.showsBluetoothSwitch
+                && page.bluetoothSwitchOn && page.bluetoothNote == nil, "Bluetooth rows say their kind; switch on (\(tag))")
+        check(page.usb.map { $0.depth } == [0, 1, 1] && page.usb.first?.name == "USB3 Hub" && page.usb.first?.tag == "Generic",
+              "USB: the hub first, the devices behind it indented (\(tag))")
+        let drive = page.usb.count > 1 ? DSMetaLine.spoken(page.usb[1].values) : ""
+        check(drive.contains("10 Gb/s") && drive.contains("896 / 900 mA") && drive.contains(L10n.busCurrentKey),
+              "USB: link speed and bus current (\(tag)): \(drive)")
+        check(page.displays.map { $0.name } == ["Built-in Retina Display", "27-inch Display"]
+                && page.displays.first?.tag == L10n.mainDisplayTag && page.displays.last?.tag == nil,
+              "displays: built-in first, the main one tagged (\(tag))")
+        let screen = page.displays.first.map { DSMetaLine.spoken($0.values) } ?? ""
+        check(screen.contains("1470×956 pt") && screen.contains("2940×1912 px") && screen.contains("60 Hz"),
+              "displays: points, pixels and refresh (\(tag)): \(screen)")
+        let speakers = page.audio.first.map { DSMetaLine.spoken($0.values) } ?? ""
+        check(page.audio.count == 4 && speakers.contains(L10n.audioDefaultKey) && speakers.contains("48 kHz")
+                && page.audio.first?.tag == L10n.audioTransport(.builtIn)
+                && page.audio.first?.values.first?.values.first?.strong == true,
+              "audio: the default output first, marked, with its transport and rate (\(tag)): \(speakers)")
+        check(page.controllers.first?.gauges == [DSGaugeReading(key: nil, percent: 72)]
+                && page.controllers.first?.values.first?.symbol == "bolt.fill" && page.controllers.first?.tag == "DualSense",
+              "controllers: battery gauge, charging bolt, category (\(tag))")
+        check(page.peripheralRowCount == 15, "fifteen rows besides the iPhone and iPad (\(tag))")
+
+        // Layout: every fixture row fits one line of the column; the Bluetooth header with
+        // its switch fits; the iPhone detail line fits beside its state.
+        let rows = page.accessories + page.bluetoothDevices + page.usb + page.displays + page.audio + page.controllers
+        let wrapped = rows.filter { $0.wraps }.map { $0.name }
+        check(wrapped.isEmpty, "every fixture row fits on one line (\(tag)): \(wrapped)")
+        let header = DSTextRole.sectionLabel.style.width(of: L10n.bluetoothSection) + 3 * 8
+            + DevicesPageModel.metaWidth([.reading(nil, L10n.deviceCount(page.accessories.count + page.bluetoothDevices.count))])
+            + DSCheckToggle.width(label: L10n.showAllBluetooth)
+        check(header <= DSGrid.column, "the Bluetooth header and its switch fit (\(tag): \(header) of \(DSGrid.column) pt)")
+        for label in [L10n.phoneSection, L10n.usbDevicesSection, L10n.displaysSection, L10n.audioSection, L10n.controllersSection] {
+            let width = DSTextRole.sectionLabel.style.width(of: label) + 2 * 8
+                + DevicesPageModel.metaWidth([.reading(nil, L10n.deviceCount(10))])
+            check(width <= DSGrid.column, "section header \(label) fits (\(tag))")
+        }
+        if let phone = page.devices.first {
+            let left = DSTextRole.meta.style.width(of: phone.detail ?? "")
+            let words = DSTextRole.legendLabel.style.width(of: (phone.state ?? "") + " · ")
+            let right = words + DSTextRole.meta.style.width(of: phone.watts ?? "") + 9 + 4
+            check(left + 8 + right <= DSGrid.column, "the iPhone's detail line fits beside its state (\(tag): \(left) + \(right))")
+            check(phone.title == "Work iPhone" && phone.transport == "USB" && phone.detail == "iPhone 15 Pro · iOS 18.1",
+                  "the iPhone's own name is its title, the model its detail (\(tag)): \(phone.detail ?? "")")
+        }
+        let long = DevicesPageModel.laidOut(DevicesPage.Row(
+            id: "long", name: String(repeating: "Long name ", count: 6), tag: L10n.audioTransport(.builtIn),
+            values: [.reading(nil, "1512×982 pt"), .reading(nil, "3024×1964 px"), .reading(nil, "120 Hz")], copyText: ""))
+        check(long.wraps && DevicesPageModel.nameWidth(long) <= DSGrid.column,
+              "a name too long for its readings puts them on their own line, and then fits (\(tag))")
+
+        // Hidden names: kinds instead, in rows, tags, titles and everything copied.
+        let hidden = DevicesPageModel.make(snapshot: PreviewFixtures.devices, showsProgress: false, accessories: accessories,
+                                           peripherals: peripherals, hidesNames: true, showsAllBluetooth: true)
+        let hiddenRows = hidden.accessories + hidden.bluetoothDevices + hidden.usb + hidden.displays + hidden.audio + hidden.controllers
+        let names = ["Travel", "Desk", "Trackpad", "Kitchen", "USB3 Hub", "Generic", "Portable SSD", "Wired Keyboard", "Retina",
+                     "27-inch", "MacBook", "Wireless Controller", "Work iPhone", "Studio iPad"]
+        let leaks = hiddenRows.flatMap { row in
+            names.filter { row.name.contains($0) || (row.tag ?? "").contains($0) || row.copyText.contains($0) }
+        }
+        check(leaks.isEmpty, "hidden names leave no name in any row or copy (\(tag)): \(leaks)")
+        let titles = hidden.devices.map { $0.title }
+        check(titles == ["iPhone 15 Pro", L10n.deviceKind(.iPad)] && !titles.contains { $0.contains("Work") || $0.contains("Studio") },
+              "hidden names: the iPhone and iPad by model or kind (\(tag)): \(titles)")
+        check(hidden.peripheralRowCount == page.peripheralRowCount, "hiding names hides no row (\(tag))")
+        check(hidden.displays.map { $0.name } == [L10n.builtInDisplay, L10n.externalDisplay]
+                && hidden.usb.map { $0.name } == [L10n.usbKind(.hub), L10n.usbKind(.storage), L10n.usbKind(.keyboard)]
+                && hidden.usb.allSatisfy { $0.tag == nil }
+                && hidden.audio.map { $0.name } == [L10n.audioOutputKind, L10n.audioInputKind, L10n.audioOutputKind, L10n.audioDeviceKind]
+                && hidden.controllers.first?.name == L10n.gameControllerKind
+                && hidden.bluetoothDevices.map { $0.name } == [L10n.bluetoothKind(.pointer), L10n.bluetoothKind(.speaker)],
+              "hidden names: each row by its kind (\(tag))")
+        // Two external displays are numbered when their names are hidden.
+        let twoScreens = DevicesPageModel.displayRows(PreviewFixtures.displays + [PreviewFixtures.displays[1]], hidesNames: true)
+        check(twoScreens.map { $0.name } == [L10n.builtInDisplay, L10n.externalDisplay + " 1", L10n.externalDisplay + " 2"],
+              "hidden names: two external displays are told apart (\(tag))")
+    }
+}
+
+// MARK: - Empty states
+
+@MainActor
+private func runPeripheralEmptyStateChecks(_ check: (Bool, String) -> Void) {
+    let none = DeviceSnapshot(status: .noDevice, message: "")
+    let empty = PeripheralReadings(snapshot: PeripheralSnapshot(usb: [], displays: [], audio: [], controllers: []), bluetooth: .off)
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let tag = language.rawValue
+        // Nothing anywhere: one statement says what would appear, with the iPhone steps.
+        let nothing = DevicesPageModel.make(snapshot: none, showsProgress: false, accessories: [], peripherals: empty)
+        check(nothing.emptyState?.title == L10n.noDevicesFound && nothing.emptyState?.detail == L10n.noDevicesFoundDetail
+                && nothing.emptyState?.steps == DevicesPageModel.connectSteps && nothing.phoneSection == .hidden
+                && nothing.visibleSections == [.empty, .bluetooth] && nothing.bluetoothNote == L10n.bluetoothOffHint,
+              "nothing found: the empty state and the Bluetooth switch (\(tag))")
+        // Other devices: an iPhone section with nothing to say is left out.
+        let others = DevicesPageModel.make(snapshot: none, showsProgress: false, accessories: nil,
+                                           peripherals: PreviewFixtures.peripherals)
+        check(others.phoneSection == .hidden && others.emptyState == nil && !others.visibleSections.contains(.phone)
+                && others.visibleSections.first == .bluetooth, "no iPhone, other devices: no iPhone section (\(tag))")
+        // Something to say stays, first.
+        for status in [DeviceReadStatus.requiresUnlockAndTrust, .timedOut, .unavailable] {
+            let page = DevicesPageModel.make(snapshot: DeviceSnapshot(status: status, message: ""), showsProgress: false,
+                                             accessories: nil, peripherals: PreviewFixtures.peripherals)
+            check(page.phoneSection == .status && page.visibleSections.first == .phone, "\(status.rawValue) is shown (\(tag))")
+        }
+        let warned = DevicesPageModel.make(snapshot: DeviceSnapshot(status: .noDevice, message: "", issue: .subscriptionFailed),
+                                           showsProgress: false, accessories: nil, peripherals: PreviewFixtures.peripherals)
+        check(warned.phoneSection == .status, "no device with an issue is shown (\(tag))")
+        // Before the first reads.
+        check(DevicesPageModel.make(snapshot: nil, showsProgress: true, accessories: nil, peripherals: nil).phoneSection == .reading
+                && DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: nil, peripherals: nil).phoneSection == .notRead
+                && DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: nil,
+                                         peripherals: PreviewFixtures.peripherals).phoneSection == .hidden,
+              "before the iPhone read: reading, not read, or other devices (\(tag))")
+        // Without the peripheral readers, the iPhone status shows as it always did.
+        let alone = DevicesPageModel.make(snapshot: none, showsProgress: false, accessories: nil)
+        check(alone.phoneSection == .status && alone.emptyState == nil && alone.visibleSections == [.phone],
+              "without peripherals the iPhone status stays (\(tag))")
+        // The Bluetooth switch's notes.
+        func note(_ state: BluetoothListState, on: Bool, accessories: Bool = false) -> String? {
+            DevicesPageModel.bluetoothNote(state, switchOn: on, hasAccessories: accessories)
+        }
+        check(note(.off, on: false) == L10n.bluetoothOffHint && note(.off, on: false, accessories: true) == nil
+                && note(.requesting, on: true) == L10n.bluetoothRequesting && note(.denied, on: true) == L10n.bluetoothDenied
+                && note(.notAsked, on: true) == L10n.bluetoothNotAsked && note(.unavailable, on: true) == L10n.bluetoothUnavailable
+                && note(.listed([]), on: true) == L10n.bluetoothNoneConnected && note(.listed([]), on: true, accessories: true) == nil
+                && note(.listed(PreviewFixtures.bluetoothDevices), on: true) == nil, "Bluetooth notes (\(tag))")
+        check(DevicesPageModel.bluetoothRows(.denied, accessories: [], hidesNames: false).isEmpty
+                && DevicesPageModel.bluetoothRows(.listed(PreviewFixtures.bluetoothDevices), accessories: [], hidesNames: false).count == 4,
+              "Bluetooth rows only when listed (\(tag))")
+        check(DevicesPageModel.status(none)?.detail == L10n.noDeviceDetail && L10n.noDeviceDetail.contains("Wi-Fi"),
+              "the iPhone status mentions Wi-Fi now (\(tag))")
+    }
+}
+
+// MARK: - Formats and tab value
+
+@MainActor
+private func runPeripheralFormatChecks(_ check: (Bool, String) -> Void) {
+    check(PeripheralFormat.linkSpeed(1_500_000) == "1.5 Mb/s" && PeripheralFormat.linkSpeed(12_000_000) == "12 Mb/s"
+            && PeripheralFormat.linkSpeed(480_000_000) == "480 Mb/s" && PeripheralFormat.linkSpeed(5_000_000_000) == "5 Gb/s"
+            && PeripheralFormat.linkSpeed(10_000_000_000) == "10 Gb/s" && PeripheralFormat.linkSpeed(20_000_000_000) == "20 Gb/s"
+            && PeripheralFormat.linkSpeed(40_000_000_000) == "40 Gb/s" && PeripheralFormat.linkSpeed(0) == nil, "link speeds")
+    check(PeripheralFormat.sampleRate(48_000) == "48 kHz" && PeripheralFormat.sampleRate(44_100) == "44.1 kHz"
+            && PeripheralFormat.sampleRate(22_050) == "22.05 kHz" && PeripheralFormat.sampleRate(96_000) == "96 kHz"
+            && PeripheralFormat.sampleRate(.nan) == nil, "sample rates")
+    check(PeripheralFormat.refresh(120) == "120 Hz" && PeripheralFormat.refresh(59.94) == "59.94 Hz"
+            && PeripheralFormat.refresh(60) == "60 Hz" && PeripheralFormat.refresh(0) == nil, "refresh rates")
+    check(PeripheralFormat.size(1512, 982, unit: "pt") == "1512×982 pt", "sizes")
+    L10n.language = .english
+    check(PeripheralFormat.busCurrent(drawn: 100, available: 900) == .reading("bus", "100 / 900 mA")
+            && PeripheralFormat.busCurrent(drawn: 100, available: nil) == .reading("bus", "100 mA")
+            && PeripheralFormat.busCurrent(drawn: nil, available: 900) == .reading("max", "900 mA")
+            && PeripheralFormat.busCurrent(drawn: nil, available: nil) == nil, "bus current")
+
+    // The tab strip counts every device the tab shows.
+    let devices = PreviewFixtures.devices
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: devices, peripheralCount: 15).deviceCount == 17,
+          "tab value: iPhone and iPad plus every other row")
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: nil, peripheralCount: 3).deviceCount == 3,
+          "tab value: peripherals alone")
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: DeviceSnapshot(status: .timedOut, message: ""),
+                                     peripheralCount: 4).deviceCount == 4, "tab value: a failed iPhone read adds nothing")
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: devices, peripheralCount: 5,
+                                     devicesLive: false).deviceCount == nil, "tab value: nothing from an earlier panel session")
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: nil).deviceCount == nil,
+          "tab value: nothing read, nothing shown")
+    check(DevicesPageModel.peripheralRowCount(accessories: AccessoryReading.make(PreviewFixtures.accessories),
+                                              peripherals: PreviewFixtures.peripherals) == 15
+            && DevicesPageModel.peripheralRowCount(accessories: nil, peripherals: nil) == nil
+            && DevicesPageModel.peripheralRowCount(accessories: [], peripherals: nil) == 0,
+          "the rows the tab strip counts")
+}
+
+// MARK: - Settings and the ⋯ menu
+
+@MainActor
+private func runPeripheralSettingsChecks(_ check: (Bool, String) -> Void) {
+    let suite = "local-monitor-ui-tests-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else {
+        check(false, "test defaults suite available")
+        return
+    }
+    let settings = DeviceViewSettings(defaults: defaults)
+    check(!settings.hidesNames && !settings.showsAllBluetooth, "device choices are off by default")
+    settings.setHidesNames(true)
+    settings.setShowsAllBluetooth(true)
+    check(defaults.bool(forKey: DeviceViewSettings.hidesNamesKey) && defaults.bool(forKey: DeviceViewSettings.showsAllBluetoothKey),
+          "device choices are stored")
+    let again = DeviceViewSettings(defaults: defaults)
+    check(again.hidesNames && again.showsAllBluetooth, "device choices are read back")
+    let preview = DeviceViewSettings(defaults: defaults, persists: false)
+    preview.setHidesNames(false)
+    check(!preview.hidesNames && defaults.bool(forKey: DeviceViewSettings.hidesNamesKey), "a preview's choice is never written")
+
+    let previous = DeviceViewSettings.forMenu
+    let menuSettings = DeviceViewSettings(defaults: defaults, persists: false)
+    menuSettings.setHidesNames(false)
+    DeviceViewSettings.forMenu = menuSettings
+    let menuBar = MenuBarSettings(defaults: defaults, hasBattery: false)
+    let login = LaunchAtLogin(bundleIdentifier: nil)
+    L10n.language = .english
+    let item = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar).items.first { $0.title == L10n.hideDeviceNames }
+    check(item != nil && item?.state == .off, "the ⋯ menu offers Hide Device Names, unchecked")
+    menuSettings.setHidesNames(true)
+    let checked = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar).items.first { $0.title == L10n.hideDeviceNames }
+    check(checked?.state == .on, "Hide Device Names is checked while names are hidden")
+    DeviceViewSettings.forMenu = nil
+    check(!MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar).items.contains { $0.title == L10n.hideDeviceNames },
+          "no item without the app's settings")
+    DeviceViewSettings.forMenu = previous
+    defaults.removePersistentDomain(forName: suite)
+}
+
+// MARK: - Sampler
+
+/// Fake readers and watchers that count what is asked of them.
+@MainActor
+private final class FakePeripheralWorld {
+    let backgroundReads = Locked(0)
+    var foregroundReads = 0
+    var watches = 0
+    var stops = 0
+    var access: BluetoothAuthorization = .notDetermined
+    var answer: BluetoothAuthorization = .allowed
+    var requests = 0
+    var bluetoothReads = 0
+    private var onChange: (@MainActor () -> Void)?
+    private var pending: (@MainActor (BluetoothAuthorization) -> Void)?
+
+    func sources() -> PeripheralSources {
+        let counter = backgroundReads
+        return PeripheralSources(
+            background: {
+                counter.update { $0 += 1 }
+                return (PreviewFixtures.usbDevices, PreviewFixtures.audioDevices)
+            },
+            foreground: { [unowned self] in
+                self.foregroundReads += 1
+                return (PreviewFixtures.displays, PreviewFixtures.controllers)
+            },
+            bluetoothAccess: { [unowned self] in self.access },
+            requestBluetooth: { [unowned self] completion in
+                self.requests += 1
+                self.pending = completion
+            },
+            bluetooth: { [unowned self] in
+                self.bluetoothReads += 1
+                return PreviewFixtures.bluetoothDevices
+            },
+            watch: { [unowned self] onChange in
+                self.watches += 1
+                self.onChange = onChange
+                return PeripheralWatchToken { [unowned self] in
+                    self.stops += 1
+                    self.onChange = nil
+                }
+            })
+    }
+
+    /// A watcher reports a change.
+    func fire() { onChange?() }
+
+    /// The user answers macOS's prompt.
+    func answerPrompt() {
+        access = answer
+        let completion = pending
+        pending = nil
+        completion?(answer)
+    }
+}
+
+@MainActor
+private func runPeripheralSamplerChecks(_ check: (Bool, String) -> Void) {
+    let suite = "local-monitor-ui-tests-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else {
+        check(false, "test defaults suite available")
+        return
+    }
+    let world = FakePeripheralWorld()
+    let store = PeripheralStore()
+    let settings = DeviceViewSettings(defaults: defaults, persists: false)
+    let sampler = PeripheralSampler(store: store, settings: settings, sources: world.sources())
+    var published = 0
+    sampler.onPublish = { published += 1 }
+
+    sampler.read()
+    sampler.eventArrived()
+    check(!sampler.isWatching && sampler.readCount == 0 && world.watches == 0 && world.backgroundReads.get() == 0,
+          "inactive: no watcher, no read")
+    sampler.setActive(true)
+    check(sampler.isWatching && world.watches == 1 && sampler.readCount == 1, "active: one watcher and one read")
+    check(pumpMainRunLoop { store.readings.snapshot != nil }, "the first read is published")
+    check(store.readings.snapshot?.usb?.count == 3 && store.readings.snapshot?.displays?.count == 2
+            && store.readings.snapshot?.audio?.count == 4 && store.readings.snapshot?.controllers?.count == 1 && published == 1,
+          "every reader's result is in it")
+    check(store.readings.bluetooth == .off && world.bluetoothReads == 0 && world.requests == 0,
+          "with the switch off, Bluetooth is neither read nor asked for")
+    sampler.setActive(true)
+    check(world.watches == 1 && sampler.readCount == 1, "activating twice changes nothing")
+
+    // A burst of events is one read, no sooner than a second after the previous read.
+    world.fire()
+    world.fire()
+    world.fire()
+    check(sampler.isChangePending && sampler.eventCount == 3 && sampler.readCount == 1, "events wait for the coalescing delay")
+    check(pumpMainRunLoop(timeout: 3) { sampler.readCount == 2 && !sampler.isChangePending }, "a burst of events is one read")
+    check(pumpMainRunLoop { world.backgroundReads.get() == 2 && published == 2 }, "and is published")
+
+    // The switch: asked for once, when turned on; listed once allowed.
+    sampler.setShowsAllBluetooth(true)
+    check(world.requests == 1 && store.readings.bluetooth == .requesting && settings.showsAllBluetooth,
+          "turning the switch on asks macOS once")
+    sampler.setShowsAllBluetooth(true)
+    check(world.requests == 1, "turning it on again while macOS asks does not ask twice")
+    world.answerPrompt()
+    check(store.readings.bluetooth == .listed(PreviewFixtures.bluetoothDevices) && world.bluetoothReads == 1,
+          "allowed: the connected devices are listed")
+    sampler.read()
+    check(pumpMainRunLoop { world.backgroundReads.get() == 3 } && pumpMainRunLoop { world.bluetoothReads == 2 }
+            && world.requests == 1, "later reads list again and never ask")
+    let requestsSoFar = world.requests
+    sampler.setShowsAllBluetooth(false)
+    check(store.readings.bluetooth == .off && !settings.showsAllBluetooth, "switched off: nothing listed")
+    world.access = .denied
+    sampler.setShowsAllBluetooth(true)
+    check(store.readings.bluetooth == .denied && world.requests == requestsSoFar, "denied: a note, and no new prompt")
+    world.access = .notDetermined
+    sampler.read()
+    check(pumpMainRunLoop { store.readings.bluetooth == .notAsked } && world.requests == requestsSoFar,
+          "a read never asks, even when the answer was reset")
+
+    // Inactive again: the watcher goes, and nothing is read any more.
+    sampler.setActive(false)
+    check(!sampler.isWatching && world.stops == 1 && !sampler.isChangePending, "deactivating stops the watcher")
+    pumpMainRunLoop(timeout: 0.3) { false }
+    let reads = sampler.readCount
+    let background = world.backgroundReads.get()
+    let foreground = world.foregroundReads
+    world.fire()
+    sampler.eventArrived()
+    sampler.read()
+    pumpMainRunLoop(timeout: 1.5) { false }
+    check(sampler.readCount == reads && world.backgroundReads.get() == background && world.foregroundReads == foreground,
+          "nothing is read while inactive")
+    defaults.removePersistentDomain(forName: suite)
+}
+
+// MARK: - Model
+
+@MainActor
+private func runPeripheralModelChecks(_ check: (Bool, String) -> Void) {
+    let world = FakePeripheralWorld()
+    let extras = ExtraSources(host: { PreviewFixtures.host }, wifi: { PreviewFixtures.wifi },
+                              temperatures: { PreviewFixtures.temperatures },
+                              accessories: { AccessoryBatterySnapshot(isAvailable: true) })
+    let monitor = MonitorModel(systemRead: { makeSystemSnapshot(at: 1, usage: 1) }, processRead: { emptyProcesses() },
+                               extraSources: extras, usesDeviceMonitor: false)
+    monitor.usePeripheralSources(world.sources())
+    check(!monitor.isWatchingPeripherals && world.watches == 0, "no peripheral work before the panel opens")
+    monitor.updateVisibility(true)
+    monitor.select(.power)
+    check(!monitor.isWatchingPeripherals && world.watches == 0 && monitor.peripheralReadCount == 0,
+          "no peripheral work off the Devices tab")
+    monitor.select(.devices)
+    check(monitor.isWatchingPeripherals && monitor.isMonitoringDevices && world.watches == 1, "the Devices tab watches")
+    check(pumpMainRunLoop { monitor.peripheralStore.readings.snapshot != nil }, "and reads")
+    check(pumpMainRunLoop { monitor.tabValues.values.deviceCount == 10 },
+          "the tab value counts the peripherals: \(String(describing: monitor.tabValues.values.deviceCount))")
+    monitor.refreshVisiblePage()
+    check(monitor.peripheralReadCount == 2, "⌘R reads the peripherals too")
+    pumpMainRunLoop(timeout: 0.3) { false }
+    monitor.updateVisibility(true, sleeping: true)
+    check(!monitor.isWatchingPeripherals && world.stops == 1, "a locked screen releases the watchers")
+    monitor.updateVisibility(true)
+    check(monitor.isWatchingPeripherals && world.watches == 2, "waking watches again")
+    monitor.select(.system)
+    check(!monitor.isWatchingPeripherals && !monitor.isMonitoringDevices && world.stops == 2, "leaving the tab stops watching")
+    let reads = monitor.peripheralReadCount
+    world.fire()
+    monitor.stop()
+    pumpMainRunLoop(timeout: 1.5) { false }
+    check(monitor.peripheralReadCount == reads && !monitor.isWatchingPeripherals, "nothing is read once the panel is closed")
+}

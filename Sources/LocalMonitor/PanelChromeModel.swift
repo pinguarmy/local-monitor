@@ -37,12 +37,15 @@ enum PanelChromeModel {
     /// tab stops being sampled; that value is not current, so it is not shown (FINAL-SPEC O7)
     /// instead of an hours-old CPU % next to a live battery value. While the system is not
     /// sampled, CPU % and memory % come from `light`, the light read of the tab shown.
+    /// The Devices count is every device the tab shows: iPhones and iPads plus
+    /// `peripheralCount`, its other rows (Bluetooth, USB, displays, audio, controllers).
     static func tabValues(system: SystemSnapshot?, carried: DeltaValues, battery: BatterySnapshot?,
-                          devices: DeviceSnapshot?, systemLive: Bool = true, devicesLive: Bool = true,
-                          light: LightLoad? = nil) -> PanelTabValues {
+                          devices: DeviceSnapshot?, peripheralCount: Int? = nil, systemLive: Bool = true,
+                          devicesLive: Bool = true, light: LightLoad? = nil) -> PanelTabValues {
         let system = systemLive ? system : nil
         let carried = systemLive ? carried : .none
         let devices = devicesLive ? devices : nil
+        let peripheralCount = devicesLive ? peripheralCount : nil
         let light = systemLive ? nil : light
         let displayed = SnapshotContinuity.displayed(system, carried: carried)
         let memory = system?.memory.flatMap { memory -> Double? in
@@ -50,12 +53,13 @@ enum PanelChromeModel {
         } ?? light?.memoryPercent
         let batteryPercent = battery.flatMap { $0.availability == .present ? $0.percentage : nil }
         // A count is a reading only when the device interface answered.
-        let deviceCount = devices.flatMap { snapshot -> Int? in
+        let phoneCount = devices.flatMap { snapshot -> Int? in
             switch snapshot.status {
             case .available, .noDevice: return snapshot.devices.count
             case .requiresUnlockAndTrust, .unavailable, .timedOut: return snapshot.devices.isEmpty ? nil : snapshot.devices.count
             }
         }
+        let deviceCount: Int? = phoneCount == nil && peripheralCount == nil ? nil : (phoneCount ?? 0) + (peripheralCount ?? 0)
         return PanelTabValues(cpuPercent: StatusItemPresentation.wholePercentValue(displayed.cpuUsagePercent ?? light?.cpuPercent),
                               memoryPercent: StatusItemPresentation.wholePercentValue(memory),
                               batteryPercent: batteryPercent.map { min(100, max(0, $0)) },

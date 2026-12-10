@@ -1,1 +1,2 @@
 "CFBundleDisplayName" = "Local Monitor";
+"NSBluetoothAlwaysUsageDescription" = "Local Monitor lists your connected Bluetooth devices on its Devices tab when you turn on Show all Bluetooth devices. Nothing is sent anywhere.";

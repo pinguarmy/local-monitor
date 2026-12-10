@@ -302,8 +302,8 @@ enum L10n {
         tr(en: "Not read yet. Devices are read only while this tab is shown.", zh: "尚未读取。仅在查看设备页时读取。")
     }
     static var deviceNote: String {
-        tr(en: "Read-only. Values come from each device’s own gauge over USB; a device must be unlocked and trusted. Missing readings are hidden, not estimated.",
-           zh: "只读。数值来自设备自身经 USB 报告的电量计；设备需解锁并信任此电脑。缺失的读数会被隐藏，不做估算。")
+        tr(en: "Read-only. iPhone and iPad values come from the device’s own gauge over USB or Wi-Fi, through a pairing you already made; the rest comes from macOS. Missing readings are hidden, not estimated.",
+           zh: "只读。iPhone 与 iPad 的数值来自设备自身的电量计，经 USB 或 Wi-Fi、通过你已建立的配对读取；其余来自 macOS。缺失的读数会被隐藏，不做估算。")
     }
     static func connectedCount(_ count: Int) -> String { tr(en: "\(count) connected", zh: "已连接 \(count) 台") }
     static func accessoryCount(_ count: Int) -> String {
@@ -317,8 +317,8 @@ enum L10n {
         tr(en: "The interface is available, but no device was detected.", zh: "接口可用，但当前没有检测到设备。")
     }
     static var noDeviceDetail: String {
-        tr(en: "Connect an iPhone or iPad with a data cable. Devices visible only over Wi-Fi are skipped.",
-           zh: "请用数据线连接 iPhone 或 iPad；仅通过 Wi-Fi 可见的设备不会显示。")
+        tr(en: "Connect an iPhone or iPad with a data cable, or keep a trusted one on the same Wi-Fi network.",
+           zh: "请用数据线连接 iPhone 或 iPad，或让已信任的设备与这台 Mac 处于同一 Wi-Fi 网络。")
     }
     static var unavailableDetail: String {
         tr(en: "This Mac doesn't provide the interface for reading connected devices.",
@@ -348,15 +348,15 @@ enum L10n {
         }
     }
     static var stepConnectCable: String {
-        tr(en: "Connect the iPhone or iPad with a USB data cable (wireless isn’t supported).",
-           zh: "用 USB 数据线连接 iPhone / iPad（不支持无线连接）。")
+        tr(en: "Connect the iPhone or iPad with a USB data cable, or keep it on the same Wi-Fi network with “Show this iPhone when on Wi-Fi” on in Finder.",
+           zh: "用 USB 数据线连接 iPhone / iPad，或在“访达”中打开“连接 Wi-Fi 时显示此 iPhone”并保持在同一 Wi-Fi 网络。")
     }
     static var stepUnlockAndTrustYourself: String {
         tr(en: "Unlock the device and confirm “Trust This Computer” on it yourself.",
            zh: "解锁设备，并在设备上自行确认“信任此电脑”。")
     }
     static var stepKeepConnectedAndUnlock: String {
-        tr(en: "Keep the USB cable connected and unlock the iPhone or iPad.", zh: "保持 USB 连接，解锁 iPhone / iPad。")
+        tr(en: "Keep the iPhone or iPad connected and unlock it.", zh: "保持连接，并解锁 iPhone / iPad。")
     }
     static var stepConfirmTrust: String {
         tr(en: "Confirm “Trust This Computer” on the device. You confirm it yourself; this app never pairs for you.",

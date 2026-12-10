@@ -26,6 +26,9 @@ struct MonitorPanel: View {
     let pages: PanelPageStates
     let togglePin: () -> Void
     let quit: () -> Void
+    /// Renders the page at its natural height instead of in the 550 pt scroll view (harness
+    /// previews of a long page; never in the popover).
+    var fullHeight = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -34,17 +37,21 @@ struct MonitorPanel: View {
                 .frame(height: Self.headerHeight)
             PanelTabs(values: monitor.tabValues, page: monitor.page) { monitor.select($0) }
                 .frame(height: Self.tabHeight)
-            ScrollView {
+            if fullHeight {
                 page.frame(maxWidth: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    page.frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                // A new identity per tab: the scroll view starts at the top on every switch.
+                .id(monitor.page)
+                .frame(height: Self.viewportHeight)
             }
-            // A new identity per tab: the scroll view starts at the top on every switch.
-            .id(monitor.page)
-            .frame(height: Self.viewportHeight)
             PanelFooter(page: monitor.page, monitor: monitor, battery: battery, launchAtLogin: launchAtLogin,
                         menuBar: menuBar, ui: ui, togglePin: togglePin, quit: quit)
                 .frame(height: Self.footerHeight)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: Self.size.width, height: fullHeight ? nil : Self.size.height)
         .background(shortcuts)
         .transaction { $0.animation = nil }
     }
@@ -61,7 +68,8 @@ struct MonitorPanel: View {
         case .power:
             PowerPageView(battery: battery, power: monitor.powerStore, extras: monitor.extrasStore, hover: pages.hover, ui: ui)
         case .devices:
-            DevicesPageView(store: monitor.deviceStore, extras: monitor.extrasStore, ui: ui)
+            DevicesPageView(store: monitor.deviceStore, extras: monitor.extrasStore, peripherals: monitor.peripheralStore,
+                            settings: monitor.deviceSettings, ui: ui) { monitor.setShowsAllBluetooth($0) }
         }
     }
 
@@ -278,6 +286,12 @@ final class MoreMenu: NSObject {
             item.state = launchAtLogin.isEnabled ? .on : .off
             menu.addItem(item)
         }
+        if let devices = DeviceViewSettings.forMenu {
+            let item = NSMenuItem(title: L10n.hideDeviceNames, action: #selector(toggleHideDeviceNames), keyEquivalent: "")
+            item.target = self
+            item.state = devices.hidesNames ? .on : .off
+            menu.addItem(item)
+        }
         if let version = AppInfo.version {
             let item = NSMenuItem(title: L10n.version(version), action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -304,5 +318,10 @@ final class MoreMenu: NSObject {
     @objc private func toggleLaunchAtLogin() {
         guard let launchAtLogin else { return }
         launchAtLogin.setEnabled(!launchAtLogin.isEnabled)
+    }
+
+    @objc private func toggleHideDeviceNames() {
+        guard let devices = DeviceViewSettings.forMenu else { return }
+        devices.setHidesNames(!devices.hidesNames)
     }
 }

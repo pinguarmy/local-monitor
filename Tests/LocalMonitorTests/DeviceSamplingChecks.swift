@@ -1,4 +1,5 @@
 import Foundation
+import BatteryCore
 import DeviceCore
 
 // The Devices tab against a fake device source: the subscription is held exactly while the
@@ -57,8 +58,12 @@ private final class FakeDeviceSource: DeviceSource, @unchecked Sendable {
 func runDeviceSamplingChecks(_ check: (Bool, String) -> Void) {
     let source = FakeDeviceSource()
     let iPhone = ConnectedDeviceSnapshot(id: "0", kind: .iPhone, batteryPercentage: 60)
+    // No accessories, so that the tab value counts the iPhone alone (it counts every row the tab shows).
+    let extras = ExtraSources(host: { PreviewFixtures.host }, wifi: { PreviewFixtures.wifi },
+                              temperatures: { PreviewFixtures.temperatures },
+                              accessories: { AccessoryBatterySnapshot(isAvailable: true) })
     let monitor = MonitorModel(systemRead: { makeSystemSnapshot(at: 1, usage: 1) }, processRead: { emptyProcesses() },
-                               devices: source)
+                               devices: source, extraSources: extras)
 
     // Other tabs never touch the source.
     monitor.updateVisibility(true)

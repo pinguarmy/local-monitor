@@ -98,8 +98,9 @@ struct SystemPowerReading: Equatable {
     var updatedAt: Date?
 }
 
-/// One Bluetooth accessory for the Devices tab (O3): its KIND only ("AirPods", "Keyboard"),
-/// never a user-assigned name, and one gauge per part (L / R / case, or none).
+/// One Bluetooth accessory for the Devices tab (O3): its kind ("headphones", "keyboard"), the
+/// name it carries (shown unless names are hidden, when the kind stands in for it), and one
+/// gauge per part (L / R / case, or none).
 struct AccessoryReading: Equatable, Identifiable {
     struct Part: Equatable {
         /// "L", "R", "C", or nil for a device with one battery.
@@ -109,6 +110,7 @@ struct AccessoryReading: Equatable, Identifiable {
     let id: String
     var kind: String
     var parts: [Part]
+    var name: String? = nil
 }
 
 /// All part B inputs together. `none`: nothing read yet.

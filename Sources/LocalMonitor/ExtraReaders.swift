@@ -84,9 +84,10 @@ extension SystemPowerReading {
 
 extension AccessoryReading {
     /// The accessory rows: nil when the reader is unavailable (no section), empty when it
-    /// answered and found none. A row carries the KIND only. One pair of earbuds and one
-    /// charging case become one row with L, R and C gauges; with more than one of either, the
-    /// pairing is unknown and each stays a row of its own.
+    /// answered and found none. A row carries the kind and the accessory's name. Earbuds and a
+    /// charging case with the same name become one row with L, R and C gauges; so do one pair
+    /// of earbuds and one case without names. Otherwise the pairing is unknown and each stays a
+    /// row of its own.
     static func make(_ snapshot: AccessoryBatterySnapshot) -> [AccessoryReading]? {
         guard snapshot.isAvailable else { return nil }
         var rows = snapshot.accessories.compactMap { accessory -> (kind: AccessoryKind, row: AccessoryReading)? in
@@ -94,12 +95,30 @@ extension AccessoryReading {
             var parts = sides.map { Part(key: $0.side == .left ? "L" : "R", percent: Double($0.percent)) }
             if parts.isEmpty, let percent = accessory.percent { parts = [Part(key: nil, percent: Double(percent))] }
             guard !parts.isEmpty else { return nil }
-            return (accessory.kind, AccessoryReading(id: accessory.id, kind: accessory.kind.rawValue, parts: parts))
+            return (accessory.kind, AccessoryReading(id: accessory.id, kind: accessory.kind.rawValue, parts: parts,
+                                                     name: accessory.name))
         }
-        let earbuds = rows.indices.filter { rows[$0].kind == .headphones }
+        // Earbuds and their case by name: the case's gauge joins the earbuds' row.
+        var index = 0
+        while index < rows.count {
+            let row = rows[index]
+            if row.kind == .headphones, let name = row.row.name, row.row.parts.allSatisfy({ $0.key != nil }),
+               !row.row.parts.contains(where: { $0.key == "C" }),
+               let caseIndex = rows.firstIndex(where: { $0.kind == .chargingCase && $0.row.name == name && $0.row.parts.count == 1 }) {
+                rows[index].row.parts.append(Part(key: "C", percent: rows[caseIndex].row.parts[0].percent))
+                rows.remove(at: caseIndex)
+                if caseIndex < index { index -= 1 }
+            }
+            index += 1
+        }
+        let earbuds = rows.indices.filter { index in
+            rows[index].kind == .headphones && !rows[index].row.parts.contains { part in part.key == "C" }
+        }
         let cases = rows.indices.filter { rows[$0].kind == .chargingCase }
+        // Without names to go by, one pair and one case are joined; two named ones that differ are not.
         if earbuds.count == 1, cases.count == 1, rows[cases[0]].row.parts.count == 1,
-           rows[earbuds[0]].row.parts.allSatisfy({ $0.key != nil }) {
+           rows[earbuds[0]].row.parts.allSatisfy({ $0.key != nil }),
+           rows[earbuds[0]].row.name == nil || rows[cases[0]].row.name == nil {
             rows[earbuds[0]].row.parts.append(Part(key: "C", percent: rows[cases[0]].row.parts[0].percent))
             rows.remove(at: cases[0])
         }
@@ -292,7 +311,8 @@ final class ExtrasSampler {
     var isTemperatureResetScheduled: Bool { temperatureReset != nil }
 
     /// One accessory battery read; dropped when `isWanted` is false by the time it is back.
-    func readAccessories(isWanted: @escaping @MainActor () -> Bool) {
+    /// `published` runs after a result was published.
+    func readAccessories(isWanted: @escaping @MainActor () -> Bool, published: @escaping @MainActor () -> Void = {}) {
         guard !accessoriesInFlight else { return }
         accessoriesInFlight = true
         queue.async { [sources, weak self] in
@@ -303,6 +323,7 @@ final class ExtrasSampler {
                 self.accessoryReadCount += 1
                 guard isWanted() else { return }
                 self.store.update { $0.accessories = rows }
+                published()
             }
         }
     }
