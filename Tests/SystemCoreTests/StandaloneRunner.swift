@@ -62,6 +62,12 @@ struct StandaloneRunner {
             ("GPU name, cores and memory", system.testGPUNameCoreCountAndMemoryComeFromAllowlistedRegistryValues),
             ("accelerator choice", system.testAcceleratorChoiceIsDeterministic),
             ("saturating arithmetic", system.testSaturatingArithmeticNeverTraps),
+            ("temperature sensor names", TemperatureReaderTests().testSensorNamesAreSortedIntoThreeGroups),
+            ("plausible temperatures", TemperatureReaderTests().testOnlyPlausibleTemperaturesAreBelieved),
+            ("die sensor selection", TemperatureReaderTests().testDieSelectionKeepsTheHottestAndRotatesTheRest),
+            ("die sensor rotation finds a hot spot", TemperatureReaderTests().testRotationFindsANewHotSpotWithinAFewReads),
+            ("missing sensor symbol", TemperatureReaderTests().testMissingSymbolMakesTheLibraryUnavailable),
+            ("temperature JSON", TemperatureReaderTests().testTemperatureSnapshotRoundTripsAndOmitsUnknowns),
             ("snapshot Codable, unknowns and privacy", system.testSnapshotRoundTripKeepsUnknownsAndNoIdentifiers),
             ("additive snapshot fields", system.testNewSnapshotFieldsAreAdditiveAndRoundTrip),
             ("compact JSON line", system.testCompactJSONIsOneStableLine),
@@ -208,6 +214,7 @@ struct StandaloneRunner {
         print("PASS live baseline, interval, reset and JSON validation")
         try HostInfoTests.verifyLive()
         try WiFiReaderTests.verifyLive()
+        try TemperatureReaderTests.verifyLive()
     }
 }
 #endif

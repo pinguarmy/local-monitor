@@ -88,6 +88,15 @@ private let sections: [Section] = [
             return SectionResult(value: snapshot, exitStatus: snapshot.status == .unavailable || snapshot.status == .timedOut ? 4 : nil)
         })
     },
+    Section(flag: "--sensors", key: "sensors", help: """
+        --sensors: temperatures in °C of the processor (hottest sampled die sensor), the SSD
+                   and the battery, on Apple Silicon. Experimental: uses undocumented
+                   system functions (not the SMC) and reports "unavailable" without them.
+        """) { _ in
+        // One reader for every line: it keeps its connection and knows the hot sensors.
+        let reader = TemperatureReader()
+        return SectionReader(read: { SectionResult(value: reader.read()) })
+    },
 ]
 
 /// What the arguments ask for. Parsing is separate from running so that a bad argument
