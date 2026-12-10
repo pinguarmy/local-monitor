@@ -212,7 +212,7 @@ private struct GPUCell: View {
             DSSectionHeader(L10n.gpuSection, meta: gpu.value.map { [.reading(nil, $0, strong: true)] } ?? [])
                 .copyOnClick(gpu.value.map { "\(L10n.gpuSection) \($0)" }, ui)
             if gpu.showsMatrix {
-                DSDotMatrix(samples: gpu.samples).equatable()
+                DSDotMatrix(samples: gpu.samples, spokenWindow: gpu.spokenWindow).equatable()
             }
             if let caption = gpu.caption {
                 DSType.text(caption, .meta, .ink3, in: palette)

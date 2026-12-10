@@ -72,6 +72,8 @@ enum DSDotMatrixLayout {
 struct DSDotMatrix: View, Equatable {
     let samples: [Double?]
     var label: String = DSStrings.gpuUsage
+    /// The window the columns span, as VoiceOver names it ("last 2 minutes").
+    var spokenWindow: String = DSStrings.lastTwoMinutes
     @DSTheme() private var palette
 
     var body: some View {
@@ -98,7 +100,7 @@ struct DSDotMatrix: View, Equatable {
                 context.fill(litPath, with: .color(colors.accent.color))
             }
             .frame(width: DSDotMatrixLayout.size.width, height: DSDotMatrixLayout.size.height)
-            .dsInstrument(label: label, value: DSDotMatrixLayout.spoken(samples, window: DSStrings.lastTwoMinutes))
+            .dsInstrument(label: label, value: DSDotMatrixLayout.spoken(samples, window: spokenWindow))
         }
     }
 }

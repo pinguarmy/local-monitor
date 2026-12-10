@@ -51,6 +51,8 @@ struct SystemPage: Equatable {
         var samples: [Double?]
         var showsMatrix: Bool
         var caption: String?
+        /// What the matrix spans, for VoiceOver.
+        var spokenWindow: String = DSStrings.lastTwoMinutes
     }
 
     struct Volume: Equatable, Identifiable {
@@ -304,7 +306,8 @@ enum SystemPageModel {
         let values = history.gpuUtilizationPercent.values
         let samples = range == .twoMinutes ? values : ChartWindow.bin(values, columns: DSDotMatrixLayout.columns)
         return SystemPage.GPU(value: value, samples: samples,
-                              showsMatrix: gpu.utilizationPercent != nil, caption: caption.isEmpty ? nil : caption)
+                              showsMatrix: gpu.utilizationPercent != nil, caption: caption.isEmpty ? nil : caption,
+                              spokenWindow: range.axis.spokenWindow)
     }
 
     /// "12%"; a load above 0 that would round to 0 reads "<1%", so the value never says 0
