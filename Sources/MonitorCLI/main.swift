@@ -49,10 +49,13 @@ private let sections: [Section] = [
     },
     Section(flag: "--accessories", key: "accessories", inAll: false, help: """
         --accessories: batteries of wireless accessories (earbuds and their case, keyboard,
-                   mouse, trackpad): kind, charge and charging state. Names and identifiers
-                   are never read. Experimental: uses an undocumented system function.
-        """) { _ in
-        SectionReader(read: { SectionResult(value: AccessoryBatteryReader().read()) })
+                   mouse, trackpad): kind, name, charge and charging state. Identifiers are
+                   never read. Experimental: uses an undocumented system function.
+        """) { options in
+        SectionReader(read: {
+            let snapshot = AccessoryBatteryReader().read()
+            return SectionResult(value: options.hideNames ? snapshot.hidingNames() : snapshot)
+        })
     },
     Section(flag: "--system", key: "system", help: """
         --system: CPU (with per-core usage), GPU, memory, disks, disk I/O and network.
@@ -90,11 +93,27 @@ private let sections: [Section] = [
         return SectionReader(read: { SectionResult(value: reader.read()) })
     },
     Section(flag: "--devices", key: "devices", inAll: false, watchable: false, help: """
-        --devices: one local iPhone/iPad query, no pairing or user-content reads.
-        """) { _ in
+        --devices: one query of the iPhones and iPads this Mac already trusts, by USB cable or
+                   on the same Wi-Fi network: name, model, OS version and battery. No pairing,
+                   identifier or user-content reads.
+        """) { options in
         SectionReader(read: {
-            let snapshot = await DeviceReader().read(timeout: 5)
-            return SectionResult(value: snapshot, exitStatus: snapshot.status == .unavailable || snapshot.status == .timedOut ? 4 : nil)
+            let snapshot = await DeviceReader().read(timeout: 8)
+            return SectionResult(value: options.hideNames ? snapshot.hidingNames() : snapshot,
+                                 exitStatus: snapshot.status == .unavailable || snapshot.status == .timedOut ? 4 : nil)
+        })
+    },
+    Section(flag: "--peripherals", key: "peripherals", inAll: false, help: """
+        --peripherals: USB devices (product and vendor name, kind, link speed, bus current
+                   drawn and available, hubs before the devices behind them; built-in devices
+                   are left out), displays (name, resolution in points and pixels, refresh
+                   rate), audio devices (name, transport, channels, sample rate, defaults) and
+                   game controllers (name, battery). Bluetooth devices are not listed: that
+                   needs the Bluetooth permission, which only the app asks for.
+        """) { options in
+        SectionReader(read: {
+            let snapshot = await PeripheralReader.read()
+            return SectionResult(value: options.hideNames ? snapshot.hidingNames() : snapshot)
         })
     },
     Section(flag: "--sensors", key: "sensors", inAll: false, help: """
@@ -118,6 +137,8 @@ private struct Options {
     /// as --all never did.
     var named: Set<String> = []
     var help = false
+    /// --hide-names: device, accessory and peripheral names are left out of the output.
+    var hideNames = false
     /// Groups listed by --processes.
     var processLimit = 15
     /// Seconds between lines with --watch; nil prints one snapshot and exits.
@@ -137,6 +158,7 @@ private struct Options {
             let argument = arguments[index]
             switch argument {
             case "--help", "-h": options.help = true
+            case "--hide-names": options.hideNames = true
             case "--all":
                 for section in sections where section.inAll { options.requested.insert(section.key) }
             case "--watch":
@@ -178,13 +200,17 @@ private struct AnyEncodable: Encodable {
 struct MonitorCLI {
     private static var usage: String {
         """
-        Usage: local-monitor-cli [section ...] [--all] [--watch [seconds]] [--help | -h]
+        Usage: local-monitor-cli [section ...] [--all] [--hide-names] [--watch [seconds]] [--help | -h]
         Sections can be combined. One section prints that snapshot; several print one object
         with one key per section: the flag without its dashes.
         \(sections.map { $0.help }.joined(separator: "\n"))
         --all: --battery, --system, --host and --wifi. The process list, accessories,
-                   sensors and mobile devices are read only when named, and can be combined
-                   with --all. A section that only --all brings in never sets the exit status.
+                   sensors, mobile devices and peripherals are read only when named, and can be
+                   combined with --all. A section that only --all brings in never sets the exit
+                   status.
+        --hide-names: leave out the names of devices, accessories and peripherals (they can
+                   contain the owner's name). Serial numbers, UDIDs and addresses are never
+                   read either way. Check names and other output before sharing it.
         --watch [seconds]: print one compact JSON object per line (NDJSON) every `seconds`
                    (default 2, 0.2 to 3600) until interrupted. The first line has no rates or
                    CPU percentages; they start with the second. Not available with --devices.
