@@ -47,8 +47,8 @@ struct HarnessOptions {
 /// How the interaction test judges the panel's close.
 ///
 /// The popover closes with an animation, and AppKit reports it closed only when the animation
-/// has completed. On a locked screen or with the display asleep that never happens (measured
-/// on macOS 27: still shown after several seconds, on every run, on builds that close in a
+/// has completed. On a locked screen with the display asleep that does not happen (measured
+/// on macOS 27: still shown three seconds later, on every run, on builds that close in a
 /// fraction of a second with the display on). A panel that is still shown is therefore a
 /// failure only when the session could have completed the close; otherwise the check is
 /// reported as not verified, so a test run on an unattended Mac does not fail for a reason
