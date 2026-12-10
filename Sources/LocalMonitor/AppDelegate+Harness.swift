@@ -15,11 +15,11 @@ import DeviceCore
 /// --memory-view list|map (the Memory tab's "By app" view in the rendered preview),
 /// --menu-bar-metric battery|cpu|cpuGraph|cores|memory|cpuMemory|network|iconOnly (this run
 /// only, never persisted),
-/// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
-/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
 /// --recorder on|off (the background recorder for this run only, never persisted; off runs
 /// everything as before the recorder existed),
 /// --chart-range 2m|10m|1h|24h (the chart range of the rendered preview),
+/// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
+/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
 /// --render-gallery <directory> (design-system component sheets, see DSGallery.swift).
 struct HarnessOptions {
     let arguments: [String]
@@ -48,12 +48,6 @@ struct HarnessOptions {
     }
     /// Overrides the stored menu bar choice for this run; unknown values are ignored.
     var menuBarMetric: MenuBarMetric? { value(after: "--menu-bar-metric").flatMap { MenuBarMetric(rawValue: $0) } }
-
-    /// How long `--hover-test` waits for the pointer, at most two minutes.
-    var hoverTestSeconds: TimeInterval? {
-        value(after: "--hover-test").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 120) : nil }
-    }
-
     /// `--recorder on|off` overrides "Record in background" for this run; anything else is ignored.
     var recorder: Bool? {
         switch value(after: "--recorder") {
@@ -64,6 +58,12 @@ struct HarnessOptions {
     }
     /// `--chart-range` of the rendered preview; unknown values are ignored.
     var chartRange: ChartRange? { value(after: "--chart-range").flatMap { ChartRange(argument: $0) } }
+
+    /// How long `--hover-test` waits for the pointer, at most two minutes.
+    var hoverTestSeconds: TimeInterval? {
+        value(after: "--hover-test").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 120) : nil }
+    }
+
     func value(after flag: String) -> String? {
         guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
         return arguments[index + 1]
@@ -238,12 +238,16 @@ extension AppDelegate {
                 let checks = success
                 // Requested reads; one requested just before the close may still come back.
                 let extrasRequested = monitor.extras.lastLinkReadAt
+                let recording = monitor.recorderEnabled
+                let recorderReadsAtClose = recording ? monitor.recorder.hiddenReadCount : 0
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
                     let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
                         && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
                         && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
                         && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
                         && monitor.extras.lastLinkReadAt == extrasRequested
+                    let hiddenRecorderReads = recording ? monitor.recorder.hiddenReadCount - recorderReadsAtClose : 0
+                    let recorderOK = recording ? hiddenRecorderReads >= 1 : hiddenRecorderReads == 0
                     // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
                     print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory) recorder=\(recording ? "on" : "off") hiddenRecorderReads=\(hiddenRecorderReads)")
                     finishSmoke(success: checks && stopped && recorderOK)
@@ -251,16 +255,12 @@ extension AppDelegate {
             }
         }
     }
-                let recording = monitor.recorderEnabled
-                let recorderReadsAtClose = recording ? monitor.recorder.hiddenReadCount : 0
 
     private func finishSmoke(success: Bool) {
         applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         print("UI_SMOKE_RESULT success=\(success)")
         fflush(stdout)
         exit(success ? 0 : 1)
-                    let hiddenRecorderReads = recording ? monitor.recorder.hiddenReadCount - recorderReadsAtClose : 0
-                    let recorderOK = recording ? hiddenRecorderReads >= 1 : hiddenRecorderReads == 0
     }
 
     /// Renders this app's own SwiftUI view only. It never captures the user's desktop.
@@ -298,6 +298,8 @@ extension AppDelegate {
         }
         let pages = PanelPageStates()
         if let mode = HarnessOptions().memoryView { pages.memory.setMode(mode) }
+        if let range = HarnessOptions().chartRange { pages.range.select(range) }
+        pages.range.setRecording(recorderSettings.enabled)
         let view = NSHostingView(rootView: MonitorPanel(battery: previewBattery, monitor: previewMonitor,
                                                         launchAtLogin: launchAtLogin, menuBar: menuBar, ui: PanelUIState(),
                                                         pages: pages, togglePin: {}, quit: {})
@@ -318,8 +320,6 @@ extension AppDelegate {
             .representation(using: .png, properties: [:]) else {
             print("UI_PREVIEW_FAILED PNG encoding")
             return false
-        if let range = HarnessOptions().chartRange { pages.range.select(range) }
-        pages.range.setRecording(recorderSettings.enabled)
         }
         do {
             try data.write(to: URL(fileURLWithPath: path))

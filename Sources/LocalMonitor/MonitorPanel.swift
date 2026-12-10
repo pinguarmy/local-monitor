@@ -85,6 +85,8 @@ final class PanelPageStates {
     let system = SystemPageState()
     let memory = MemoryPageState()
     let hover = ChartHoverState()
+    /// The chart range of the System and Memory tabs.
+    let range = ChartRangeState()
 
     /// The pointer is no longer over what it was over: the panel closed or the tab changed.
     /// Hover read-outs and the hovered table row are cleared (the views get no "ended" event
@@ -93,8 +95,6 @@ final class PanelPageStates {
         hover.clear()
         memory.setHovered(nil)
     }
-    /// The chart range of the System and Memory tabs.
-    let range = ChartRangeState()
 }
 
 /// "Local Monitor", the machine chip (click copies a summary) and the live state.
@@ -221,6 +221,7 @@ private struct PanelFooter: View {
 private struct MoreMenuButton: View {
     let launchAtLogin: LaunchAtLogin
     let menuBar: MenuBarSettings
+    let recorder: RecorderSettings?
     @DSTheme() private var palette
 
     var body: some View {
@@ -229,7 +230,6 @@ private struct MoreMenuButton: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15))
-    let recorder: RecorderSettings?
                 .foregroundColor(palette.color(.ink2))
                 .contentShape(Rectangle())
         }
@@ -245,27 +245,33 @@ final class MoreMenu: NSObject {
     static let shared = MoreMenu()
     private weak var launchAtLogin: LaunchAtLogin?
     private weak var menuBar: MenuBarSettings?
+    private weak var recorder: RecorderSettings?
 
     /// The menu for the current state; exposed so the checks can read its items.
     func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings? = nil) -> NSMenu {
         self.launchAtLogin = launchAtLogin
         self.menuBar = menuBar
+        self.recorder = recorder
         let menu = NSMenu()
         menu.autoenablesItems = false
         let title = NSMenuItem(title: L10n.menuBarShows, action: nil, keyEquivalent: "")
-    private weak var recorder: RecorderSettings?
         title.isEnabled = false
         menu.addItem(title)
         for metric in MenuBarMetric.allCases {
             let item = NSMenuItem(title: metric.label, action: #selector(selectMetric(_:)), keyEquivalent: "")
             item.target = self
-        self.recorder = recorder
             item.representedObject = metric.rawValue
             item.state = menuBar.metric == metric ? .on : .off
             item.indentationLevel = 1
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        if let recorder {
+            let item = NSMenuItem(title: L10n.recordInBackground, action: #selector(toggleRecording), keyEquivalent: "")
+            item.target = self
+            item.state = recorder.enabled ? .on : .off
+            menu.addItem(item)
+        }
         if launchAtLogin.isSupported {
             let item = NSMenuItem(title: L10n.launchAtLogin, action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
             item.target = self
@@ -274,12 +280,6 @@ final class MoreMenu: NSObject {
         }
         if let version = AppInfo.version {
             let item = NSMenuItem(title: L10n.version(version), action: nil, keyEquivalent: "")
-        if let recorder {
-            let item = NSMenuItem(title: L10n.recordInBackground, action: #selector(toggleRecording), keyEquivalent: "")
-            item.target = self
-            item.state = recorder.enabled ? .on : .off
-            menu.addItem(item)
-        }
             item.isEnabled = false
             menu.addItem(item)
         }

@@ -168,9 +168,6 @@ enum PreviewFixtures {
         return history
     }
 
-    /// Apps with their processes, as the process reader groups them.
-    static var processes: ProcessSnapshot {
-        typealias App = (id: String, name: String, cpu: Double, members: [(String, UInt64, Double)])
     /// 24 hours ending in `history`: a day's activity at one sample a minute, the last hour
     /// at 10 s, the last ten minutes at 2 s (as the recorder takes them while the panel is
     /// closed), with a night's sleep 7.5 to 9 hours ago and the lid closed for four minutes
@@ -227,6 +224,9 @@ enum PreviewFixtures {
                              download: down, upload: up, diskRead: read, diskWrite: write)
     }
 
+    /// Apps with their processes, as the process reader groups them.
+    static var processes: ProcessSnapshot {
+        typealias App = (id: String, name: String, cpu: Double, members: [(String, UInt64, Double)])
         let apps: [App] = [
             ("app:com.apple.Safari", "Safari",
              38.6, [("Safari Web Content", 92, 2.6)] + Array(repeating: ("Safari Web Content", 51, 2.4), count: 11)

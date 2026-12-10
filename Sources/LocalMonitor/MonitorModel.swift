@@ -163,6 +163,16 @@ final class MonitorModel: ObservableObject {
     private(set) var systemSessionCount = 0
     /// A preview's model is never visible: its tab values show whatever it was seeded with.
     private let isPreview: Bool
+    /// The background recorder (`HistoryRecorder.swift`): one timer on `queue` that records
+    /// while `recorderEnabled` and nothing suspends it, and drives the System and Memory tabs'
+    /// reads while one of them is visible. Created by its first use.
+    private(set) lazy var recorder: SystemRecorder = makeRecorder()
+    private(set) var recorderEnabled = false
+    /// The Mac, its display or the screen is asleep or locked (`PanelSuspension`): the recorder
+    /// pauses. Set by `AppDelegate`; `sleeping` covers the same while the panel is shown.
+    private var recorderSuspended = false
+    /// The user's choice, for the ⋯ menu (`AppDelegate` sets it and applies it).
+    weak var recorderSettings: RecorderSettings?
 
     /// `initial…` values seed preview renders without starting any reads. `systemRead`,
     /// `processRead`, `devices` and `extraSources` replace the readers in tests; the first two
@@ -177,16 +187,6 @@ final class MonitorModel: ObservableObject {
          initialRecorded: RecordedHistory? = nil, systemReadParts: ((SystemReadParts) -> SystemSnapshot)? = nil) {
         reader = SerialSystemReader(read: systemRead, readParts: systemReadParts)
         lightReader = SerialLightLoadReader(read: lightRead)
-    /// The background recorder (`HistoryRecorder.swift`): one timer on `queue` that records
-    /// while `recorderEnabled` and nothing suspends it, and drives the System and Memory tabs'
-    /// reads while one of them is visible. Created by its first use.
-    private(set) lazy var recorder: SystemRecorder = makeRecorder()
-    private(set) var recorderEnabled = false
-    /// The Mac, its display or the screen is asleep or locked (`PanelSuspension`): the recorder
-    /// pauses. Set by `AppDelegate`; `sleeping` covers the same while the panel is shown.
-    private var recorderSuspended = false
-    /// The user's choice, for the ⋯ menu (`AppDelegate` sets it and applies it).
-    weak var recorderSettings: RecorderSettings?
         systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory, initialRecorded: initialRecorded)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
@@ -265,6 +265,7 @@ final class MonitorModel: ObservableObject {
     /// baselines, add a gap and a sample without rates to every trace, and take the early
     /// reads again, on every ⌘1 / ⌘2.
     private func configureSystemSampling(pageChange: Bool = false) {
+        if recorderEnabled { return configureRecordedSampling(pageChange: pageChange) }
         let next = SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page,
                                                  isSleeping: sleeping, lowPower: lowPower)
         if pageChange, let next, next == systemInterval, timer != nil {
@@ -285,7 +286,6 @@ final class MonitorModel: ObservableObject {
         let interval = next
         systemInterval = interval
         systemStore.setSampling(interval != nil)
-        if recorderEnabled { return configureRecordedSampling(pageChange: pageChange) }
         guard let interval else {
             refreshPending = false
             processes.stop()
@@ -341,6 +341,7 @@ final class MonitorModel: ObservableObject {
     private func scheduleEarlyReads(firstReadAt: TimeInterval, systemReads: Bool = true) {
         let now = ProcessInfo.processInfo.systemUptime
         let delays = SamplingPolicy.earlyReadDelays(interval: systemInterval)
+            .filter { systemReads || $0 == SamplingPolicy.settledReadDelay }
         earlyTimers = delays.map { delay in
             let settled = delay == SamplingPolicy.settledReadDelay
             return oneShotRead(after: firstReadAt + delay - now) { model in
@@ -365,7 +366,6 @@ final class MonitorModel: ObservableObject {
         tickCount += 1
         let withProcesses = SamplingPolicy.readsProcesses(onTick: tickCount, page: page, interval: systemInterval ?? 2)
         let link = systemExtrasDue(opening: false)
-            .filter { systemReads || $0 == SamplingPolicy.settledReadDelay }
         let joined = inFlight ? JoinedReads() : refreshSystem(withProcesses: withProcesses, link: link, kind: .tick)
         if withProcesses && !joined.contains(.processes) { processes.read() }
         if let wifi = link, !joined.contains(.link) { readLink(wifi: wifi) }
@@ -419,6 +419,10 @@ final class MonitorModel: ObservableObject {
     /// all results are published in the same main-thread turn, so the panel updates once.
     /// Returns which of those were joined; for one that was not (no read now, or that read
     /// still running), the caller reads it on its own if it wants it.
+    ///
+    /// With the recorder on, the read goes through it (`SystemRecorder.readForPanel`): it is
+    /// recorded there, `kind` places it in the recorder's cadence, and the spacing counts
+    /// from the recorder's latest read.
     @discardableResult
     func refreshSystem(withProcesses: Bool = false, link: Bool? = nil, kind: RecorderRead = .extra) -> JoinedReads {
         guard panelVisible, page == .system || page == .memory, !sleeping else { return [] }
@@ -441,10 +445,6 @@ final class MonitorModel: ObservableObject {
         }
         refreshPending = false
         // This read also serves a request that was still waiting for the window.
-    ///
-    /// With the recorder on, the read goes through it (`SystemRecorder.readForPanel`): it is
-    /// recorded there, `kind` places it in the recorder's cadence, and the spacing counts
-    /// from the recorder's latest read.
         spacingTimer?.invalidate()
         spacingTimer = nil
         inFlight = true
@@ -745,7 +745,6 @@ final class MonitorModel: ObservableObject {
     }
 
     func stop() { updateVisibility(false) }
-}
 
     // MARK: Background recorder
 
@@ -838,3 +837,4 @@ final class MonitorModel: ObservableObject {
             processes.stop()
         }
     }
+}
