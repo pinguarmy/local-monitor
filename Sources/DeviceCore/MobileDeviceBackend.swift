@@ -5,7 +5,9 @@ import Darwin
 /// Every MobileDevice symbol is resolved at runtime. There is no linker dependency on the private framework.
 ///
 /// What this module reads, and nothing else:
-///   - device attach/detach notifications (opaque handle + event code only, never am_device fields);
+///   - device attach/detach notifications (opaque handle + event code only, never am_device fields),
+///     through a subscription that lasts for one read (`MobileDeviceBackend.read`, the one-shot
+///     path) or for as long as the app shows its devices view (`DeviceMonitor`);
 ///   - the transport of each handle via AMDeviceGetInterfaceType (optional), so that devices visible
 ///     only over the network (Wi-Fi sync) are skipped and never queried — only USB devices are read;
 ///   - after an existing pairing is confirmed (never created), individual allowlisted lockdown keys:
@@ -118,6 +120,37 @@ enum DeviceTransportPolicy {
     }
 }
 
+/// The notification callback's argument, reduced to the two fields this module uses.
+enum DeviceNotificationInfo {
+    /// A device was attached; the handle is valid until the matching detach.
+    static let attached: UInt32 = 1
+    /// A device was detached.
+    static let detached: UInt32 = 2
+    // Code 3 means "unsubscribed" and is delivered synchronously inside the unsubscribe call.
+    // It and every unknown code are ignored by both subscribers.
+
+    /// Reads only the documented callback prefix: opaque device handle, then uint32 event.
+    /// Never inspects am_device fields or obtains a persistent device identifier.
+    static func parse(_ info: UnsafeRawPointer) -> (device: UnsafeMutableRawPointer, event: UInt32)? {
+        guard let device = info.load(as: UnsafeMutableRawPointer?.self) else { return nil }
+        let event = info.load(fromByteOffset: MemoryLayout<UnsafeMutableRawPointer>.size, as: UInt32.self)
+        return (device, event)
+    }
+}
+
+/// Subscribing and unsubscribing are never run at the same moment on two threads. The one-shot
+/// read does both on a utility thread and the monitor on its notification thread; whether the
+/// private framework tolerates the two overlapping was never tested, so they take turns.
+/// Held only for the duration of one such call. Callbacks delivered inside the call (attach
+/// events during subscribe, code 3 during unsubscribe) run under it and must not call back in.
+enum DeviceNotificationRegistration {
+    private static let lock = NSLock()
+    static func exclusively<T>(_ body: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        return body()
+    }
+}
+
 private final class DeviceEnumeration {
     let library: MobileDeviceLibrary
     var handles: [UnsafeMutableRawPointer] = []
@@ -126,15 +159,14 @@ private final class DeviceEnumeration {
     var lastEventUptime: TimeInterval?
     init(_ library: MobileDeviceLibrary) { self.library = library }
     func receive(_ info: UnsafeRawPointer) {
-        // Read only the documented callback prefix: opaque device handle, then uint32 event.
-        // Never inspect am_device fields or obtain a persistent device identifier.
-        guard let device = info.load(as: UnsafeMutableRawPointer?.self) else { return }
-        let event = info.load(fromByteOffset: MemoryLayout<UnsafeMutableRawPointer>.size, as: UInt32.self)
-        if event == 1 || event == 2 { lastEventUptime = ProcessInfo.processInfo.systemUptime }
-        if event == 1 && !handles.contains(device) {
+        guard let (device, event) = DeviceNotificationInfo.parse(info) else { return }
+        if event == DeviceNotificationInfo.attached || event == DeviceNotificationInfo.detached {
+            lastEventUptime = ProcessInfo.processInfo.systemUptime
+        }
+        if event == DeviceNotificationInfo.attached && !handles.contains(device) {
             library.retainDevice?(device)
             handles.append(device)
-        } else if event == 2, let index = handles.firstIndex(of: device) {
+        } else if event == DeviceNotificationInfo.detached, let index = handles.firstIndex(of: device) {
             handles.remove(at: index)
             library.releaseDevice?(device)
         }
@@ -147,8 +179,91 @@ private let notificationCallback: MobileDeviceLibrary.Callback = { info, context
     Unmanaged<DeviceEnumeration>.fromOpaque(context).takeUnretainedValue().receive(info)
 }
 
+/// Lockdown values that cannot change while a device stays attached: the model code, the OS
+/// version (an update restarts the device, which detaches it) and the device class.
+/// `DeviceMonitor` keeps them per attached handle so a refresh does not ask for them again.
+struct DeviceProductFacts: Equatable {
+    static let keys = ["ProductType", "ProductVersion", "DeviceClass"]
+    /// Only string values no longer than the decoder accepts; anything else is dropped here.
+    let strings: [String: String]
+    /// True when the device returned a value for none of the keys.
+    let isEmpty: Bool
+    /// Worth keeping only when every key was answered; a partial answer is asked again.
+    var isComplete: Bool { strings.count == DeviceProductFacts.keys.count }
+    var dictionary: [String: Any] { strings }
+
+    init(values: [String: Any]) {
+        isEmpty = values.isEmpty
+        strings = values.compactMapValues { (value: Any) -> String? in
+            guard let text = value as? String, text.utf8.count <= 40 else { return nil }
+            return text
+        }
+    }
+}
+
+/// What one device answered, before decoding.
+enum DeviceRawRead {
+    case values(product: DeviceProductFacts, battery: [String: Any], diagnostics: BatteryDiagnostics)
+    case failure(DeviceReadStatus)
+}
+
+/// The fate of one attached handle in one read.
+enum DeviceReadOutcome {
+    case fresh(ConnectedDeviceSnapshot)
+    /// The read failed and the previous good reading is shown instead (`DeviceMonitor` only).
+    case stale(ConnectedDeviceSnapshot)
+    case failure(DeviceReadStatus)
+    /// Not an iPhone or iPad.
+    case unsupported
+    /// Visible over Wi-Fi only: skipped, never queried.
+    case skippedNonUSB
+}
+
+/// Turns the per-handle outcomes of one read into the snapshot's status and message.
+/// Pure, and shared by the one-shot path and the monitor so both report the same way.
+enum DeviceSnapshotAssembly {
+    static func snapshot(outcomes: [DeviceReadOutcome], frameworkLoaded: Bool,
+                         capturedAt: Date = Date()) -> DeviceSnapshot {
+        func result(_ status: DeviceReadStatus, _ message: String,
+                    _ devices: [ConnectedDeviceSnapshot] = [], issue: DeviceReadIssue? = nil) -> DeviceSnapshot {
+            DeviceSnapshot(capturedAt: capturedAt, status: status, devices: devices,
+                           frameworkLoaded: frameworkLoaded, message: message, issue: issue)
+        }
+        guard !outcomes.isEmpty else { return result(.noDevice, DeviceMessage.noDevice) }
+        var devices: [ConnectedDeviceSnapshot] = []
+        var failures: [DeviceReadStatus] = []
+        var skippedNonUSB = 0
+        var anyStale = false
+        for outcome in outcomes {
+            switch outcome {
+            case .fresh(let device): devices.append(device)
+            case .stale(let device): devices.append(device); anyStale = true
+            case .failure(let status): failures.append(status)
+            case .unsupported: break
+            case .skippedNonUSB: skippedNonUSB += 1
+            }
+        }
+        if !devices.isEmpty {
+            let message = anyStale ? DeviceMessage.staleShown
+                : (failures.isEmpty ? DeviceMessage.available : DeviceMessage.partiallyAvailable)
+            return result(.available, message, devices)
+        }
+        if failures.contains(.requiresUnlockAndTrust) {
+            return result(.requiresUnlockAndTrust, DeviceMessage.requiresUnlockAndTrust)
+        }
+        if failures.contains(.timedOut) { return result(.timedOut, DeviceMessage.communicationTimedOut) }
+        if !failures.isEmpty {
+            return result(.unavailable, DeviceMessage.deviceUnreadable, issue: .deviceUnreadable)
+        }
+        if skippedNonUSB == outcomes.count { return result(.noDevice, DeviceMessage.noUSBDevice) }
+        return result(.noDevice, DeviceMessage.noReadableDevice)
+    }
+}
+
 enum MobileDeviceBackend {
-    private static let library = MobileDeviceLibrary()
+    /// Loaded (dlopen) the first time it is touched: by the first one-shot read, or on the
+    /// monitor's notification thread. Never on the main thread.
+    static let library = MobileDeviceLibrary()
 
     static func read(timeout: TimeInterval, progress: DeviceReadProgress) -> DeviceSnapshot {
         read(library: library, timeout: timeout, progress: progress)
@@ -164,7 +279,9 @@ enum MobileDeviceBackend {
         let enumeration = DeviceEnumeration(library)
         let context = Unmanaged.passRetained(enumeration)
         var subscription: UnsafeMutableRawPointer?
-        let subscribeCode = library.subscribe?(notificationCallback, 0, 0, context.toOpaque(), &subscription) ?? -1
+        let subscribeCode = DeviceNotificationRegistration.exclusively {
+            library.subscribe?(notificationCallback, 0, 0, context.toOpaque(), &subscription) ?? -1
+        }
         guard subscribeCode == 0, let subscription else {
             // On a failed subscription the framework must not retain the callback.
             context.release()
@@ -181,10 +298,15 @@ enum MobileDeviceBackend {
             guard DeviceScanPolicy.shouldKeepWaiting(now: now, scanStart: scanStart, hardEnd: scanEnd,
                                                      lastEventAt: enumeration.lastEventUptime,
                                                      deviceCount: enumeration.handles.count) else { break }
-            let remaining = scanEnd - now
-            CFRunLoopRunInMode(.defaultMode, min(0.05, max(0, remaining)), false)
+            let slice = min(0.05, max(0, scanEnd - now))
+            // The subscription installs its sources on this thread's run loop, so the loop waits.
+            // Should a future framework install none, the call returns at once with `.finished`;
+            // sleep the slice instead of spinning a core until the scan ends.
+            if CFRunLoopRunInMode(.defaultMode, slice, false) == .finished {
+                Thread.sleep(forTimeInterval: slice)
+            }
         }
-        let unsubscribeCode = library.unsubscribe?(subscription) ?? -1
+        let unsubscribeCode = DeviceNotificationRegistration.exclusively { library.unsubscribe?(subscription) ?? -1 }
         guard unsubscribeCode == 0 else {
             // Leaking one retained context is safer than a late callback using freed memory.
             // Permanently quarantine the process-wide native gate to prevent repeated leaks.
@@ -201,12 +323,8 @@ enum MobileDeviceBackend {
             guard !progress.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else {
                 return result(.timedOut, library, DeviceMessage.timedOut)
             }
-            guard !enumeration.handles.isEmpty else {
-                return result(.noDevice, library, DeviceMessage.noDevice)
-            }
+            var outcomes: [DeviceReadOutcome] = []
             var devices: [ConnectedDeviceSnapshot] = []
-            var failures: [DeviceReadStatus] = []
-            var skippedNonUSB = 0
             for handle in enumeration.handles {
                 guard !progress.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else {
                     return result(.timedOut, library, DeviceMessage.timedOutDuringRead, devices)
@@ -215,40 +333,41 @@ enum MobileDeviceBackend {
                 // It may also be a second handle for a phone already enumerated over USB.
                 let transport = library.interfaceType.map { $0(handle) }
                 if DeviceTransportPolicy.shouldSkip(interfaceType: transport) {
-                    skippedNonUSB += 1
+                    outcomes.append(.skippedNonUSB)
                     continue
                 }
-                switch readDevice(handle, library: library, ordinal: devices.count + 1,
-                                  deadline: deadline, progress: progress) {
-                case .device(let device): devices.append(device)
-                case .failure(let status): failures.append(status)
-                case .unsupported: break
-                }
+                let outcome = decode(readDevice(handle, library: library, knownProduct: nil,
+                                                deadline: deadline, progress: progress),
+                                     ordinal: devices.count + 1, readAt: nil)
+                if case .fresh(let device) = outcome { devices.append(device) }
+                outcomes.append(outcome)
             }
-            if !devices.isEmpty {
-                let message = failures.isEmpty ? DeviceMessage.available : DeviceMessage.partiallyAvailable
-                return result(.available, library, message, devices)
-            }
-            if failures.contains(.requiresUnlockAndTrust) {
-                return result(.requiresUnlockAndTrust, library, DeviceMessage.requiresUnlockAndTrust)
-            }
-            if failures.contains(.timedOut) { return result(.timedOut, library, DeviceMessage.communicationTimedOut) }
-            if !failures.isEmpty {
-                return result(.unavailable, library, DeviceMessage.deviceUnreadable, issue: .deviceUnreadable)
-            }
-            if skippedNonUSB == enumeration.handles.count {
-                return result(.noDevice, library, DeviceMessage.noUSBDevice)
-            }
-            return result(.noDevice, library, DeviceMessage.noReadableDevice)
+            return DeviceSnapshotAssembly.snapshot(outcomes: outcomes, frameworkLoaded: library.loaded)
         }
     }
 
-    private enum ReadOutcome {
-        case device(ConnectedDeviceSnapshot), failure(DeviceReadStatus), unsupported
+    /// Decodes one device's answer. A device that is not an iPhone or iPad is `unsupported`;
+    /// one that answered no product key at all could not really be read.
+    static func decode(_ raw: DeviceRawRead, ordinal: Int, readAt: Date?) -> DeviceReadOutcome {
+        switch raw {
+        case .failure(let status):
+            return .failure(status)
+        case .values(let product, let battery, let diagnostics):
+            guard let decoded = DeviceDecoder.decode(product: product.dictionary, battery: battery,
+                                                     diagnostics: diagnostics, ordinal: ordinal,
+                                                     readAt: readAt) else {
+                return product.isEmpty ? .failure(.unavailable) : .unsupported
+            }
+            return .fresh(decoded)
+        }
     }
 
-    private static func readDevice(_ device: UnsafeMutableRawPointer, library: MobileDeviceLibrary,
-                                   ordinal: Int, deadline: TimeInterval, progress: DeviceReadProgress) -> ReadOutcome {
+    /// One read-only exchange with one device over its existing trusted pairing.
+    /// `knownProduct` are the product facts already read from this attached handle; when given,
+    /// the three product keys are not requested again and only the battery values are read.
+    static func readDevice(_ device: UnsafeMutableRawPointer, library: MobileDeviceLibrary,
+                           knownProduct: DeviceProductFacts?, deadline: TimeInterval,
+                           progress: DeviceReadProgress) -> DeviceRawRead {
         let connectCode = library.connect?(device) ?? -1
         guard connectCode == 0 else { return .failure(DeviceNativeFailure.status(for: connectCode)) }
         defer { _ = library.disconnect?(device) }
@@ -266,8 +385,14 @@ enum MobileDeviceBackend {
             return library.copyValue?(device, domain.map { $0 as CFString }, key as CFString)?.takeRetainedValue()
         }
         // Query individual keys, never whole root dictionaries or arbitrary domains.
-        var product: [String: Any] = [:]
-        for key in ["ProductType", "ProductVersion", "DeviceClass"] { product[key] = copy(key) }
+        let product: DeviceProductFacts
+        if let knownProduct {
+            product = knownProduct
+        } else {
+            var values: [String: Any] = [:]
+            for key in DeviceProductFacts.keys { values[key] = copy(key) }
+            product = DeviceProductFacts(values: values)
+        }
         var battery: [String: Any] = [:]
         for key in ["BatteryCurrentCapacity", "BatteryIsCharging", "FullyCharged", "ExternalConnected"] {
             battery[key] = copy(key, domain: "com.apple.mobile.battery")
@@ -283,11 +408,7 @@ enum MobileDeviceBackend {
                                                         deadline: diagDeadline, progress: progress)
         }
         guard !progress.isCancelled else { return .failure(.timedOut) }
-        guard let decoded = DeviceDecoder.decode(product: product, battery: battery,
-                                                 diagnostics: diagnostics, ordinal: ordinal) else {
-            return product.isEmpty ? .failure(.unavailable) : .unsupported
-        }
-        return .device(decoded)
+        return .values(product: product, battery: battery, diagnostics: diagnostics)
     }
 
     private static func result(_ status: DeviceReadStatus, _ library: MobileDeviceLibrary,

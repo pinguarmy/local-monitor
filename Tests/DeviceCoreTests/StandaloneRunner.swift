@@ -1,4 +1,4 @@
-// Compile alongside both test files with -D DEVICE_STANDALONE -parse-as-library.
+// Compile alongside every test file in this directory with -D DEVICE_STANDALONE -parse-as-library.
 #if DEVICE_STANDALONE
 import Foundation
 import Darwin
@@ -69,23 +69,26 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("scan policy without device", reader.testScanPolicyWithoutDeviceWaitsUntilHardEnd),
             ("scan policy quiet period", reader.testScanPolicyStopsAfterQuietPeriodWithDevice),
             ("transport skips only Wi-Fi", reader.testTransportPolicySkipsOnlyWiFi),
-            ("interface type symbol optional", reader.testInterfaceTypeSymbolIsOptional)
+            ("interface type symbol optional", reader.testInterfaceTypeSymbolIsOptional),
+            ("gate quarantine from outside a read", reader.testGateQuarantineFromOutsideARead),
+        ]
+        let asyncTests: [(String, () async -> Void)] = [
+            ("deadline and reentry", reader.testDeadlineDoesNotAccumulateNativeWork),
+            ("success and quarantine", reader.testSuccessfulReadAndQuarantinedGate),
+            ("gate refusal reasons", reader.testGateRefusalReasonsInSnapshots),
+            ("read timeout is cancellable", reader.testReadTimeoutIsCancellable),
         ]
         for (name, test) in tests {
             let before = failures
             do { try test() } catch { failures += 1; print("FAIL \(name): \(error)") }
             print("\(before == failures ? "PASS" : "FAIL") \(name)")
         }
-        var before = failures
-        await reader.testDeadlineDoesNotAccumulateNativeWork()
-        print("\(before == failures ? "PASS" : "FAIL") deadline and reentry")
-        before = failures
-        await reader.testSuccessfulReadAndQuarantinedGate()
-        print("\(before == failures ? "PASS" : "FAIL") success and quarantine")
-        before = failures
-        await reader.testGateRefusalReasonsInSnapshots()
-        print("\(before == failures ? "PASS" : "FAIL") gate refusal reasons")
-        print("\(tests.count + 3) test cases, \(assertions) assertions, \(failures) failures")
+        for (name, test) in asyncTests {
+            let before = failures
+            await test()
+            print("\(before == failures ? "PASS" : "FAIL") \(name)")
+        }
+        print("\(tests.count + asyncTests.count) test cases, \(assertions) assertions, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
 }

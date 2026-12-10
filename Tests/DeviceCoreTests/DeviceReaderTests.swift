@@ -128,6 +128,73 @@ final class DeviceReaderTests: XCTestCase {
         if let held { busyGate.release(held) }
     }
 
+    /// The deadline of a read is withdrawn when the read answers first: it never fires, so a
+    /// finished read costs no wake-up later and its progress is never cancelled afterwards.
+    func testReadTimeoutIsCancellable() async {
+        let fired = LockedCounter()
+        let withdrawn = DeviceReadTimeout(after: 0.05) { fired.increment() }
+        XCTAssertTrue(withdrawn.isPending)
+        withdrawn.cancel()
+        withdrawn.cancel()
+        XCTAssertFalse(withdrawn.isPending)
+        let kept = DeviceReadTimeout(after: 0.05) { fired.increment() }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(fired.value, 1)
+        XCTAssertFalse(kept.isPending)
+        kept.cancel()
+        XCTAssertEqual(fired.value, 1)
+
+        let seen = ProgressBox()
+        let reader = DeviceReader(gate: DeviceReadGate()) { _, progress in
+            seen.set(progress)
+            return DeviceSnapshot(status: .noDevice, frameworkLoaded: true, message: "fixture")
+        }
+        let quick = await reader.read(timeout: 0.1)
+        XCTAssertEqual(quick.status, .noDevice)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(seen.value?.isCancelled, false)
+
+        // When the deadline does win, the read is told to stop and the caller is answered once.
+        let release = DispatchSemaphore(value: 0)
+        let slowReader = DeviceReader(gate: DeviceReadGate()) { _, progress in
+            seen.set(progress)
+            _ = release.wait(timeout: .now() + 2)
+            return DeviceSnapshot(status: .noDevice, message: "fixture")
+        }
+        let late = await slowReader.read(timeout: 0.05)
+        XCTAssertEqual(late.status, .timedOut)
+        XCTAssertEqual(seen.value?.isCancelled, true)
+        release.signal()
+        XCTAssertEqual(GatedDeviceRead.clamp(.infinity), 5)
+        XCTAssertEqual(GatedDeviceRead.clamp(0), 0.05)
+        XCTAssertEqual(GatedDeviceRead.clamp(60), 15)
+    }
+
+    /// A quarantine from outside a read (the monitor's notification thread) closes the gate for
+    /// good and asks a running read to stop.
+    func testGateQuarantineFromOutsideARead() {
+        let gate = DeviceReadGate()
+        XCTAssertFalse(gate.isQuarantined)
+        let running = gate.acquire()
+        XCTAssertNotNil(running)
+        gate.quarantine()
+        XCTAssertTrue(gate.isQuarantined)
+        XCTAssertEqual(running?.isCancelled, true)
+        var refused = false
+        if case .quarantined = gate.attempt() { refused = true }
+        XCTAssertTrue(refused)
+        if let running { gate.release(running) }
+        XCTAssertNil(gate.acquire())
+        XCTAssertTrue(gate.isQuarantined)
+        // The older path, a read that quarantines itself, is reported the same way.
+        let other = DeviceReadGate()
+        let progress = other.acquire()
+        progress?.quarantine()
+        XCTAssertTrue(other.isQuarantined)
+        if let progress { other.release(progress) }
+        XCTAssertTrue(other.isQuarantined)
+    }
+
     /// No device seen: wait until the hard end, exactly as before the early-stop change.
     func testScanPolicyWithoutDeviceWaitsUntilHardEnd() {
         XCTAssertTrue(DeviceScanPolicy.shouldKeepWaiting(now: 10.0, scanStart: 10.0, hardEnd: 11.5,
@@ -194,6 +261,13 @@ final class DeviceReaderTests: XCTestCase {
         })
         XCTAssertFalse(onlyTransport.ready)
     }
+}
+
+private final class ProgressBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var progress: DeviceReadProgress?
+    var value: DeviceReadProgress? { lock.lock(); defer { lock.unlock() }; return progress }
+    func set(_ progress: DeviceReadProgress) { lock.lock(); self.progress = progress; lock.unlock() }
 }
 
 private final class LockedCounter: @unchecked Sendable {
