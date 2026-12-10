@@ -7,7 +7,7 @@ Local Monitor reads system counters and battery information locally. It does not
 - Mac power, battery, power adapter wattage and, where the battery driver publishes it, the whole Mac's power.
 - CPU (total and per core), GPU, memory composition and paging, disk capacity and read/write counters, network counters per interface.
 - Volume names of the startup disk and mounted local volumes. These are names you or a disk image chose.
-- The chip name, core counts, memory size and macOS version (the panel's header and its copy action). The CLI's `--host` section adds the model identifier, macOS build, kernel release and boot time.
+- The chip name, core counts, memory size, macOS version and build, and the model identifier (for example Mac14,2), shown in the panel's header and included in its copy action. The CLI's `--host` section adds the kernel release and boot time.
 - Wi-Fi link quality: signal and noise, transmit rate, channel, band, width and mode. The network name (SSID), BSSID and all addresses are never read, so the app needs no Location permission.
 - The current user's running processes: their names, the app each belongs to, memory footprint, CPU time, energy and disk counters, read with public libproc calls only while the Memory tab or the System tab's top lines are visible. Executable paths are reduced to names inside the reader; paths, arguments and environment are never read or shown. Processes of other users are only counted.
 - Temperatures of the processor, SSD and battery from the system's temperature sensors (experimental). Only temperature sensors are matched; no keyboard, pointer or other input events are read.
