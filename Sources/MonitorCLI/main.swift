@@ -46,6 +46,13 @@ private let sections: [Section] = [
             return SectionResult(value: snapshot, exitStatus: snapshot.availability == .unknown ? 3 : nil)
         })
     },
+    Section(flag: "--accessories", key: "accessories", help: """
+        --accessories: batteries of wireless accessories (earbuds and their case, keyboard,
+                   mouse, trackpad): kind, charge and charging state. Names and identifiers
+                   are never read. Experimental: uses an undocumented system function.
+        """) { _ in
+        SectionReader(read: { SectionResult(value: AccessoryBatteryReader().read()) })
+    },
     Section(flag: "--system", key: "system", help: """
         --system: CPU (with per-core usage), GPU, memory, disks, disk I/O and network.
         """) { _ in
