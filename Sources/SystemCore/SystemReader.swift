@@ -1,6 +1,32 @@
 import Foundation
 import Darwin
 
+/// Which parts of a `SystemSnapshot` one `SystemReader.read(parts:)` reads. A part that is
+/// not read is nil in the snapshot (`disk` and `volumes` for `.volumes`) and leaves its
+/// baseline alone, so the next read that includes it measures from the last time it was read.
+public struct SystemReadParts: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// Total and per-core CPU ticks and the load averages.
+    public static let cpu = SystemReadParts(rawValue: 1 << 0)
+    /// The accelerator's statistics property (about 20-45 µs on an M2).
+    public static let gpu = SystemReadParts(rawValue: 1 << 1)
+    /// Mach memory statistics, swap and pressure.
+    public static let memory = SystemReadParts(rawValue: 1 << 2)
+    /// statfs of the root volume and the mounted local volumes (cached for 10 s).
+    public static let volumes = SystemReadParts(rawValue: 1 << 3)
+    /// The block storage drivers' byte counters.
+    public static let diskIO = SystemReadParts(rawValue: 1 << 4)
+    /// The counted interfaces' byte counters.
+    public static let network = SystemReadParts(rawValue: 1 << 5)
+
+    public static let all: SystemReadParts = [.cpu, .gpu, .memory, .volumes, .diskIO, .network]
+    /// What a recorder reads while nothing is on screen: counters and statistics only, each
+    /// a few kernel or registry calls. Volume capacity feeds no chart and is left out.
+    public static let background: SystemReadParts = [.cpu, .gpu, .memory, .diskIO, .network]
+}
+
 /// A synchronous, read-only collector. Own one instance on the parent's serial sampling queue.
 /// There is no timer, background work, shell command or hardware write, and this reader
 /// enumerates no processes (the separate `ProcessReader` does, only when it is used).
@@ -18,6 +44,11 @@ public final class SystemReader {
     /// Disk capacity changes slowly and listing volumes is the dearest part of a sample, so
     /// `disk` and `volumes` are refreshed at most this often, in seconds, and reused in between.
     public static let volumeRefreshInterval: TimeInterval = 10
+
+    /// Reads without `.volumes` look for attached or removed drives this often, in seconds;
+    /// a full read does it on every volume refresh. A drive that disappears is noticed on the
+    /// next read either way.
+    public static let backgroundDriveRefreshInterval: TimeInterval = 60
 
     /// Method notes that apply to every sample. Built once; every snapshot shares this array.
     public static let limitations: [String] = [
@@ -42,6 +73,7 @@ public final class SystemReader {
     private var memoryBaseline: (uptime: Double, counters: VMActivityCounters)?
     private var diskIOBaseline: DiskIOBaseline?
     private var volumeCache: (uptime: Double, root: DiskStats?, volumes: [VolumeStats]?)?
+    private var drivesRefreshedAt: Double?
 
     public init() {
         host = mach_host_self()
@@ -64,15 +96,30 @@ public final class SystemReader {
     }
 
     public func read() -> SystemSnapshot {
+        read(parts: .all)
+    }
+
+    /// Reads only `parts`; the others are nil in the snapshot and keep their baselines.
+    public func read(parts: SystemReadParts) -> SystemSnapshot {
         let timestamp = Date()
         let process = ProcessInfo.processInfo
         let uptime = process.systemUptime
-        let cpu = readCPU(uptime: uptime)
-        let gpu = gpuReader.read(uptime: uptime)
-        let memory = readMemory(uptime: uptime)
-        let storage = readVolumes(uptime: uptime)
-        let diskIO = readDiskIO(uptime: uptime)
-        let network = readNetwork(uptime: uptime)
+        let cpu = parts.contains(.cpu) ? readCPU(uptime: uptime) : nil
+        let gpu = parts.contains(.gpu) ? gpuReader.read(uptime: uptime) : nil
+        let memory = parts.contains(.memory) ? readMemory(uptime: uptime) : nil
+        let storage: (root: DiskStats?, volumes: [VolumeStats]?) = parts.contains(.volumes) ? readVolumes(uptime: uptime) : (nil, nil)
+        if !parts.contains(.volumes), parts.contains(.diskIO) {
+            // The first read resolves the drives by itself; from then on they are looked for
+            // again now and then.
+            if drivesRefreshedAt == nil {
+                drivesRefreshedAt = uptime
+            } else if Self.refreshesDrives(now: uptime, lastRefresh: drivesRefreshedAt) {
+                drivesRefreshedAt = uptime
+                diskIOReader.invalidate()
+            }
+        }
+        let diskIO = parts.contains(.diskIO) ? readDiskIO(uptime: uptime) : nil
+        let network = parts.contains(.network) ? readNetwork(uptime: uptime) : nil
         // The continuous clock keeps counting while the Mac sleeps; systemUptime does not.
         let sinceBoot = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
         return SystemSnapshot(timestamp: timestamp, cpu: cpu, gpu: gpu, memory: memory, disk: storage.root, network: network,
@@ -122,7 +169,15 @@ public final class SystemReader {
         volumeCache = (uptime, root, volumes)
         // A drive may have been attached or removed since the last look.
         diskIOReader.invalidate()
+        drivesRefreshedAt = uptime
         return (root, volumes)
+    }
+
+    /// Whether a read without volumes looks for drives again: never looked (nil), or
+    /// `backgroundDriveRefreshInterval` since the last look, or a clock that went backwards.
+    static func refreshesDrives(now: Double, lastRefresh: Double?) -> Bool {
+        guard let lastRefresh else { return false }
+        return !(now >= lastRefresh) || now - lastRefresh >= backgroundDriveRefreshInterval
     }
 
     private func readDiskIO(uptime: Double) -> DiskIOStats? {

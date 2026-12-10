@@ -122,4 +122,23 @@ final class NarrowReaderTests: XCTestCase {
         XCTAssertNil(sampler.baseline)
         requireSendable(none)
     }
+
+    /// The background recorder reads `SystemReadParts.background`: every counter it charts,
+    /// never the volume list, and it looks for new drives only now and then.
+    func testBackgroundPartsLeaveOutVolumesAndLookForDrivesSlowly() {
+        let background = SystemReadParts.background
+        XCTAssertTrue(background.isSubset(of: .all))
+        XCTAssertFalse(background.contains(.volumes))
+        XCTAssertTrue(background.contains(.cpu) && background.contains(.memory) && background.contains(.network)
+                      && background.contains(.diskIO) && background.contains(.gpu))
+        XCTAssertEqual(SystemReadParts.all.subtracting(background), .volumes)
+        requireSendable(background)
+        let every = SystemReader.backgroundDriveRefreshInterval
+        XCTAssertEqual(every, 60, accuracy: 0)
+        XCTAssertFalse(SystemReader.refreshesDrives(now: 100, lastRefresh: nil))
+        XCTAssertFalse(SystemReader.refreshesDrives(now: 100 + every - 1, lastRefresh: 100))
+        XCTAssertTrue(SystemReader.refreshesDrives(now: 100 + every, lastRefresh: 100))
+        XCTAssertTrue(SystemReader.refreshesDrives(now: 50, lastRefresh: 100))
+        XCTAssertTrue(SystemReader.refreshesDrives(now: .nan, lastRefresh: 100))
+    }
 }

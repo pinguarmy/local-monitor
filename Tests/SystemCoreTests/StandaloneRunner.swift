@@ -83,6 +83,7 @@ struct StandaloneRunner {
             ("per-core sampler wraps and failed reads", NarrowReaderTests().testPerCoreSamplerWrapsTicksAndDropsTheBaselineOnAFailedRead),
             ("per-core sample counts", NarrowReaderTests().testPerCoreSampleCarriesTheSamplersCounts),
             ("interface rate sampler rules", NarrowReaderTests().testInterfaceRateSamplerUsesThePerInterfaceRules),
+            ("background read parts", NarrowReaderTests().testBackgroundPartsLeaveOutVolumesAndLookForDrivesSlowly),
             ("host text sanitising", HostInfoTests().testTextKeepsDisplayStringsAndRejectsGarbage),
             ("host version and model tokens", HostInfoTests().testTokensAcceptOnlyCodeCharacters),
             ("host boot time", HostInfoTests().testBootDateRejectsZeroFutureAndMalformedValues),
