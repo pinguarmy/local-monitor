@@ -186,7 +186,7 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
 
     // Fine bars.
     let diskHalf = DSFineBar.metrics(.disk(width: 188))
-    check(diskHalf.segments.count == 47 && diskHalf.size == CGSize(width: 188, height: 6), "ds disk bar: 47 segments, 188 x 6")
+    check(diskHalf.segments.count == 47 && diskHalf.size == CGSize(width: 187, height: 6), "ds disk bar: 47 segments on a 4 pt pitch, 187 x 6")
     check(DSFineBar.metrics(.disk(width: 388)).segments.count == 97, "ds full-width disk bar: 97 segments")
     check(DSFineBar.metrics(.disk(width: .nan)).segments.count == 0, "ds disk bar without a width")
     let deviceBar = DSFineBar.metrics(.deviceCharge)

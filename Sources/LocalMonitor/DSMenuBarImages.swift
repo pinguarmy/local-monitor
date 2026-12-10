@@ -353,7 +353,21 @@ struct DSMenuBarDualLine: Equatable, Sendable {
         return (label + labelGap + valueFieldWidth()).rounded(.up)
     }
 
-    var size: CGSize { CGSize(width: Self.width(labels: [cpuLabel, memoryLabel]), height: DSMenuBar.height) }
+    /// The Latin labels, drawn in every language on a 1x screen.
+    static let latinLabels = ["CPU", "MEM"]
+
+    /// The labels drawn at a backing `scale`: at 1x a Chinese label ("内存" at 7.5 pt) is a grey
+    /// smudge, so a screen under 1.5x gets the Latin ones; at 2x the language's own.
+    static func drawnLabels(_ labels: [String], scale: CGFloat) -> [String] {
+        scale.isFinite && scale < 1.5 ? latinLabels : labels
+    }
+
+    /// Wide enough for the language's labels and the Latin ones, so the item keeps one width
+    /// whichever screen draws it.
+    var size: CGSize {
+        CGSize(width: max(Self.width(labels: [cpuLabel, memoryLabel]), Self.width(labels: Self.latinLabels)),
+               height: DSMenuBar.height)
+    }
 
     /// The rows that are drawn, top to bottom: CPU then memory, each only with its reading.
     var rows: [Row] {
@@ -362,8 +376,10 @@ struct DSMenuBarDualLine: Equatable, Sendable {
 
     func draw(in context: CGContext) {
         let width = size.width
-        let font = DSMenuBar.labelFont(forLabels: [cpuLabel, memoryLabel])
-        let drawn = rows
+        let scale = abs(context.userSpaceToDeviceSpaceTransform.a)
+        let labels = Self.drawnLabels([cpuLabel, memoryLabel], scale: scale)
+        let font = DSMenuBar.labelFont(forLabels: labels)
+        let drawn = rows.map { Row(label: $0.label == cpuLabel ? labels[0] : labels[1], value: $0.value) }
         for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
             DSMenuBar.drawText(row.label, font: font, alpha: DSMenuBar.labelAlpha,
                                x: 0, baseline: baseline, anchor: .leading, in: context)

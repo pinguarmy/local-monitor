@@ -743,19 +743,19 @@ struct DSTopItem: Equatable, Identifiable {
 /// With `showsChevron` the line ends in a chevron: the page wraps it in a button to a tab.
 /// Without items nothing is drawn.
 ///
-/// Layout: after the key, three equal slots, one per consumer, whether or not it exists.
-/// In its slot an item is its name followed 6 pt later by its value, so a value always sits
-/// next to the name it belongs to (a fixed right-aligned value field left short values
-/// floating far from their names), and an item never moves when the one before it changes:
-/// each starts where its slot starts.
+/// Layout (`DSTopLineFlow`): after the key the items flow at 16 pt gaps, each its name
+/// followed 6 pt later by its value, so a value always sits next to the name it belongs to.
+/// When they do not fit, each keeps its natural width up to a fair share of the room and the
+/// width a short item leaves goes to the longer ones (`widths`): only the longest names are
+/// cut, never a value.
 struct DSTopLine: View, Equatable {
     let items: [DSTopItem]
     var showsChevron = false
     @DSTheme() private var palette
 
-    /// Consumers shown; a line always lays out this many slots.
+    /// Consumers shown at most.
     static let slots = 3
-    /// Space between two slots, and after the key.
+    /// Space between two items.
     static let slotGap: CGFloat = 16
     /// Space between the key and the first slot.
     static let keyGap: CGFloat = 12
@@ -769,34 +769,51 @@ struct DSTopLine: View, Equatable {
         items.prefix(slots).map { $0.spoken }.joined(separator: DSStrings.listSeparator)
     }
 
-    @ViewBuilder
-    private func slot(_ item: DSTopItem?) -> some View {
-        if let item {
-            HStack(alignment: .firstTextBaseline, spacing: Self.nameValueGap) {
-                DSType.text(item.name, .nameSmall, .ink1, in: palette)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                (DSType.text(item.number, .meta, .ink1, in: palette)
-                    + DSType.text(item.unit, .meta, .ink2, in: palette))
-                    .dsSingleLine()
-                    .layoutPriority(1)
-            }
-        } else {
-            Color.clear.frame(height: 1)
+    /// The widths of items whose natural widths are `natural` in `available` points with
+    /// `gap` between them. When they fit, each keeps its own width (the items flow). When they
+    /// do not, the narrowest are served first: each takes its natural width up to an equal
+    /// share of what is left, so the room a short item does not use goes to the longer ones
+    /// and only the longest are cut.
+    nonisolated static func widths(natural: [CGFloat], available: CGFloat, gap: CGFloat = 16) -> [CGFloat] {
+        guard !natural.isEmpty else { return [] }
+        let gaps = gap * CGFloat(natural.count - 1)
+        if natural.reduce(0, +) + gaps <= available { return natural }
+        var remaining = max(0, available - gaps)
+        var widths = natural
+        var left = natural.count
+        for index in natural.indices.sorted(by: { natural[$0] < natural[$1] }) {
+            let width = min(natural[index], remaining / CGFloat(left))
+            widths[index] = width
+            remaining -= width
+            left -= 1
+        }
+        return widths
+    }
+
+    private func item(_ item: DSTopItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Self.nameValueGap) {
+            DSType.text(item.name, .nameSmall, .ink1, in: palette)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            (DSType.text(item.number, .meta, .ink1, in: palette)
+                + DSType.text(item.unit, .meta, .ink2, in: palette))
+                .dsSingleLine()
+                .layoutPriority(1)
         }
     }
 
     var body: some View {
         if !items.isEmpty {
             let shown = Array(items.prefix(Self.slots))
-            HStack(alignment: .firstTextBaseline, spacing: Self.slotGap) {
+            HStack(alignment: .firstTextBaseline, spacing: Self.keyGap) {
                 DSType.text(DSStrings.top, .tileLabel, .ink3, in: palette)
                     .dsSingleLine()
-                    .padding(.trailing, Self.keyGap - Self.slotGap)
-                ForEach(0..<Self.slots, id: \.self) { index in
-                    slot(index < shown.count ? shown[index] : nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                DSTopLineFlow(gap: Self.slotGap) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, entry in
+                        item(entry)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.trailing, showsChevron ? Self.chevronRoom : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -806,6 +823,48 @@ struct DSTopLine: View, Equatable {
             }
             .dsInstrument(label: DSStrings.top, value: Self.spoken(items))
         }
+    }
+}
+
+/// The items of a "Top" line, side by side at `gap`, widths from `DSTopLine.widths`, on one
+/// first baseline.
+struct DSTopLineFlow: Layout {
+    let gap: CGFloat
+
+    private func natural(_ subviews: Subviews) -> [CGFloat] {
+        subviews.map { $0.sizeThatFits(.unspecified).width }
+    }
+
+    private func baseline(_ subview: LayoutSubview, width: CGFloat) -> CGFloat {
+        subview.dimensions(in: ProposedViewSize(width: width, height: nil))[VerticalAlignment.firstTextBaseline]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = natural(subviews)
+        let flow = natural.reduce(0, +) + gap * CGFloat(max(0, natural.count - 1))
+        let width = proposal.width.map { min($0, flow) } ?? flow
+        let widths = DSTopLine.widths(natural: natural, available: width, gap: gap)
+        let height = zip(subviews, widths).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = DSTopLine.widths(natural: natural(subviews), available: bounds.width, gap: gap)
+        let baselines = zip(subviews, widths).map { baseline($0, width: $1) }
+        let top = baselines.max() ?? 0
+        var x = bounds.minX
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: x, y: bounds.minY + top - baselines[index]), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: widths[index], height: nil))
+            x += widths[index] + gap
+        }
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .firstTextBaseline || guide == .lastTextBaseline else { return nil }
+        let widths = DSTopLine.widths(natural: natural(subviews), available: bounds.width, gap: gap)
+        return zip(subviews, widths).map { baseline($0, width: $1) }.max().map { bounds.minY + $0 }
     }
 }
 

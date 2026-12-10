@@ -595,8 +595,12 @@ struct DSFineBar: View, Equatable {
     static func metrics(_ style: Style) -> Metrics {
         switch style {
         case .disk(let width):
+            // An exact 4 pt pitch (3 pt cells, 1 pt gaps): every cell edge lands on a pixel at
+            // 1x too. The bar is count × 4 − 1 wide (187 pt of a 188 pt column) and the point
+            // left over stays empty at the trailing end.
             let usable = max(0, width.isFinite ? width : 0)
-            return Metrics(segments: DSSegments(count: DSSegments.fineCount(width: usable), gap: 1, width: usable),
+            let count = DSSegments.fineCount(width: usable)
+            return Metrics(segments: DSSegments(count: count, gap: 1, width: count > 0 ? CGFloat(count) * 4 - 1 : 0),
                            height: 6, radius: 0.75, scaleHeight: 0)
         case .deviceCharge:
             return Metrics(segments: DSSegments(count: 50, gap: 1.5, width: DSGrid.column),
@@ -870,19 +874,35 @@ struct DSMiniGauge: View, Equatable {
 /// An accessory row: the kind of device on the left, its gauges on the right, 22 pt high.
 /// The name is the device kind ("AirPods", "Keyboard"), never a user-assigned name.
 /// Without gauges nothing is drawn.
+///
+/// The gauges sit 14 pt apart, right-aligned on the column's edge; the name takes the rest
+/// with at least `nameGap` before the first gauge (the gauges' spacing does not apply around
+/// the name, which left "Headphones" 20 pt short beside three keyed gauges).
 struct DSAccessoryRow: View, Equatable {
     let name: String
     let gauges: [DSGaugeReading]
     @DSTheme() private var palette
 
+    static let gaugeSpacing: CGFloat = 14
+    static let nameGap: CGFloat = 8
+
+    /// Width left for the name beside `gauges` in a column `width` wide.
+    static func nameRoom(gauges: [DSGaugeReading], width: CGFloat = DSGrid.column) -> CGFloat {
+        let gaugeWidths = gauges.map { DSMiniGauge.width(hasKey: $0.key != nil) }.reduce(0, +)
+        return width - nameGap - gaugeWidths - gaugeSpacing * CGFloat(max(0, gauges.count - 1))
+    }
+
     var body: some View {
         if !gauges.isEmpty {
-            HStack(alignment: .center, spacing: 14) {
+            HStack(alignment: .center, spacing: 0) {
                 DSType.text(name, .name, .ink1, in: palette)
                     .lineLimit(1)
-                Spacer(minLength: 0)
-                ForEach(Array(gauges.enumerated()), id: \.offset) { _, gauge in
-                    DSMiniGauge(percent: gauge.percent, key: gauge.key)
+                    .layoutPriority(1)
+                Spacer(minLength: Self.nameGap)
+                HStack(alignment: .center, spacing: Self.gaugeSpacing) {
+                    ForEach(Array(gauges.enumerated()), id: \.offset) { _, gauge in
+                        DSMiniGauge(percent: gauge.percent, key: gauge.key)
+                    }
                 }
             }
             .frame(height: 22)
