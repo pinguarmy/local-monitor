@@ -6,10 +6,23 @@ import DeviceCore
 
 /// The contained non-Sendable reader is touched only by its owning serial queue.
 private final class SerialSystemReader: @unchecked Sendable {
-    /// Created by the first read, on the sampling queue. `SystemReader.init` asks Metal for the
+    /// Replaces the system reader in tests; called on the sampling queue.
+    private let injected: (() -> SystemSnapshot)?
+    /// Created by the first use, on the sampling queue. `SystemReader.init` asks Metal for the
     /// default device, which is too slow for the main thread at launch and is never needed by
     /// a user who does not open the System tab.
-    private(set) lazy var value = SystemReader()
+    private lazy var system = SystemReader()
+
+    init(read: (() -> SystemSnapshot)?) { injected = read }
+
+    func read() -> SystemSnapshot {
+        if let injected { return injected() }
+        return system.read()
+    }
+
+    func resetBaselines() {
+        if injected == nil { system.resetBaselines() }
+    }
 }
 
 /// Panel lifecycle: which tab is shown and the timers that feed it. Each timer runs only while
@@ -36,10 +49,19 @@ final class MonitorModel: ObservableObject {
     /// Refreshed by the battery timer; set by AppDelegate. Nil in previews, so they never read.
     weak var battery: BatteryModel?
     private let queue = DispatchQueue(label: "local.monitor.system", qos: .utility)
-    private let reader = SerialSystemReader()
+    private let reader: SerialSystemReader
     private let deviceReader = DeviceReader()
     private var timer: Timer?
-    private var warmUpTimer: Timer?
+    /// The current sampling interval; nil while the System tab is not sampled.
+    private var systemInterval: TimeInterval?
+    /// One-shot timers of the current sampling session: its early reads.
+    private var earlyTimers: [Timer] = []
+    /// A requested read that is waiting for `SamplingPolicy.minimumDeltaWindow` to pass.
+    private var spacingTimer: Timer?
+    /// When the latest read of the current session returned (system uptime, taken on the
+    /// sampling queue). Nil from a baseline reset until the session's first read is back:
+    /// that read has nothing to keep a distance from.
+    private var lastReadAt: TimeInterval?
     private var batteryTimer: Timer?
     private var deviceTimer: Timer?
     private var panelVisible = false
@@ -53,7 +75,10 @@ final class MonitorModel: ObservableObject {
     private(set) var deviceReadCount = 0
 
     /// `initialSystem` and `initialDevices` seed preview renders without starting any reads.
-    init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil) {
+    /// `systemRead` replaces the system reader in tests; it is called on the sampling queue.
+    init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil,
+         systemRead: (() -> SystemSnapshot)? = nil) {
+        reader = SerialSystemReader(read: systemRead)
         systemStore = SystemStore(initialSnapshot: initialSystem)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
     }
@@ -92,11 +117,12 @@ final class MonitorModel: ObservableObject {
     private func configureSystemSampling() {
         timer?.invalidate()
         timer = nil
-        warmUpTimer?.invalidate()
-        warmUpTimer = nil
+        cancelOneShotReads()
         generation += 1
+        lastReadAt = nil
         let interval = SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page,
             isSleeping: sleeping, lowPower: lowPower)
+        systemInterval = interval
         systemStore.setSampling(interval != nil)
         guard let interval else {
             refreshPending = false
@@ -105,26 +131,49 @@ final class MonitorModel: ObservableObject {
         // Enqueued before the next read. A read already in flight finishes first on the same
         // serial queue; its result carries the old generation and is discarded. The first
         // snapshot after the reset has no CPU usage or network rates of its own; the store
-        // shows the previous ones until the warm-up sample arrives.
-        queue.async { [reader] in reader.value.resetBaselines() }
+        // shows the previous ones until the first early read arrives. The early reads are
+        // scheduled when that first snapshot is back (`scheduleEarlyReads`), not here.
+        queue.async { [reader] in reader.resetBaselines() }
         refreshSystem()
-        let requestGeneration = generation
-        if let delay = SamplingPolicy.warmUpDelay(interval: interval) {
-            let warmUp = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.generation == requestGeneration else { return }
-                    self.refreshSystem()
-                }
-            }
-            RunLoop.main.add(warmUp, forMode: .common)
-            warmUpTimer = warmUp
-        }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.timerTick() }
         }
         timer.tolerance = SamplingPolicy.tolerance(interval: interval)
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    private func cancelOneShotReads() {
+        earlyTimers.forEach { $0.invalidate() }
+        earlyTimers = []
+        spacingTimer?.invalidate()
+        spacingTimer = nil
+    }
+
+    /// A one-shot timer on the main run loop whose action runs only in the sampling session
+    /// that scheduled it.
+    private func oneShotRead(after delay: TimeInterval, _ action: @escaping @MainActor (MonitorModel) -> Void) -> Timer {
+        let sessionGeneration = generation
+        let timer = Timer(timeInterval: max(0, delay), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == sessionGeneration else { return }
+                action(self)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    /// The early reads of a session (`SamplingPolicy.earlyReadDelays`), counted from the moment
+    /// its first read returned on the sampling queue. Counting from the start of sampling
+    /// instead would let a slow first read (the very first one also creates the reader, and a
+    /// busy Mac can starve the utility queue) run back to back with the warm-up read, whose CPU
+    /// percentage and network rates would then be measured over a few milliseconds.
+    private func scheduleEarlyReads(firstReadAt: TimeInterval) {
+        let now = ProcessInfo.processInfo.systemUptime
+        earlyTimers = SamplingPolicy.earlyReadDelays(interval: systemInterval).map { delay in
+            oneShotRead(after: firstReadAt + delay - now) { $0.timerTick() }
+        }
     }
 
     /// The timer only asks for a refresh; `BatteryModel` reads on its own queue.
@@ -157,32 +206,57 @@ final class MonitorModel: ObservableObject {
         deviceTimer = timer
     }
 
-    /// Regular ticks skip while a read is still running instead of queueing a back-to-back read.
+    /// Regular ticks and early reads skip while a read is still running instead of queueing a
+    /// back-to-back read.
     private func timerTick() {
         guard !inFlight else { return }
         refreshSystem()
     }
 
-    /// Manual refresh, sampling (re)start and the warm-up sample. If a read is in flight, the
-    /// request is remembered and issued when that read returns, so a restart always produces a
-    /// prompt sample of the new generation without ever running two reads concurrently.
+    /// Manual refresh, sampling (re)start and every timer. Two rules hold for all of them:
+    /// reads never overlap, and a read is never taken sooner than
+    /// `SamplingPolicy.minimumDeltaWindow` after the previous one of the same session, because
+    /// its CPU usage and network rates are measured over exactly that gap.
+    ///
+    /// If a read is in flight, the request is remembered and issued when that read returns, so
+    /// a restart always produces a prompt sample of the new generation. A request that comes
+    /// too soon after a read is issued when the window has passed; further requests in the
+    /// meantime are folded into that one read.
     func refreshSystem() {
         guard panelVisible, page == .system, !sleeping else { return }
         guard !inFlight else {
             refreshPending = true
             return
         }
+        let sinceLastRead = lastReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let wait = SamplingPolicy.delayBeforeRead(sinceLastRead: sinceLastRead)
+        guard wait <= 0 else {
+            if spacingTimer == nil {
+                spacingTimer = oneShotRead(after: wait) { model in
+                    model.spacingTimer = nil
+                    model.refreshSystem()
+                }
+            }
+            return
+        }
         refreshPending = false
+        // This read also serves a request that was still waiting for the window.
+        spacingTimer?.invalidate()
+        spacingTimer = nil
         inFlight = true
         let requestGeneration = generation
         queue.async { [reader, weak self] in
-            let sample = reader.value.read()
+            let sample = reader.read()
+            let returnedAt = ProcessInfo.processInfo.systemUptime
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlight = false
                 self.systemReadCount += 1
                 if self.generation == requestGeneration, self.isSampling {
+                    let isFirstOfSession = self.lastReadAt == nil
+                    self.lastReadAt = returnedAt
                     self.systemStore.publish(sample)
+                    if isFirstOfSession { self.scheduleEarlyReads(firstReadAt: returnedAt) }
                 }
                 if self.refreshPending {
                     self.refreshPending = false

@@ -8,7 +8,7 @@ private struct LoadSamplingPlan: Sendable {
     let metric: MenuBarMetric
     /// Nil stops sampling.
     let interval: TimeInterval?
-    /// Forget the CPU baseline before the first read (and take the warm-up read after it).
+    /// Forget the CPU baseline before the first read (and take the early reads after it).
     let resetsBaseline: Bool
 }
 
@@ -20,7 +20,8 @@ private final class LoadSamplingEngine: @unchecked Sendable {
     private let read: () -> SystemLoadSample
     private let resetBaseline: () -> Void
     private var timer: DispatchSourceTimer?
-    private var warmUp: DispatchWorkItem?
+    /// The early reads of the current plan that have not run yet.
+    private var earlyReads: [DispatchWorkItem] = []
     private var plan = LoadSamplingPlan(generation: 0, metric: .iconOnly, interval: nil, resetsBaseline: false)
     /// False until the current plan has delivered its first read.
     private var hasDelivered = false
@@ -53,21 +54,24 @@ private final class LoadSamplingEngine: @unchecked Sendable {
         queue.async { [self] in
             timer?.cancel()
             timer = nil
-            warmUp?.cancel()
-            warmUp = nil
+            earlyReads.forEach { $0.cancel() }
+            earlyReads = []
             self.plan = plan
             hasDelivered = false
             guard let interval = plan.interval else { return }
+            if plan.resetsBaseline { resetBaseline() }
+            readOnce(generation: plan.generation)
             if plan.resetsBaseline {
-                resetBaseline()
-                // A CPU percentage needs two reads; take the second one early.
-                if let delay = SamplingPolicy.warmUpDelay(interval: interval) {
+                // A CPU percentage needs two reads. The second is taken early, and a third
+                // replaces its number, which mostly measures the app's own launch
+                // (`SamplingPolicy.earlyReadDelays`). Both are counted from the first read,
+                // on the reader's own queue, so they can never run back to back with it.
+                earlyReads = SamplingPolicy.earlyReadDelays(interval: interval).map { delay in
                     let work = DispatchWorkItem { [weak self] in self?.readOnce(generation: plan.generation) }
-                    warmUp = work
                     queue.asyncAfter(deadline: .now() + delay, execute: work)
+                    return work
                 }
             }
-            readOnce(generation: plan.generation)
             let source = DispatchSource.makeTimerSource(queue: queue)
             // The leeway lets macOS coalesce this wake-up with others; see `SamplingPolicy.tolerance`.
             source.schedule(deadline: .now() + interval, repeating: interval,

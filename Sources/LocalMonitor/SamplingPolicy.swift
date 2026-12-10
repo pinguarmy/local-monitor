@@ -13,17 +13,47 @@ enum SamplingPolicy {
         return lowPower ? 5 : 2
     }
 
-    /// CPU usage and network rates need two samples. When sampling (re)starts, one extra
-    /// sample is taken this long after the first so real values appear quickly; the regular
-    /// interval continues unchanged. A quarter of a second is long enough to mean something:
-    /// the kernel counts CPU time in 10 ms ticks per core, so even a two-core Mac accumulates
-    /// about 50 ticks in that window. Until it arrives the System tab keeps showing the
-    /// previous session's values (`SnapshotContinuity`) and the menu bar its placeholder.
-    /// Nil when there is no timer or the interval is already that short.
+    /// The shortest window a CPU percentage or a network rate is measured over. A quarter of a
+    /// second is long enough to mean something: the kernel counts CPU time in 10 ms ticks per
+    /// core, so even a two-core Mac accumulates about 50 ticks in that window. Two reads a few
+    /// milliseconds apart would give no percentage at all, or one quantized to a handful of
+    /// ticks, and network rates over a few milliseconds are noise.
+    static let minimumDeltaWindow: TimeInterval = 0.25
+
+    /// When the second early read of a sampling session is taken, counted from the first read.
+    static let settledReadDelay: TimeInterval = 1
+
+    /// CPU usage and network rates need two samples. When sampling (re)starts after a baseline
+    /// reset, extra reads are taken this long after the first read of the session; the regular
+    /// interval continues unchanged.
+    ///
+    /// The first comes after `minimumDeltaWindow`, so real values appear quickly. Until it
+    /// arrives the System tab keeps showing the previous session's values
+    /// (`SnapshotContinuity`) and the menu bar its placeholder. But its window starts at
+    /// launch, or at the click that opens the panel, so it mostly measures this app's own
+    /// burst: on an M2 at 1 to 2 % load the menu bar showed 16 to 27 % from it. The second, at
+    /// `settledReadDelay`, replaces that number with one measured over the 0.75 s after the
+    /// burst. Without it the inflated value would stay until the first regular tick (1.75 s
+    /// later on the System tab, 2.75 s in the menu bar, twice that in Low Power Mode).
+    ///
+    /// Only delays shorter than the interval are returned; empty when there is no timer.
+    static func earlyReadDelays(interval: TimeInterval?) -> [TimeInterval] {
+        guard let interval else { return [] }
+        return [minimumDeltaWindow, settledReadDelay].filter { $0 < interval }
+    }
+
+    /// The first early read: nil when there is no timer or the interval is already that short.
     static func warmUpDelay(interval: TimeInterval?) -> TimeInterval? {
-        guard let interval else { return nil }
-        let delay: TimeInterval = 0.25
-        return delay < interval ? delay : nil
+        earlyReadDelays(interval: interval).first
+    }
+
+    /// How long a read requested now has to wait so that it is taken at least
+    /// `minimumDeltaWindow` after the previous one. `elapsed` is the time since the previous
+    /// read of the same baseline returned; nil when there is none (the first read after a
+    /// baseline reset computes no deltas, so it never waits).
+    static func delayBeforeRead(sinceLastRead elapsed: TimeInterval?) -> TimeInterval {
+        guard let elapsed else { return 0 }
+        return max(0, minimumDeltaWindow - max(0, elapsed))
     }
 
     /// The Mac battery is re-read while the panel is visible on the Battery tab and the Mac is
