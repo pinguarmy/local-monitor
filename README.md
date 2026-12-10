@@ -2,7 +2,7 @@
 
 A lightweight macOS menu bar instrument: CPU per core, memory and what is using it, GPU, disks, network, the Mac's power flow and battery health, and battery information from USB-connected iPhones and iPads. Minimal, monospaced and read-only.
 
-[Download 0.4.0](https://github.com/pinguarmy/local-monitor/releases/tag/v0.4.0-beta) · [MIT License](LICENSE)
+[Download 0.5.0](https://github.com/pinguarmy/local-monitor/releases/tag/v0.5.0-beta) · [MIT License](LICENSE)
 
 ## Features
 
@@ -21,7 +21,7 @@ The interface is available in English and Simplified Chinese and follows the sys
 
 ## Install
 
-1. Download `LocalMonitor-v0.4.0-beta-macos-universal.zip` from the [0.4.0 release](https://github.com/pinguarmy/local-monitor/releases/tag/v0.4.0-beta). It runs natively on Apple Silicon and Intel Macs.
+1. Download `LocalMonitor-v0.5.0-beta-macos-universal.zip` from the [0.5.0 release](https://github.com/pinguarmy/local-monitor/releases/tag/v0.5.0-beta). It runs natively on Apple Silicon and Intel Macs.
 2. Extract it and drag `LocalMonitor.app` into Applications or `~/Applications`.
 3. Open the app and use its menu bar item.
 
@@ -52,7 +52,7 @@ A full Xcode environment also supports `swift build` and `swift test`. `LOCAL_MO
 
 ## Checks
 
-`scripts/ci-local.sh` is the project's CI. `static` runs anywhere, Linux included (privacy guard, script syntax, test registration); it is all that hosted CI runs. `full` runs on a Mac before a merge: every standalone test (also as x86_64 when Rosetta 2 is installed), the universal app, its launch, sampling and menu bar runs, and preview renders of every tab in both languages and appearances into `.build/previews`. `package` runs `swift test` where Xcode is installed.
+GitHub Actions builds and tests every push and pull request on macOS: the standalone tests (natively and as x86_64 under Rosetta 2), `swift test`, the universal app, its launch, sampling and menu bar runs, and preview renders of every tab, uploaded as an artifact. `scripts/ci-local.sh` runs the same checks on your own machine: `static` runs anywhere, Linux included (privacy guard, script syntax, test registration), `full` runs the Mac checks and writes previews to `.build/previews`, and `package` runs `swift test` where Xcode is installed.
 
 ## Command line
 
