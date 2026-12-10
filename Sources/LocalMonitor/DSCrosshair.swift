@@ -24,41 +24,28 @@ struct DSChartCrosshair: View {
     let hovered: Int?
     /// Called when the pointer moves to another sample, and with nil when it leaves.
     let onHover: (DSChartReading?) -> Void
-    @DSTheme() private var palette
 
     var body: some View {
-        let colors = palette
         let present = DSChartHover.present(series)
         let count = present.count
-        let chartLayout = layout
         let index: Int? = hovered.flatMap { $0 >= 0 && $0 < count && present[$0] ? $0 : nil }
-        let dots = markers
-        let top = lineTop
-        let bottom = lineBottom
-        Canvas { context, _ in
-            guard let index else { return }
-            let x = min(chartLayout.width - 0.5, DSSeriesLayout.crisp(chartLayout.x(index: index, count: count)))
-            context.dsLine(from: CGPoint(x: x, y: top), to: CGPoint(x: x, y: bottom), color: colors.color(.ink3))
-            for marker in dots where index < marker.count {
-                guard let y = marker[index] else { continue }
-                context.fill(Path(ellipseIn: CGRect(x: x - 2, y: y - 2, width: 4, height: 4)), with: .color(colors.color(.ink1)))
-            }
-        }
-        .frame(width: size.width, height: size.height)
-        .contentShape(Rectangle())
-        .onContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-                let next = DSChartHover.index(x: location.x, layout: layout, present: present)
-                if next != hovered {
-                    onHover(next.map { DSChartHover.reading(index: $0, series: series) })
+        DSCrosshairMark(layout: layout, count: count, index: index, markers: markers,
+                        lineTop: lineTop, lineBottom: lineBottom, size: size)
+            .equatable()
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: CoordinateSpace.local) { phase in
+                switch phase {
+                case .active(let location):
+                    let next = DSChartHover.index(x: location.x, layout: layout, present: present)
+                    if next != hovered {
+                        onHover(next.map { DSChartHover.reading(index: $0, series: series) })
+                    }
+                case .ended:
+                    if hovered != nil { onHover(nil) }
                 }
-            case .ended:
-                if hovered != nil { onHover(nil) }
             }
-        }
-        .transaction { $0.animation = nil }
-        .accessibilityHidden(true)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
     }
 
     /// The overlay for a `DSScopeTrace` with the same samples, scale, size and capacity.
@@ -117,5 +104,40 @@ struct DSChartCrosshair: View {
         }
         return DSChartCrosshair(layout: layout, series: [window], markers: markers, lineTop: G.top,
                                 lineBottom: G.bottom, size: G.size, hovered: hovered, onHover: onHover)
+    }
+}
+
+/// What the crosshair draws: the 1 pt line at one sample and a dot on every series that has a
+/// value there. It is a value of its own so that it is compared before it is redrawn: the
+/// overlay carries a closure and cannot be compared itself.
+struct DSCrosshairMark: View, Equatable {
+    let layout: DSSeriesLayout
+    /// Length of the window the index refers to.
+    let count: Int
+    /// The sample to mark; nil draws nothing.
+    let index: Int?
+    let markers: [[CGFloat?]]
+    let lineTop: CGFloat
+    let lineBottom: CGFloat
+    let size: CGSize
+    @DSTheme() private var palette
+
+    /// x of the line: the sample's position on whole pixels, kept inside the plot.
+    static func lineX(index: Int, count: Int, layout: DSSeriesLayout) -> CGFloat {
+        min(layout.width - 0.5, DSSeriesLayout.crisp(layout.x(index: index, count: count)))
+    }
+
+    var body: some View {
+        let colors = palette
+        Canvas { context, _ in
+            guard let index else { return }
+            let x = Self.lineX(index: index, count: count, layout: layout)
+            context.dsLine(from: CGPoint(x: x, y: lineTop), to: CGPoint(x: x, y: lineBottom), color: colors.color(.ink3))
+            for marker in markers where index < marker.count {
+                guard let y = marker[index] else { continue }
+                context.fill(Path(ellipseIn: CGRect(x: x - 2, y: y - 2, width: 4, height: 4)), with: .color(colors.color(.ink1)))
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 }

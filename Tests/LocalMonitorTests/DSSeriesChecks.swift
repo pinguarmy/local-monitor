@@ -116,6 +116,9 @@ func runDSSeriesChecks(_ check: (Bool, String) -> Void) {
     check(Hover.index(x: .nan, layout: five, present: holes) == nil, "ds hover ignores a NaN position")
     check(Hover.index(x: 10, layout: five, present: [Bool](repeating: true, count: 6)) == nil, "ds hover refuses a window larger than the capacity")
     check(Hover.present([[1, nil, 3], [nil, nil, 4]]) == [true, false, true] && Hover.present([]).isEmpty, "ds a sample exists if any series has it")
+    check(near(DSCrosshairMark.lineX(index: 0, count: 60, layout: layout), 0.5) && near(DSCrosshairMark.lineX(index: 59, count: 60, layout: layout), 275.5),
+          "ds crosshair line covers whole pixels and stays inside the plot")
+    check(near(DSCrosshairMark.lineX(index: 0, count: 34, layout: layout), DSSeriesLayout.crisp(layout.step * 26)), "ds crosshair line follows the right alignment")
     check(Hover.timeText(samplesAgo: 21, interval: 2) == "\u{2212}0:42" && Hover.timeText(samplesAgo: 0, interval: 2) == "\u{2212}0:00", "ds hover time text")
     check(Hover.timeText(samplesAgo: 59, interval: 2) == "\u{2212}1:58" && Hover.timeText(samplesAgo: 12, interval: 5) == "\u{2212}1:00", "ds hover time minutes")
     var cpu = [Double?](repeating: 20, count: 60)
