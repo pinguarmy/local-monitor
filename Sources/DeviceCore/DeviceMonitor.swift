@@ -10,8 +10,9 @@ import Foundation
 ///
 /// Nothing is polled. The app decides when to read: when `onChange` says the set of attached
 /// devices changed, when the user refreshes, and on its own slow timer for battery values.
-/// While subscribed and idle the monitor costs no CPU and no wake-ups (measured: about 40 µs of
-/// CPU per 10 s, zero idle wake-ups).
+/// While subscribed and idle the monitor costs no measurable CPU and no wake-ups (measured with
+/// no device attached: over 10 s the process used the same CPU time subscribed as stopped, to
+/// within 10 µs, with zero idle wake-ups).
 ///
 /// Same rules as the one-shot path: read-only, never pairs, never writes, no UDID, serial
 /// number, device name or pairing record is requested, Wi-Fi-only devices are skipped, nothing
