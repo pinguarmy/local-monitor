@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // The pieces of the per-app table as plain views over `DSProcessRow` values. Sorting,
@@ -81,6 +82,17 @@ struct DSProcessHeaderRow: View {
 
     static let chevronGap: CGFloat = 4
     static let chevronWidth: CGFloat = 9
+    /// Space kept between a sorted label and the end of the label before it ("PROC").
+    static let labelClearance: CGFloat = 6
+
+    /// How far the label + chevron group of a sorted column moves right past the column's
+    /// edge: none while the group fits the column with `labelClearance` before it (Memory,
+    /// and CPU % where its label is narrow), else just enough. The group stays together (4 pt
+    /// from label to chevron) and the chevron keeps well clear of the next label.
+    static func overhang(labelWidth: CGFloat, column: CGFloat) -> CGFloat {
+        guard labelWidth.isFinite else { return 0 }
+        return max(0, labelWidth + chevronGap + chevronWidth - (column - labelClearance))
+    }
 
     /// What VoiceOver adds to a sortable column's name.
     static func spokenState(_ key: DSProcessSortKey, sort: DSProcessSort) -> String {
@@ -89,9 +101,10 @@ struct DSProcessHeaderRow: View {
     }
 
     /// Label and chevron are right-aligned together to the column's trailing edge, so the
-    /// chevron sits next to the label it belongs to ("CPU %" + chevron is about 44 pt of the
-    /// 46 pt column). `chevronHangs` (off everywhere) keeps the older form, the chevron hung
-    /// past the column's edge; a hung chevron sat as close to the next label as to its own.
+    /// chevron sits next to the label it belongs to; where the group is wider than the column
+    /// allows ("CPU %" in its tracked capitals), it moves right only by the difference
+    /// (`overhang`). `chevronHangs` (off everywhere) keeps the older form, the whole chevron
+    /// hung past the column's edge, which sat as close to the next label as to its own.
     private func sortable(_ text: String, _ key: DSProcessSortKey, width: CGFloat, chevronHangs: Bool = false) -> some View {
         Button {
             onSort(key)
@@ -104,7 +117,9 @@ struct DSProcessHeaderRow: View {
                 }
             }
             .fixedSize()
-            .offset(x: chevronHangs && sort.key == key ? Self.chevronGap + Self.chevronWidth : 0)
+            .offset(x: sort.key != key ? 0
+                    : chevronHangs ? Self.chevronGap + Self.chevronWidth
+                    : Self.overhang(labelWidth: DSTextRole.tileLabel.style.width(of: text), column: width))
             .frame(width: width, height: 18, alignment: .trailing)
             .contentShape(Rectangle())
         }

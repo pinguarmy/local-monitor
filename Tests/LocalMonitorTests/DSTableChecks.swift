@@ -61,6 +61,23 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
     check(DSProcessHeaderRow.spokenState(.memory, sort: memoryDown) == "sorted, largest first"
           && DSProcessHeaderRow.spokenState(.memory, sort: memoryUp) == "sorted, smallest first"
           && DSProcessHeaderRow.spokenState(.cpu, sort: memoryDown) == "not sorted", "ds header states are spoken")
+    // A sorted label and its chevron stay together inside the column where they fit, and move
+    // right only as far as needed to keep 6 pt from the label before them.
+    typealias Header = DSProcessHeaderRow
+    check(Header.overhang(labelWidth: 27, column: 46) == 0 && Header.overhang(labelWidth: 35, column: 46) == 8
+          && Header.overhang(labelWidth: 45, column: 64) == 0 && Header.overhang(labelWidth: .nan, column: 46) == 0, "ds header chevron overhang")
+    for language in [AppLanguage.english, .simplifiedChinese] {
+        L10n.language = language
+        let style = DSTextRole.tileLabel.style
+        let cpu = style.width(of: DSStrings.columnCPU)
+        let memory = style.width(of: DSStrings.columnMemory)
+        let hang = Header.overhang(labelWidth: cpu, column: DSProcessColumns.cpu)
+        // Room left between the CPU chevron and the right-aligned Memory label.
+        let toMemory = DSProcessColumns.memory - memory - hang
+        check(cpu > 10 && toMemory >= 2 * Header.chevronGap, "ds the CPU chevron stays clear of the Memory label (\(language.rawValue): \(cpu) pt, \(toMemory) pt)")
+        check(Header.overhang(labelWidth: memory, column: DSProcessColumns.memory) == 0, "ds the Memory chevron fits its column (\(language.rawValue))")
+    }
+    L10n.language = .english
 
     // MARK: Expansion
 

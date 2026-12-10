@@ -198,3 +198,16 @@ enum DSMono {
         width(characters: text.count, size: size, weight: weight)
     }
 }
+
+extension DSTextStyle {
+    /// Advance width of a single line of `text` in this style (SF Pro or SF Mono at its size,
+    /// weight and tracking, in capitals where the style says so). For layout rules that must
+    /// know a label's width outside a Canvas, e.g. a header label and its sort chevron.
+    func width(of text: String) -> CGFloat {
+        let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: weight.nsWeight)
+                        : NSFont.systemFont(ofSize: size, weight: weight.nsWeight)
+        let shown = uppercase ? text.uppercased() : text
+        let attributed = NSAttributedString(string: shown, attributes: [.font: font, .kern: tracking])
+        return ceil(attributed.size().width)
+    }
+}

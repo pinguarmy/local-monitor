@@ -215,7 +215,7 @@ extension DSGallery {
                               size: DSMenuBarNetwork.size, draw: { half.draw(in: $0) }),
             DSGalleryMenuItem(name: "core bars · 4P + 4E at 1x", note: widthNote(bars.size, "3 px bars, 1 px gaps on whole pixels"),
                               size: bars.size, draw: { bars.draw(in: $0) }, renderScale: 1),
-            DSGalleryMenuItem(name: "dual line at 1x", note: "9 pt values, 6.5 pt labels on a 1x display",
+            DSGalleryMenuItem(name: "dual line at 1x", note: "9 pt values; labels 6.5 pt (7.5 pt in zh-Hans) on a 1x display",
                               size: dual.size, draw: { dual.draw(in: $0) }, renderScale: 1),
             DSGalleryMenuItem(name: "network at 1x", note: "↓ download first, as in the panel",
                               size: DSMenuBarNetwork.size, draw: { network.draw(in: $0) }, renderScale: 1),

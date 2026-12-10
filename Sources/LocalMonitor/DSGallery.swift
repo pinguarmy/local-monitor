@@ -461,7 +461,7 @@ extension DSGallery {
                 DSTileRow(tiles: health)
                 DSGalleryNote("DSTileRow · four tiles on the 97 pt pitch")
                 DSTileRow(tiles: machine)
-                DSGalleryNote("five tiles wrap · ladder, number, word and multi-part values")
+                DSGalleryNote("five tiles wrap as 3 + 2 · ladder, number, word and multi-part values")
                 DSTileRow(tiles: degraded)
                 DSGalleryNote("two readings missing: tiles flow left, no hole · last tile takes the rest")
                 DSTileRow(tiles: hot)
