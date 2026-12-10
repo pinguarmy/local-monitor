@@ -12,6 +12,10 @@ struct SystemPage: Equatable {
         /// What the scope draws (`ChartTime.display`), and when each sample was taken.
         var samples: [Double?]
         var times: [Date]
+        /// Samples across the scope, its time labels and the range they come from.
+        var capacity: Int = SystemHistory.defaultCapacity
+        var axis: DSTimeAxis = .twoMinutes
+        var range: ChartRange = .twoMinutes
         /// The per-core toggle's history label: the window the heat strip spans ("2 min").
         var historyLabel: String
         var performance: [Double]
@@ -38,6 +42,8 @@ struct SystemPage: Equatable {
         var times: [Date]
         var downloadNow: Double?
         var uploadNow: Double?
+        var capacity: Int = SystemHistory.defaultCapacity
+        var range: ChartRange = .twoMinutes
     }
 
     struct GPU: Equatable {
@@ -89,15 +95,20 @@ enum SystemPageModel {
         make(snapshot: snapshot, carried: carried, history: history, tops: tops(processes), extras: extras)
     }
 
-    /// The same with the "Top" lines already built (`tops`).
+    /// The same with the "Top" lines already built (`tops`). `history` is the window of
+    /// `range`; `coreHistory` the heat strip's (`SystemStore.coreWindow`, `history` itself
+    /// when nil).
     static func make(snapshot: SystemSnapshot?, carried: DeltaValues, history: SystemHistory,
-                     tops: SystemTops, extras: ExtraReadings) -> SystemPage {
+                     tops: SystemTops, extras: ExtraReadings, range: ChartRange = .twoMinutes,
+                     coreHistory: SystemHistory? = nil) -> SystemPage {
         guard let snapshot else { return .empty }
         let displayed = SnapshotContinuity.displayed(snapshot, carried: carried)
-        return SystemPage(cpu: cpu(snapshot.cpu, displayed: displayed, history: history, processes: nil, top: tops.cpu),
+        return SystemPage(cpu: cpu(snapshot.cpu, displayed: displayed, history: history, processes: nil, top: tops.cpu,
+                                   range: range, coreHistory: coreHistory),
                           memory: memory(snapshot.memory, processes: nil, top: tops.memory),
-                          network: network(snapshot.network, displayed: displayed, history: history, wifi: extras.wifi),
-                          gpu: gpu(snapshot.gpu, history: history),
+                          network: network(snapshot.network, displayed: displayed, history: history, wifi: extras.wifi,
+                                           range: range),
+                          gpu: gpu(snapshot.gpu, history: history, range: range),
                           disk: disk(snapshot, displayed: displayed),
                           tiles: tiles(snapshot, temperatures: extras.temperatures))
     }
@@ -134,9 +145,13 @@ enum SystemPageModel {
     /// from the screen before (`DeltaValues.coreUsage`), so the block does not vanish for a
     /// quarter of a second on every open. Loads are whole percentages, as they are drawn: the
     /// strip is Equatable, and a change below what it shows does not redraw it.
+    ///
+    /// The heat strip shows `coreHistory` (the per-core values are kept for 10 minutes at
+    /// most), in its 60 columns: a longer window is averaged into them (`ChartWindow.bin`).
     static func cpu(_ cpu: CPUStats?, displayed: DeltaValues, history: SystemHistory,
                     processes: ProcessSnapshot?, interval: TimeInterval = SamplingPolicy.systemSampleInterval,
-                    top: [DSTopItem]? = nil) -> SystemPage.CPU? {
+                    top: [DSTopItem]? = nil, range: ChartRange = .twoMinutes,
+                    coreHistory: SystemHistory? = nil) -> SystemPage.CPU? {
         guard let cpu else { return nil }
         let cores = (cpu.cores ?? []).sorted { $0.index < $1.index }
         func now(_ kind: CPUCoreKind) -> [Double] {
@@ -146,8 +161,12 @@ enum SystemPageModel {
             }
         }
         // Heat rows follow the history's own core order (sorted by index), split by kind.
+        let coreWindow = coreHistory ?? history
+        let heatColumns = SystemHistory.defaultCapacity
         func heat(_ kind: CPUCoreKind) -> [[Double?]] {
-            cores.enumerated().filter { $0.element.kind == kind }.map { history.coreHistory($0.offset) }
+            cores.enumerated().filter { $0.element.kind == kind }.map {
+                ChartWindow.bin(coreWindow.coreHistory($0.offset), columns: heatColumns)
+            }
         }
         let loads = [cpu.loadAverage1, cpu.loadAverage5, cpu.loadAverage15].map { $0.flatMap(MonitorFormat.loadAverage) }
         var load: DSMetaItem?
@@ -159,9 +178,11 @@ enum SystemPageModel {
         }
         let top = top ?? processes.map { cpuTop($0) } ?? []
         let times = history.cpuUsagePercent.timestamps
-        let window = ChartTime.windowSeconds(times: times, capacity: history.cpuUsagePercent.capacity, interval: interval)
+        let window = ChartTime.windowSeconds(times: coreWindow.cpuUsagePercent.timestamps,
+                                             capacity: coreWindow.cpuUsagePercent.capacity, interval: interval)
         return SystemPage.CPU(value: displayed.cpuUsagePercent.flatMap(MonitorFormat.wholeNumber),
                               load: load, samples: ChartTime.display(history.cpuUsagePercent.values), times: times,
+                              capacity: history.cpuUsagePercent.capacity, axis: range.axis, range: range,
                               historyLabel: MonitorFormat.window(seconds: window) ?? L10n.coresHistory,
                               performance: now(.performance), efficiency: now(.efficiency), other: now(.unknown),
                               heatPerformance: heat(.performance), heatEfficiency: heat(.efficiency), heatOther: heat(.unknown),
@@ -233,7 +254,7 @@ enum SystemPageModel {
     }
 
     static func network(_ network: NetworkStats?, displayed: DeltaValues, history: SystemHistory,
-                        wifi: WiFiLinkReading?) -> SystemPage.Network? {
+                        wifi: WiFiLinkReading?, range: ChartRange = .twoMinutes) -> SystemPage.Network? {
         guard let network else { return nil }
         var meta: [DSMetaItem] = []
         let interface = primaryInterface(network)
@@ -252,7 +273,8 @@ enum SystemPageModel {
         return SystemPage.Network(meta: meta, download: shown.download, upload: shown.upload,
                                   times: history.networkDownloadBytesPerSecond.timestamps,
                                   downloadNow: displayed.downloadBytesPerSecond,
-                                  uploadNow: displayed.uploadBytesPerSecond)
+                                  uploadNow: displayed.uploadBytesPerSecond,
+                                  capacity: history.networkDownloadBytesPerSecond.capacity, range: range)
     }
 
     /// "−52 dBm · 866 Mbps · ch 149": each part only when it was read. Never a network name.
@@ -268,7 +290,9 @@ enum SystemPageModel {
 
     // MARK: GPU and disk
 
-    static func gpu(_ gpu: GPUStats?, history: SystemHistory) -> SystemPage.GPU? {
+    /// The dot matrix shows the newest samples at 2 minutes (as many as it has columns) and
+    /// a longer range averaged into its columns.
+    static func gpu(_ gpu: GPUStats?, history: SystemHistory, range: ChartRange = .twoMinutes) -> SystemPage.GPU? {
         guard let gpu else { return nil }
         let name = gpu.name.flatMap { $0.isEmpty ? nil : $0 }
         let cores = gpu.coreCount.map { L10n.gpuCores($0) }
@@ -277,7 +301,9 @@ enum SystemPageModel {
         let caption = [name, cores, memory].compactMap { $0 }.joined(separator: " · ")
         let value = gpu.utilizationPercent.flatMap(gpuPercent)
         guard value != nil || !caption.isEmpty else { return nil }
-        return SystemPage.GPU(value: value, samples: history.gpuUtilizationPercent.values,
+        let values = history.gpuUtilizationPercent.values
+        let samples = range == .twoMinutes ? values : ChartWindow.bin(values, columns: DSDotMatrixLayout.columns)
+        return SystemPage.GPU(value: value, samples: samples,
                               showsMatrix: gpu.utilizationPercent != nil, caption: caption.isEmpty ? nil : caption)
     }
 

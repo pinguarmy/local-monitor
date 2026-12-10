@@ -164,7 +164,13 @@ final class LoadSampler: ObservableObject {
     /// over the time the menu bar showed something else. Sleep and Low Power Mode keep it.
     private var needsBaselineReset = true
     private var generation = 0
+    /// The interval of this sampler's own reads; nil while it reads nothing itself (also
+    /// while the recorder feeds it).
     private(set) var interval: TimeInterval?
+    /// With the background recorder on, the menu bar takes the recorder's samples
+    /// (`MenuBarFeed`) instead of reading: no timer and no reader of its own.
+    private var recorder: SystemRecorder?
+    private(set) var isFed = false
 
     /// `read`, `readCores` and `readRates` replace the readers in tests; they are called on the
     /// sampling queue.
@@ -194,6 +200,18 @@ final class LoadSampler: ObservableObject {
         reconfigure()
     }
 
+    /// Feeds the menu bar from `recorder` (nil: reads on its own, as without the recorder).
+    func setRecorder(_ recorder: SystemRecorder?) {
+        guard recorder !== self.recorder else { return }
+        if let previous = self.recorder {
+            previous.setMenuBarFeed(metric: nil, generation: generation) { _, _ in }
+            // The own readers' baselines are as old as the time the recorder fed the menu bar.
+            needsBaselineReset = true
+        }
+        self.recorder = recorder
+        reconfigure()
+    }
+
     func setSleeping(_ sleeping: Bool) {
         guard sleeping != self.sleeping else { return }
         self.sleeping = sleeping
@@ -214,18 +232,26 @@ final class LoadSampler: ObservableObject {
 
     private func reconfigure() {
         generation += 1
-        let interval = stopped ? nil : SamplingPolicy.menuBarInterval(
+        let wanted = stopped ? nil : SamplingPolicy.menuBarInterval(
             metric: metric, isSleeping: sleeping, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        let fed = wanted != nil && recorder != nil
+        let interval = fed ? nil : wanted
         self.interval = interval
+        isFed = fed
         let resetsBaseline = interval != nil && needsBaselineReset
         if resetsBaseline { needsBaselineReset = false }
         engine.apply(LoadSamplingPlan(generation: generation, metric: metric, interval: interval,
                                       resetsBaseline: resetsBaseline))
+        recorder?.setMenuBarFeed(metric: fed ? metric : nil, generation: generation) { [weak self] reading, generation in
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.receive(reading, generation: generation) }
+            }
+        }
     }
 
     /// A result from before a restart or metric change is discarded.
     private func receive(_ reading: MenuBarReading, generation: Int) {
-        guard generation == self.generation, interval != nil else { return }
+        guard generation == self.generation, interval != nil || isFed else { return }
         self.reading = reading
     }
 }

@@ -95,6 +95,11 @@ enum MonitorFormat {
         FormatterCache.shared.mediumTime(date)
     }
 
+    /// "14:32" in the user's 24-hour or 12-hour style.
+    static func shortClock(_ date: Date) -> String {
+        FormatterCache.shared.shortTime(date)
+    }
+
     /// "0:48": hours and minutes of a duration in minutes; nil when there is none.
     static func hoursMinutes(_ minutes: Int) -> String? {
         guard minutes > 0 else { return nil }

@@ -660,6 +660,9 @@ struct DSTabStrip: View {
 struct DSViewToggle: View {
     let labels: [String]
     let selection: Int
+    /// What VoiceOver says for each segment when a label is an abbreviation ("2m"); the
+    /// label itself where this has no entry.
+    var spoken: [String] = []
     let onSelect: (Int) -> Void
     @DSTheme() private var palette
 
@@ -679,7 +682,7 @@ struct DSViewToggle: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityLabel(Text(verbatim: index < spoken.count ? spoken[index] : label))
                 .accessibilityAddTraits(index == selection ? .isSelected : [])
             }
         }

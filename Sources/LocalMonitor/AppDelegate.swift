@@ -121,6 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     lazy var menuBar: MenuBarSettings = MenuBarSettings(hasBattery: self.model.snapshot.availability != .absent,
                                                         override: HarnessOptions().menuBarMetric)
     let loadSampler = LoadSampler()
+    /// "Record in background"; `--recorder on|off` overrides it for one run without persisting.
+    lazy var recorderSettings = RecorderSettings(override: HarnessOptions().recorder)
+    private var recorderObserver: AnyCancellable?
     /// Pin and copy feedback, and the per-tab UI state; session only, never persisted.
     let ui = PanelUIState()
     let pages = PanelPageStates()
@@ -171,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         monitor.battery = model
+        monitor.recorderSettings = recorderSettings
         popover.contentViewController = NSHostingController(rootView: MonitorPanel(
             battery: model, monitor: monitor, launchAtLogin: launchAtLogin, menuBar: menuBar, ui: ui, pages: pages,
             togglePin: { [weak self] in self?.togglePin() }, quit: { NSApp.terminate(nil) }))
@@ -202,9 +206,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.loadSampler.powerStateChanged()
             }
         }
+        recorderObserver = recorderSettings.$enabled.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.applyRecorderSetting() }
+        }
+        applyRecorderSetting()
         loadSampler.update(metric: menuBar.metric)
         updateStatus()
         startHarnessIfRequested()
+    }
+
+    /// The background recorder on or off, and the menu bar's samples from it or its own.
+    private func applyRecorderSetting() {
+        let enabled = recorderSettings.enabled
+        monitor.setRecording(enabled)
+        loadSampler.setRecorder(enabled ? monitor.recorder : nil)
+        pages.range.setRecording(enabled)
     }
 
     private func schedulePowerRefresh() {
@@ -264,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// nothing does.
     private func applyVisibility() {
         let suspended = suspension.isSuspended
+        monitor.setRecorderSuspended(suspended)
         monitor.updateVisibility(PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended),
                                  sleeping: suspended)
         loadSampler.setSleeping(suspended)
@@ -393,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         monitor.stop()
+        monitor.stopRecorder()
         loadSampler.stop()
         pendingPowerRefresh?.cancel()
         pendingPowerRefresh = nil

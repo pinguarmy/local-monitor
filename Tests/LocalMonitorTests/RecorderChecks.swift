@@ -1,0 +1,505 @@
+import Foundation
+import AppKit
+import Combine
+import SystemCore
+
+// The background recorder: the in-memory tiers (downsampling, rollover, gap rules, windows,
+// footprint), the chart ranges, the recorder's cadence and what it reads while the panel is
+// closed (fake readers), the menu bar's share of its samples, and the model with it on.
+
+@MainActor
+func runRecorderChecks(_ check: (Bool, String) -> Void) {
+    L10n.language = .english
+    runFineTierChecks(check)
+    runBucketTierChecks(check)
+    runRecordedHistoryChecks(check)
+    runChartRangeChecks(check)
+    runRecorderPolicyChecks(check)
+    runMenuBarFeedChecks(check)
+    runRecorderEngineChecks(check)
+    runFedLoadSamplerChecks(check)
+    runRecordedModelChecks(check)
+    runRecorderSettingsChecks(check)
+    L10n.language = .english
+}
+
+/// A point at `seconds` after the reference date, so bucket numbers are easy to work out.
+private func point(_ seconds: Double, cpu: Double?, memory: Double? = 4, cores: [Double?] = []) -> RecordedPoint {
+    RecordedPoint(time: Date(timeIntervalSinceReferenceDate: seconds), cpu: cpu, cores: cores, memoryUsed: memory)
+}
+
+// MARK: - Tiers
+
+private func runFineTierChecks(_ check: (Bool, String) -> Void) {
+    var fine = FineTier(capacity: 4)
+    check(fine.isEmpty && fine.suffix(10).isEmpty && fine.lastTime == nil, "a new fine tier is empty")
+    for index in 0..<6 { fine.append(point(Double(index) * 2, cpu: Double(index) + 0.5)) }
+    check(fine.count == 4 && fine.suffix(10).map { $0.cpu } == [2.5, 3.5, 4.5, 5.5], "the fine tier keeps the newest entries in order")
+    check(fine.suffix(2).map { $0.time.timeIntervalSinceReferenceDate } == [8, 10] && fine.lastTime?.timeIntervalSinceReferenceDate == 10,
+          "entries keep their timestamps")
+    fine.append(point(12, cpu: nil, memory: nil))
+    check(fine.suffix(1).first?.isGap == true && fine.suffix(1).first?.cpu == nil, "a missing value stays missing, never zero")
+    fine.append(RecordedPoint(time: Date(timeIntervalSinceReferenceDate: 14), cpu: .nan, memoryUsed: .infinity))
+    check(fine.suffix(1).first?.cpu == nil && fine.suffix(1).first?.memoryUsed == nil, "values that are not finite are gaps")
+
+    var cores = FineTier(capacity: 3)
+    cores.append(point(0, cpu: 1, cores: [10, nil, 30]))
+    cores.append(point(2, cpu: 1))
+    check(cores.coreWidth == 3 && cores.suffix(2).map { $0.cores } == [[10, nil, 30], [nil, nil, nil]],
+          "per-core rows in kernel order; a sample without them has an empty row")
+    cores.append(point(4, cpu: 1, cores: [5, 6]))
+    check(cores.coreWidth == 2 && cores.suffix(3).map { $0.cores } == [[nil, nil], [nil, nil], [5, 6]],
+          "another core count drops the rows of the old width")
+}
+
+private func runBucketTierChecks(_ check: (Bool, String) -> Void) {
+    var tier = BucketTier(step: 10, capacity: 4)
+    check(tier.isEmpty && tier.window().isEmpty, "a new bucket tier has no window")
+    tier.add(point(100, cpu: 10))
+    tier.add(point(105, cpu: 20))
+    var window = tier.window()
+    check(window.count == 4 && window.map { $0.cpu } == [nil, nil, nil, 15], "the filling bucket shows its mean so far")
+    check(window.map { $0.time.timeIntervalSinceReferenceDate } == [70, 80, 90, 100], "buckets are aligned to their step")
+    tier.add(point(112, cpu: 40))
+    tier.add(point(145, cpu: 50))
+    window = tier.window()
+    check(window.map { $0.cpu } == [40, nil, nil, 50] && window.first?.time.timeIntervalSinceReferenceDate == 110,
+          "a later bucket closes the filling one; the buckets nothing was recorded in are gaps")
+    tier.add(point(150, cpu: nil, memory: 4))
+    window = tier.window()
+    check(window.last?.cpu == nil && window.last?.memoryUsed == 4,
+          "a bucket is a gap for a metric only when it holds no measured sample of it")
+    tier.add(point(151, cpu: 30, memory: nil))
+    check(tier.window().last?.cpu == 30 && tier.window().last?.memoryUsed == 4, "a missing value is not averaged in as zero")
+    tier.add(point(120, cpu: 60))
+    check(tier.window().last?.cpu == 45 && tier.newest == 15, "a sample from a clock set back counts in the filling bucket")
+    tier.add(point(1_000_000, cpu: 7))
+    window = tier.window()
+    check(window.count == 4 && window.dropLast().allSatisfy { $0.isGap } && window.last?.cpu == 7,
+          "a long pause leaves the whole window empty but the new bucket")
+
+    // Downsampling a regular 2 s series: 5 samples per 10 s bucket, the mean of each.
+    var tens = BucketTier(step: 10, capacity: 6)
+    for index in 0..<30 { tens.add(point(Double(index) * 2, cpu: Double(index))) }
+    check(tens.window().map { $0.cpu } == [2, 7, 12, 17, 22, 27], "each bucket averages the samples it holds")
+}
+
+@MainActor
+private func runRecordedHistoryChecks(_ check: (Bool, String) -> Void) {
+    // Gap markers before a session.
+    check(RecordedHistory.gapMarkerCount(pause: 120, interval: 2, capacity: 300, padsPause: true) == 59,
+          "a 2-minute pause at 2 s leaves the 59 samples it would have held")
+    check(RecordedHistory.gapMarkerCount(pause: 3, interval: 2, capacity: 300, padsPause: true) == 1
+            && RecordedHistory.gapMarkerCount(pause: -5, interval: 2, capacity: 300, padsPause: true) == 1,
+          "at least one gap marker, also for a clock set back")
+    check(RecordedHistory.gapMarkerCount(pause: 86_400, interval: 2, capacity: 300, padsPause: true) == 300,
+          "at most the fine tier's capacity")
+    check(RecordedHistory.gapMarkerCount(pause: 600, interval: 2, capacity: 300, padsPause: false) == 1
+            && RecordedHistory.gapMarkerCount(pause: .nan, interval: 2, capacity: 300, padsPause: true) == 1,
+          "one marker when the pause is not padded (the panel's own sessions) or unknown")
+
+    var history = RecordedHistory()
+    history.append(point(0, cpu: 1), startsSession: true, interval: 2, padsPause: true)
+    check(history.fine.count == 1, "the first sample ever has nothing to separate")
+    for index in 1...10 { history.append(point(Double(index) * 2, cpu: 10), startsSession: false) }
+    history.append(point(140, cpu: 20), startsSession: true, interval: 2, padsPause: true)
+    let entries = history.fine.suffix(300)
+    let markers = entries.filter { $0.isGap }
+    let markerTimes = markers.map { $0.time.timeIntervalSinceReferenceDate }
+    check(entries.count == 71 && markers.count == 59, "a sleep of 2 minutes adds 59 gap markers")
+    check(markerTimes.first.map { $0 > 20 } == true && markerTimes.last.map { $0 < 140 } == true
+            && zip(markerTimes, markerTimes.dropFirst()).allSatisfy { $0 < $1 }, "markers are spread over the pause, in order")
+    let hour = history.window(.oneHour, interval: 2)
+    let hourValues = hour.cpuUsagePercent.values
+    check(hour.cpuUsagePercent.capacity == 360 && hourValues.count == 360 && hourValues.last == 20 && hourValues[hourValues.count - 8] == nil,
+          "the coarse tiers get no markers: the paused buckets are empty")
+    check(hour.cpuUsagePercent.timestamps.allSatisfy { $0.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10) == 0 },
+          "hour buckets start on 10-second boundaries")
+    var unpadded = RecordedHistory()
+    unpadded.append(point(0, cpu: 1), startsSession: true)
+    unpadded.append(point(600, cpu: 1), startsSession: true)
+    check(unpadded.fine.count == 3 && unpadded.fine.suffix(3)[1].isGap, "without padding a session gap is one marker, as before")
+
+    // Windows at the sampling interval.
+    var long = RecordedHistory()
+    for index in 0..<400 { long.append(point(Double(index) * 2, cpu: Double(index % 50)), startsSession: false) }
+    check(long.window(.twoMinutes, interval: 2).cpuUsagePercent.capacity == 60
+            && long.window(.twoMinutes, interval: 2).cpuUsagePercent.count == 60, "2 minutes at 2 s: 60 samples")
+    check(long.window(.tenMinutes, interval: 2).cpuUsagePercent.count == 300
+            && long.window(.tenMinutes, interval: 2).cpuUsagePercent.last?.timestamp == Date(timeIntervalSinceReferenceDate: 798),
+          "10 minutes at 2 s: the whole fine tier, ending with the newest sample")
+    check(long.window(.twoMinutes, interval: 5).cpuUsagePercent.capacity == 24
+            && long.window(.tenMinutes, interval: 5).cpuUsagePercent.capacity == 120, "Low Power Mode: the same minutes at 5 s")
+    check(long.window(.oneDay, interval: 2).cpuUsagePercent.capacity == 1440
+            && long.window(.oneDay, interval: 2).cpuUsagePercent.values.compactMap { $0 }.count == 14,
+          "24 hours: minute buckets, gaps before the first sample")
+    check(long.coreWindow(.oneDay, interval: 2).cpuUsagePercent.capacity == 300
+            && long.coreWindow(.twoMinutes, interval: 2).cpuUsagePercent.capacity == 60,
+          "the heat strip's window: 2 minutes, else the 10 minutes per-core values are kept")
+
+    // Seeded from a chart window: samples and gaps as they were.
+    var window = SystemHistory(capacity: 5)
+    window.append(makeSystemSnapshot(at: 1, usage: 5))
+    window.appendGap(at: Date(timeIntervalSince1970: 2))
+    window.append(makeSystemSnapshot(at: 3, usage: 7))
+    let seeded = RecordedHistory(window)
+    check(seeded.window(.twoMinutes, interval: 2).cpuUsagePercent.values == [5, nil, 7], "a seeded history keeps samples and gaps")
+
+    // Footprint: fixed by the capacities, far under a megabyte even with many cores.
+    check(MemoryLayout<BucketTier.BucketMeans>.stride == 28, "a closed bucket is seven 32-bit means")
+    let eightCores = RecordedHistory.footprintBytes(coreCount: 8)
+    let manyCores = RecordedHistory.footprintBytes(coreCount: 64)
+    check(eightCores < 100 * 1024 && manyCores < 256 * 1024,
+          "24 hours in memory: \(eightCores / 1024) KB with 8 cores, \(manyCores / 1024) KB with 64")
+    var cores = RecordedHistory()
+    cores.append(point(0, cpu: 1, cores: [1, 2, 3, 4, 5, 6, 7, 8]), startsSession: false)
+    check(cores.footprintBytes == eightCores, "the store's own footprint follows its core count")
+}
+
+// MARK: - Ranges
+
+@MainActor
+private func runChartRangeChecks(_ check: (Bool, String) -> Void) {
+    L10n.language = .english
+    check(ChartRange.allCases.map { $0.capacity(interval: 2) } == [60, 300, 360, 1440], "samples across each range at 2 s")
+    check(ChartRange.twoMinutes.capacity(interval: 5) == 24 && ChartRange.tenMinutes.capacity(interval: 5) == 120
+            && ChartRange.twoMinutes.capacity(interval: 0) == 60, "Low Power Mode and an unknown interval")
+    check(["2m", "10m", "1h", "24h"].compactMap { ChartRange(argument: $0) } == ChartRange.allCases
+            && ChartRange(argument: "5m") == nil, "--chart-range values")
+    check(ChartRange.allCases.map { $0.label } == ["2m", "10m", "1h", "24h"], "segment labels")
+    check(ChartRange.twoMinutes.axis == .twoMinutes, "2 minutes keeps the axis it always had")
+    check(ChartRange.tenMinutes.axis.labels == ["\u{2212}10 min", "\u{2212}5 min", "now"]
+            && ChartRange.oneHour.axis.labels == ["\u{2212}1 h", "\u{2212}30 min", "now"]
+            && ChartRange.oneDay.axis.labels == ["\u{2212}24 h", "\u{2212}12 h", "now"], "axis labels say the range")
+    check(ChartRange.oneHour.axis.spokenWindow == "last hour" && ChartRange.oneDay.axis.spokenWindow == "last 24 hours",
+          "spoken windows")
+    let english = ChartRange.allCases.map { $0.axis.labels + [$0.label, L10n.chartRangeSpoken($0)] }
+    check(L10n.recordInBackground == "Record in background" && L10n.historySection == "History", "en recorder strings")
+    L10n.language = .simplifiedChinese
+    let chinese = ChartRange.allCases.map { $0.axis.labels + [$0.label, L10n.chartRangeSpoken($0)] }
+    check(L10n.recordInBackground == "后台记录" && containsCJK(L10n.historySection) && containsCJK(L10n.historyRecorded)
+            && containsCJK(L10n.historyPanelOnly) && containsCJK(L10n.lastHour), "zh recorder strings")
+    check(zip(english.dropFirst(), chinese.dropFirst()).allSatisfy { $0 != $1 }
+            && ChartRange.oneDay.axis.labels.first == "\u{2212}24 小时", "every range is translated")
+    L10n.language = .english
+
+    // Hover times: the sample's age on the fine ranges, the bucket's time of day on the others.
+    let times = [0.0, 2, 4].map { Date(timeIntervalSince1970: $0) }
+    check(ChartTime.timeText(samplesAgo: 1, times: times, range: .tenMinutes) == "\u{2212}0:02", "a fine sample's age")
+    let bucket = Date(timeIntervalSinceReferenceDate: 600_000)
+    let buckets = [bucket, bucket.addingTimeInterval(60)]
+    check(ChartTime.timeText(samplesAgo: 1, times: buckets, range: .oneDay) == MonitorFormat.shortClock(bucket)
+            && ChartTime.timeText(samplesAgo: 0, times: buckets, range: .oneHour) == MonitorFormat.clock(buckets[1]),
+          "a bucket's time of day")
+    check(ChartTime.timeText(samplesAgo: 5, times: buckets, range: .oneDay) == nil, "no time without a bucket")
+    let reading = DSChartReading(index: 0, samplesAgo: 1, values: [61])
+    let items = ChartTime.readoutItems(reading, times: buckets, unit: .percent, range: .oneDay)
+    check(items.first == .note(MonitorFormat.shortClock(bucket)) && items.count == 2, "the read-out leads with the bucket time")
+
+    // Binning a long window into fixed columns.
+    check(ChartWindow.bin([1, 2, 3, 4, nil, nil], columns: 3) == [1.5, 3.5, nil], "a column is the mean of its group, a gap when empty")
+    check(ChartWindow.bin([nil, 4, 6, nil], columns: 2) == [4, 6], "missing values are not averaged in")
+    check(ChartWindow.bin([1, 2], columns: 5) == [1, 2] && ChartWindow.bin([1, 2], columns: 0) == [1, 2],
+          "fewer values than columns stay as they are")
+    let binned = ChartWindow.bin((0..<1440).map { Double($0) }, columns: 46)
+    check(binned.count == 46 && binned.allSatisfy { $0 != nil }, "a day in the 46 columns of the GPU matrix")
+
+    // The page models draw the selected range.
+    let store = SystemStore(initialSnapshot: PreviewFixtures.system, initialRecorded: PreviewFixtures.recorded)
+    for range in ChartRange.allCases {
+        let page = SystemPageModel.make(snapshot: store.snapshot, carried: .none, history: store.window(range, interval: 2),
+                                        tops: .empty, extras: .none, range: range,
+                                        coreHistory: store.coreWindow(range, interval: 2))
+        let memory = MemoryPageModel.make(snapshot: store.snapshot, history: store.window(range, interval: 2), processes: nil,
+                                          range: range)
+        check(page.cpu?.capacity == range.capacity(interval: 2) && page.cpu?.axis == range.axis
+                && page.network?.capacity == range.capacity(interval: 2) && memory.header?.capacity == range.capacity(interval: 2),
+              "\(range.label): every chart takes the range's window")
+        check(page.cpu?.heatPerformance.first?.count == 60 && page.gpu.map { $0.samples.count <= 60 } == true,
+              "\(range.label): the heat strip and the GPU matrix keep their columns")
+        check((page.cpu?.samples.compactMap { $0 }.count ?? 0) > range.capacity(interval: 2) / 2,
+              "\(range.label): the fixture fills the window")
+    }
+    let longPage = SystemPageModel.make(snapshot: store.snapshot, carried: .none, history: store.window(.oneDay, interval: 2),
+                                        tops: .empty, extras: .none, range: .oneDay, coreHistory: store.coreWindow(.oneDay, interval: 2))
+    check(longPage.cpu?.historyLabel == "10 min", "beyond 10 minutes the heat strip says the 10 minutes it shows")
+    check(longPage.cpu?.samples.contains(where: { $0 == nil }) == true, "the fixture's night is a gap in the day")
+}
+
+// MARK: - Policy
+
+private func runRecorderPolicyChecks(_ check: (Bool, String) -> Void) {
+    check(SamplingPolicy.recorderInterval(enabled: false, isSuspended: false, lowPower: false) == nil,
+          "off: no recorder at all (everything as before)")
+    check(SamplingPolicy.recorderInterval(enabled: true, isSuspended: true, lowPower: false) == nil,
+          "asleep, display asleep or locked: the recorder pauses")
+    check(SamplingPolicy.recorderInterval(enabled: true, isSuspended: false, lowPower: false) == 2
+            && SamplingPolicy.recorderInterval(enabled: true, isSuspended: false, lowPower: true) == 5,
+          "every 2 s, 5 s in Low Power Mode")
+    check(SamplingPolicy.recorderLeeway(interval: 2, panelSampling: false) == 1
+            && abs(SamplingPolicy.recorderLeeway(interval: 2, panelSampling: true) - 0.4) < 1e-9,
+          "a generous leeway while nothing is shown, the usual one while the panel samples")
+    check(SamplingPolicy.recorderParts(panelSampling: false) == .background
+            && !SamplingPolicy.recorderParts(panelSampling: false).contains(.volumes)
+            && SamplingPolicy.recorderParts(panelSampling: true) == .all,
+          "counters and statistics only while hidden, everything the tab shows while it samples")
+    check(SamplingPolicy.menuBarTickDivisor(recorderInterval: 2, lowPower: false) == 2
+            && SamplingPolicy.menuBarTickDivisor(recorderInterval: 5, lowPower: true) == 1
+            && SamplingPolicy.menuBarTickDivisor(recorderInterval: 0, lowPower: false) == 1,
+          "the menu bar takes every other tick (4 s), every tick at 5 s")
+}
+
+// MARK: - Menu bar feed
+
+private func coreSnapshot(at seconds: Double, usage: Double?, cores: [Double?]) -> SystemSnapshot {
+    let list = cores.enumerated().map { CPUCoreStats(index: $0.offset, kind: .performance, usagePercent: $0.element) }
+    return SystemSnapshot(
+        timestamp: Date(timeIntervalSince1970: seconds),
+        cpu: CPUStats(logicalCoreCount: cores.count, physicalCoreCount: cores.count, usagePercent: usage, loadAverage1: nil,
+                      loadAverage5: nil, loadAverage15: nil, cores: list, performanceCoreCount: cores.count, efficiencyCoreCount: 0),
+        gpu: nil, memory: nil, disk: nil, network: nil, thermalState: .nominal, isLowPowerModeEnabled: false,
+        uptimeSeconds: seconds, limitations: [])
+}
+
+private func runMenuBarFeedChecks(_ check: (Bool, String) -> Void) {
+    var feed = MenuBarFeed(metric: .cpu, generation: 1)
+    var cpu: [Int?] = []
+    func take(_ usage: Double?, _ read: RecorderRead, divisor: Int = 2) -> Bool {
+        guard let reading = feed.consume(makeSystemSnapshot(at: 0, usage: usage), read: read, divisor: divisor) else { return false }
+        cpu.append(reading.cpuPercent)
+        return true
+    }
+    check(take(nil, .first) && take(19, .early) && take(2, .early), "the first and the early reads of a session are taken at once")
+    check(!take(10, .tick) && take(20, .tick) && cpu.last == 15, "then one reading every other tick, averaged over both")
+    check(!take(30, .extra) && !take(30, .tick) && take(30, .tick) && cpu.last == 30,
+          "an extra read (panel open, ⌘R) counts in the average but is never delivered by itself")
+    check(!take(30, .tick) && !take(30, .tick), "a reading that draws the same is not delivered")
+    check(take(50, .tick, divisor: 1) && cpu == [nil, 19, 2, 15, 30, 50], "every tick at a divisor of 1")
+    var late = MenuBarFeed(metric: .cpu, generation: 2)
+    check(late.consume(makeSystemSnapshot(at: 0, usage: 7), read: .tick, divisor: 2)?.cpuPercent == 7,
+          "a feed's very first read is delivered whatever it is")
+
+    var memory = MenuBarFeed(metric: .memory, generation: 1)
+    check(memory.consume(makeSystemSnapshot(at: 0, usage: 5, memoryUsed: 6), read: .first, divisor: 2)?.memoryPercent == 75,
+          "memory comes from the latest sample")
+    var cores = MenuBarFeed(metric: .cores, generation: 1)
+    _ = cores.consume(coreSnapshot(at: 0, usage: nil, cores: [nil, nil]), read: .first, divisor: 2)
+    _ = cores.consume(coreSnapshot(at: 2, usage: 20, cores: [10, 30]), read: .tick, divisor: 2)
+    let bars = cores.consume(coreSnapshot(at: 4, usage: 40, cores: [30, nil]), read: .tick, divisor: 2)
+    check(bars?.graphic == .cores(DSMenuBarCoreBars(performance: [20, 30], efficiency: [])) && bars?.cpuPercent == 30,
+          "core bars average each core over the ticks")
+    var network = MenuBarFeed(metric: .network, generation: 1)
+    _ = network.consume(makeSystemSnapshot(at: 0, usage: nil, download: 100, upload: 10), read: .tick, divisor: 2)
+    _ = network.consume(makeSystemSnapshot(at: 2, usage: nil, download: 300, upload: 30), read: .tick, divisor: 2)
+    let rates = network.consume(makeSystemSnapshot(at: 4, usage: nil, download: 500, upload: 50), read: .tick, divisor: 2)
+    check(rates?.graphic == .network(DSMenuBarNetwork(uploadBytesPerSecond: 40, downloadBytesPerSecond: 400)),
+          "network rates are averaged over the ticks")
+}
+
+// MARK: - Recorder engine
+
+@MainActor
+private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
+    let parts = Locked<[SystemReadParts]>([])
+    let resets = Locked(0)
+    let panelTicks = Locked(0)
+    let delivered = Locked<[Int?]>([])
+    let readOnMainThread = Locked(false)
+    let queue = DispatchQueue(label: "local.monitor.tests.recorder", qos: .utility)
+    let recorder = SystemRecorder(queue: queue, read: { requested in
+        if Thread.isMainThread { readOnMainThread.update { $0 = true } }
+        parts.update { $0.append(requested) }
+        return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 5)
+    }, resetBaselines: { resets.update { $0 += 1 } })
+    recorder.setPanelTick { panelTicks.update { $0 += 1 } }
+    recorder.setMenuBarFeed(metric: .cpu, generation: 7) { reading, generation in
+        if generation == 7 { delivered.update { $0.append(reading.cpuPercent) } }
+    }
+    let interval: TimeInterval = 0.3
+    recorder.apply(RecorderPlan(interval: interval))
+    check(pumpMainRunLoop(timeout: 3) { parts.get().count >= 4 }, "the recorder reads on its own: first, early and regular reads")
+
+    // Paused (sleep, locked screen): no read, and the next session starts after a gap.
+    recorder.apply(.stopped)
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let atStop = parts.get().count
+    check(parts.get().allSatisfy { $0 == .background }, "while hidden it reads counters and statistics only")
+    check(resets.get() == 1 && recorder.hiddenReadCount == atStop && recorder.panelReadCount == 0,
+          "one session, one baseline reset; every read counted as hidden")
+    check(delivered.get().first == 5, "the menu bar gets the session's first read at once")
+    check(recorder.currentHistory().fine.count == atStop && !recorder.currentHistory().fine.suffix(1)[0].isGap,
+          "every read is recorded")
+    check(!readOnMainThread.get(), "the recorder never reads on the main thread")
+    pumpMainRunLoop(timeout: 0.7) { false }
+    check(parts.get().count == atStop, "nothing is read while the recorder is paused")
+    recorder.apply(RecorderPlan(interval: interval))
+    check(pumpMainRunLoop(timeout: 2) { parts.get().count > atStop }, "it resumes")
+    let resumed = recorder.currentHistory().fine.suffix(300)
+    check(resets.get() == 2 && resumed.contains { $0.isGap }, "a resumed session resets the baselines and leaves a gap")
+
+    // While the panel samples, a tick is the panel's: the recorder reads nothing itself.
+    recorder.apply(RecorderPlan(interval: interval, panelSampling: true))
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let hiddenBefore = recorder.hiddenReadCount
+    check(pumpMainRunLoop(timeout: 2) { panelTicks.get() >= 2 }, "ticks go to the panel while it samples")
+    check(recorder.hiddenReadCount == hiddenBefore, "no hidden read while the panel samples")
+    let panelRead = queue.sync { recorder.readForPanel(.tick) }
+    check(parts.get().last == .all && panelRead.history?.fine.count == recorder.currentHistory().fine.count
+            && recorder.panelReadCount == 1, "the panel's read takes everything and is recorded with the rest")
+    check(recorder.lastReadUptime.map { ProcessInfo.processInfo.systemUptime - $0 < 1 } == true, "the latest read's time is known")
+
+    // Stopped: a panel read still queued is not recorded.
+    let taken = recorder.stopAndTakeHistory()
+    let late = queue.sync { recorder.readForPanel(.extra) }
+    check(late.history == nil && recorder.currentHistory().fine.count == taken.fine.count, "a read after the stop is not recorded")
+    let ticksAtStop = panelTicks.get()
+    pumpMainRunLoop(timeout: 0.7) { false }
+    check(panelTicks.get() == ticksAtStop, "the timer stops with the recorder")
+
+    // A history recorded elsewhere is taken over.
+    var elsewhere = RecordedHistory()
+    elsewhere.append(point(1, cpu: 3), startsSession: false)
+    recorder.adopt(elsewhere)
+    check(queue.sync { recorder.currentHistory().fine.count } == 1, "adopt replaces the history before the recorder restarts")
+}
+
+@MainActor
+private func runFedLoadSamplerChecks(_ check: (Bool, String) -> Void) {
+    let ownReads = Locked(0)
+    let sampler = LoadSampler(read: {
+        ownReads.update { $0 += 1 }
+        return SystemLoadSample(timestamp: Date(), cpuUsagePercent: 1, memoryUsedBytes: 1, memoryTotalBytes: 2)
+    })
+    let queue = DispatchQueue(label: "local.monitor.tests.fed", qos: .utility)
+    let recorder = SystemRecorder(queue: queue, read: { _ in makeSystemSnapshot(at: 0, usage: 42) }, resetBaselines: {})
+    sampler.setRecorder(recorder)
+    sampler.update(metric: .cpu)
+    check(!sampler.isRunning && sampler.isFed && sampler.interval == nil, "fed by the recorder: no timer of its own")
+    recorder.apply(RecorderPlan(interval: 0.3))
+    check(pumpMainRunLoop(timeout: 3) { sampler.reading?.cpuPercent == 42 }, "the menu bar shows the recorder's sample")
+    check(ownReads.get() == 0 && sampler.readCount == 0, "the menu bar does not read again")
+    sampler.setSleeping(true)
+    check(!sampler.isFed && !sampler.isRunning, "asleep: neither fed nor reading")
+    sampler.setSleeping(false)
+    sampler.setRecorder(nil)
+    check(sampler.isRunning && !sampler.isFed, "without the recorder it reads on its own again")
+    check(pumpMainRunLoop(timeout: 2) { ownReads.get() >= 1 }, "its own reads resume")
+    sampler.stop()
+    recorder.apply(.stopped)
+}
+
+// MARK: - Model with the recorder on
+
+@MainActor
+private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
+    let parts = Locked<[SystemReadParts]>([])
+    let processReads = Locked(0)
+    let calls = Locked<[String]>([])
+    func note(_ name: String) { calls.update { $0.append(name) } }
+    let sources = ExtraSources(host: { note("host"); return PreviewFixtures.host },
+                               wifi: { note("wifi"); return PreviewFixtures.wifi },
+                               temperatures: { note("temperatures"); return PreviewFixtures.temperatures },
+                               resetTemperatures: {},
+                               accessories: { note("accessories"); return PreviewFixtures.accessories })
+    let monitor = MonitorModel(processRead: {
+        processReads.update { $0 += 1 }
+        return emptyProcesses()
+    }, extraSources: sources, usesDeviceMonitor: false, systemReadParts: { requested in
+        parts.update { $0.append(requested) }
+        return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 12)
+    })
+    check(!monitor.recorderEnabled && parts.get().isEmpty, "the model's recorder is off until it is turned on")
+    monitor.setRecording(true)
+    check(pumpMainRunLoop(timeout: 3) { parts.get().count >= 3 }, "on: it records with the panel closed")
+    check(parts.get().allSatisfy { $0 == .background } && processReads.get() == 0 && calls.get().isEmpty,
+          "hidden: no process sweep, no host, Wi-Fi, temperature or accessory read")
+    check(monitor.systemReadCount == 0 && !monitor.isSampling, "the panel takes no read of its own while closed")
+
+    // Opening the panel shows what was recorded at once, then reads everything.
+    let recorded = monitor.recorder.currentHistory().fine.count
+    monitor.updateVisibility(true)
+    check(monitor.systemStore.recorded.fine.count >= recorded && !monitor.systemStore.history.cpuUsagePercent.isEmpty,
+          "a reopened panel shows the recorded history immediately")
+    check(pumpMainRunLoop(timeout: 3) { monitor.systemReadCount >= 1 && monitor.system != nil }, "the panel's first read arrives")
+    check(parts.get().last == .all && processReads.get() >= 1, "the panel reads everything its tab shows")
+    let entries = monitor.systemStore.recorded.fine.suffix(300)
+    check(!entries.contains { $0.isGap } && monitor.systemStore.history.cpuUsagePercent.last?.value == 12,
+          "no gap and no first sample without a value when the panel opens")
+    check(monitor.liveInterval == SamplingPolicy.recorderInterval(enabled: true, isSuspended: false,
+                                                                  lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled),
+          "the header's live interval is the recorder's")
+
+    // Closed again: the recorder carries on with its light reads, nothing else.
+    monitor.stop()
+    pumpMainRunLoop(timeout: 0.2) { false }
+    let sweeps = processReads.get()
+    let extraCalls = calls.get().count
+    let hidden = monitor.recorder.hiddenReadCount
+    check(pumpMainRunLoop(timeout: 3.5) { monitor.recorder.hiddenReadCount > hidden }, "the same timer records after the close")
+    check(processReads.get() == sweeps && calls.get().count == extraCalls && parts.get().last == .background,
+          "after the close: no process sweep, no Wi-Fi or temperature read, only the light read")
+
+    // Suspended (locked screen): paused, and a gap when it resumes.
+    monitor.setRecorderSuspended(true)
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let paused = parts.get().count
+    pumpMainRunLoop(timeout: 0.6) { false }
+    check(parts.get().count == paused, "nothing is recorded while the screen is locked")
+    monitor.setRecorderSuspended(false)
+    check(pumpMainRunLoop(timeout: 2) { parts.get().count > paused }, "recording resumes when it is unlocked")
+    check(monitor.recorder.currentHistory().fine.suffix(300).contains { $0.isGap }, "the locked time is a gap")
+
+    // Off: everything as before; the history recorded so far stays.
+    let before = monitor.recorder.currentHistory().fine.count
+    monitor.setRecording(false)
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let atOff = parts.get().count
+    pumpMainRunLoop(timeout: 0.6) { false }
+    check(!monitor.recorderEnabled && parts.get().count == atOff, "off: no background read")
+    check(monitor.systemStore.recorded.fine.count >= before, "turning it off keeps what was recorded")
+    monitor.stop()
+}
+
+// MARK: - Settings and menu
+
+@MainActor
+private func runRecorderSettingsChecks(_ check: (Bool, String) -> Void) {
+    let suite = "local.monitor.tests.recorder.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else {
+        check(false, "a test defaults suite")
+        return
+    }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = RecorderSettings(defaults: defaults)
+    check(settings.enabled && defaults.object(forKey: RecorderSettings.defaultsKey) == nil, "on by default, nothing stored")
+    settings.setEnabled(false)
+    check(!settings.enabled && RecorderSettings(defaults: defaults).enabled == false, "an explicit choice is stored")
+    let overridden = RecorderSettings(defaults: defaults, override: true)
+    overridden.setEnabled(false)
+    overridden.setEnabled(true)
+    check(overridden.enabled && defaults.bool(forKey: RecorderSettings.defaultsKey) == false,
+          "--recorder applies to one run and is never stored")
+    check(HarnessOptions(arguments: ["app", "--recorder", "off"]).recorder == false
+            && HarnessOptions(arguments: ["app", "--recorder", "on"]).recorder == true
+            && HarnessOptions(arguments: ["app", "--recorder", "x"]).recorder == nil
+            && HarnessOptions(arguments: ["app", "--chart-range", "24h"]).chartRange == .oneDay,
+          "--recorder and --chart-range")
+
+    L10n.language = .english
+    let login = LaunchAtLogin(bundleIdentifier: nil)
+    let menuBar = MenuBarSettings(defaults: defaults, hasBattery: true)
+    let menu = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar, recorder: RecorderSettings(defaults: defaults, override: true))
+    let item = menu.items.first { $0.title == L10n.recordInBackground }
+    check(item?.state == .on && item?.isEnabled == true, "the ⋯ menu has Record in background, checked when on")
+    let without = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar)
+    check(!without.items.contains { $0.title == L10n.recordInBackground }, "no item without the setting (previews)")
+
+    let state = ChartRangeState()
+    var changes = 0
+    let observer = state.objectWillChange.sink { changes += 1 }
+    state.select(.oneHour)
+    state.select(.oneHour)
+    state.setRecording(true)
+    check(state.range == .oneHour && changes == 1, "the range is published only when it changes")
+    observer.cancel()
+}

@@ -17,6 +17,9 @@ import DeviceCore
 /// only, never persisted),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
 /// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
+/// --recorder on|off (the background recorder for this run only, never persisted; off runs
+/// everything as before the recorder existed),
+/// --chart-range 2m|10m|1h|24h (the chart range of the rendered preview),
 /// --render-gallery <directory> (design-system component sheets, see DSGallery.swift).
 struct HarnessOptions {
     let arguments: [String]
@@ -51,6 +54,16 @@ struct HarnessOptions {
         value(after: "--hover-test").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 120) : nil }
     }
 
+    /// `--recorder on|off` overrides "Record in background" for this run; anything else is ignored.
+    var recorder: Bool? {
+        switch value(after: "--recorder") {
+        case "on": return true
+        case "off": return false
+        default: return nil
+        }
+    }
+    /// `--chart-range` of the rendered preview; unknown values are ignored.
+    var chartRange: ChartRange? { value(after: "--chart-range").flatMap { ChartRange(argument: $0) } }
     func value(after flag: String) -> String? {
         guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
         return arguments[index + 1]
@@ -195,7 +208,10 @@ extension AppDelegate {
     }
 
     /// `--sampling-test`: the panel samples the System tab for 3.2 s, then closes, and nothing
-    /// may be read afterwards. With `--preview-page power` or `devices` the live panel then
+    /// the panel reads may be read afterwards (process list, Wi-Fi, temperatures, batteries,
+    /// devices). With the recorder on (`recorder=on`) its own light reads go on while the panel
+    /// is closed and are counted as `hiddenRecorderReads` (at least one is required); with
+    /// `--recorder off` there are none. With `--preview-page power` or `devices` the live panel then
     /// visits that tab long enough for its own reads (three battery samples, the accessory and
     /// device reads) before the preview is rendered, so live accessory rows and the battery
     /// power history can be seen; `accessoryRows` and `batteryHistory` count them.
@@ -229,18 +245,22 @@ extension AppDelegate {
                         && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
                         && monitor.extras.lastLinkReadAt == extrasRequested
                     // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
-                    print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory)")
-                    finishSmoke(success: checks && stopped)
+                    print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory) recorder=\(recording ? "on" : "off") hiddenRecorderReads=\(hiddenRecorderReads)")
+                    finishSmoke(success: checks && stopped && recorderOK)
                 }
             }
         }
     }
+                let recording = monitor.recorderEnabled
+                let recorderReadsAtClose = recording ? monitor.recorder.hiddenReadCount : 0
 
     private func finishSmoke(success: Bool) {
         applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         print("UI_SMOKE_RESULT success=\(success)")
         fflush(stdout)
         exit(success ? 0 : 1)
+                    let hiddenRecorderReads = recording ? monitor.recorder.hiddenReadCount - recorderReadsAtClose : 0
+                    let recorderOK = recording ? hiddenRecorderReads >= 1 : hiddenRecorderReads == 0
     }
 
     /// Renders this app's own SwiftUI view only. It never captures the user's desktop.
@@ -254,20 +274,21 @@ extension AppDelegate {
         if fixture {
             previewBattery = BatteryModel(read: { PreviewFixtures.battery })
             previewMonitor = MonitorModel(initialDevices: devices ?? PreviewFixtures.devices,
-                                          initialSystem: PreviewFixtures.system, initialHistory: PreviewFixtures.history,
+                                          initialSystem: PreviewFixtures.system,
                                           initialProcesses: PreviewFixtures.processes,
                                           initialPowerHistory: PreviewFixtures.powerHistory, extras: PreviewFixtures.extras,
-                                          usesDeviceMonitor: false, previewSampling: true)
+                                          usesDeviceMonitor: false, previewSampling: true,
+                                          initialRecorded: PreviewFixtures.recorded)
             previewMonitor.battery = previewBattery
             previewMonitor.page = page ?? .system
         } else if page != nil || devices != nil {
             previewBattery = model
             previewMonitor = MonitorModel(initialDevices: devices ?? monitor.devices, initialSystem: monitor.system,
-                                          initialHistory: monitor.systemStore.history,
                                           initialProcesses: monitor.processStore.snapshot,
                                           initialPowerHistory: monitor.powerStore.history,
                                           extras: monitor.extrasStore.readings, usesDeviceMonitor: false,
-                                          previewSampling: monitor.isSampling)
+                                          previewSampling: monitor.isSampling,
+                                          initialRecorded: monitor.systemStore.recorded)
             // For the Power tab's value: the preview model is never visible, so it starts no battery timer.
             previewMonitor.battery = model
             previewMonitor.page = page ?? .devices
@@ -297,6 +318,8 @@ extension AppDelegate {
             .representation(using: .png, properties: [:]) else {
             print("UI_PREVIEW_FAILED PNG encoding")
             return false
+        if let range = HarnessOptions().chartRange { pages.range.select(range) }
+        pages.range.setRecording(recorderSettings.enabled)
         }
         do {
             try data.write(to: URL(fileURLWithPath: path))

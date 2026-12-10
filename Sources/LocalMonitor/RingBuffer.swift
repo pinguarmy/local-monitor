@@ -146,6 +146,29 @@ struct SystemHistory: Equatable {
         diskWriteBytesPerSecond.record(nil, at: time)
     }
 
+    /// Appends one recorded point (`RecordedHistory` windows): a value it lacks is a gap; a
+    /// point without any value is a gap in every trace.
+    mutating func append(_ point: RecordedPoint) {
+        let time = point.time
+        cpuUsagePercent.record(point.cpu, at: time)
+        coreUsagePercent.append(point.cores)
+        memoryUsedBytes.record(point.memoryUsed, at: time)
+        gpuUtilizationPercent.record(point.gpu, at: time)
+        networkDownloadBytesPerSecond.record(point.download, at: time)
+        networkUploadBytesPerSecond.record(point.upload, at: time)
+        diskReadBytesPerSecond.record(point.diskRead, at: time)
+        diskWriteBytesPerSecond.record(point.diskWrite, at: time)
+    }
+
+    /// Sample `index` (0 the oldest) of every trace as one point.
+    func point(_ index: Int) -> RecordedPoint {
+        RecordedPoint(time: cpuUsagePercent[index].timestamp, cpu: cpuUsagePercent[index].value,
+                      cores: coreUsagePercent[index], memoryUsed: memoryUsedBytes[index].value,
+                      gpu: gpuUtilizationPercent[index].value, download: networkDownloadBytesPerSecond[index].value,
+                      upload: networkUploadBytesPerSecond[index].value, diskRead: diskReadBytesPerSecond[index].value,
+                      diskWrite: diskWriteBytesPerSecond[index].value)
+    }
+
     /// The history of one core (kernel CPU number), oldest first, aligned with the other traces.
     func coreHistory(_ index: Int) -> [Double?] {
         coreUsagePercent.map { index < $0.count ? $0[index] : nil }

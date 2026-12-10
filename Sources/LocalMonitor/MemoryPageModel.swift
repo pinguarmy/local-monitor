@@ -15,6 +15,10 @@ struct MemoryPage: Equatable {
         var samples: [Double?]
         var times: [Date]
         var totalBytes: Double?
+        /// Samples across the trace, its time labels and the range they come from.
+        var capacity: Int = SystemHistory.defaultCapacity
+        var axis: DSTimeAxis = .twoMinutes
+        var range: ChartRange = .twoMinutes
     }
 
     var header: Header?
@@ -43,12 +47,14 @@ enum MemoryPageModel {
     /// The same with the app rows already built from `processes` (the view keeps them per
     /// process snapshot, see `MemoryPageState.apps(from:)`). `carried` supplies the memory
     /// activity across a sampling restart (`SnapshotContinuity`).
+    /// `history` is the window of `range`.
     static func make(snapshot: SystemSnapshot?, history: SystemHistory, processes: ProcessSnapshot?,
-                     apps: [DSProcessApp], carried: DeltaValues = .none) -> MemoryPage {
+                     apps: [DSProcessApp], carried: DeltaValues = .none, range: ChartRange = .twoMinutes) -> MemoryPage {
         var page = MemoryPage.empty
         if let memory = snapshot?.memory {
             page.header = header(memory, history: history,
-                                 activity: memory.activity ?? SnapshotContinuity.displayed(snapshot, carried: carried).memoryActivity)
+                                 activity: memory.activity ?? SnapshotContinuity.displayed(snapshot, carried: carried).memoryActivity,
+                                 range: range)
             page.composition = SystemPageModel.composition(memory)
         }
         if let processes {
@@ -59,7 +65,8 @@ enum MemoryPageModel {
         return page
     }
 
-    static func header(_ memory: MemoryStats, history: SystemHistory, activity: MemoryActivity? = nil) -> MemoryPage.Header {
+    static func header(_ memory: MemoryStats, history: SystemHistory, activity: MemoryActivity? = nil,
+                       range: ChartRange = .twoMinutes) -> MemoryPage.Header {
         let total = memory.totalBytes > 0 ? Double(memory.totalBytes) : nil
         let used = Double(memory.usedBytes)
         var sub: String?
@@ -91,7 +98,7 @@ enum MemoryPageModel {
         return MemoryPage.Header(value: DSFormat.gigabytes(used), sub: sub, meta: meta,
                                  activity: activityItems, samples: ChartTime.display(history.memoryUsedBytes.values),
                                  times: history.memoryUsedBytes.timestamps,
-                                 totalBytes: total)
+                                 totalBytes: total, capacity: history.memoryUsedBytes.capacity, axis: range.axis, range: range)
     }
 
     /// "swap in 0.4/s out 1.2/s · pages in 12/s out 3/s · compress 120/s", each rate only when

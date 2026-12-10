@@ -16,14 +16,29 @@ enum ChartTime {
     }
 
     /// The section header's read-out of a hovered sample in the DS grammar: "−0:42" from the
-    /// timestamps, then the values (`DSChartHover.readoutItems` without its own time).
+    /// timestamps, then the values (`DSChartHover.readoutItems` without its own time). On a
+    /// range drawn from buckets the time is the bucket's start as a time of day ("14:32:10"
+    /// for the 10-second buckets of the hour, "14:32" for the minutes of the day).
     static func readoutItems(_ reading: DSChartReading, times: [Date], unit: DSSeriesUnit,
-                             prefixes: [String] = []) -> [DSMetaItem] {
+                             prefixes: [String] = [], range: ChartRange = .twoMinutes) -> [DSMetaItem] {
         var items = DSChartHover.readoutItems(reading, interval: .nan, unit: unit, prefixes: prefixes)
-        if let age = age(samplesAgo: reading.samplesAgo, times: times) {
-            items.insert(.note(DSChartHover.timeText(samplesAgo: 1, interval: age)), at: 0)
+        if let text = timeText(samplesAgo: reading.samplesAgo, times: times, range: range) {
+            items.insert(.note(text), at: 0)
         }
         return items
+    }
+
+    /// The time of the hovered sample or bucket: its age ("−0:42") on the 2- and 10-minute
+    /// ranges, the bucket's time of day on the others. Nil without such a sample.
+    static func timeText(samplesAgo: Int, times: [Date], range: ChartRange) -> String? {
+        switch range {
+        case .twoMinutes, .tenMinutes:
+            return age(samplesAgo: samplesAgo, times: times).map { DSChartHover.timeText(samplesAgo: 1, interval: $0) }
+        case .oneHour, .oneDay:
+            guard samplesAgo >= 0, samplesAgo < times.count else { return nil }
+            let time = times[times.count - 1 - samplesAgo]
+            return range == .oneHour ? MonitorFormat.clock(time) : MonitorFormat.shortClock(time)
+        }
     }
 
     /// What a window of `capacity` samples spans: `capacity × interval` while the samples are

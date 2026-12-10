@@ -54,10 +54,10 @@ struct MonitorPanel: View {
         switch monitor.page {
         case .system:
             SystemPageView(store: monitor.systemStore, processes: monitor.processStore, extras: monitor.extrasStore,
-                           state: pages.system, hover: pages.hover, ui: ui) { monitor.select(.memory) }
+                           state: pages.system, hover: pages.hover, ui: ui, range: pages.range) { monitor.select(.memory) }
         case .memory:
             MemoryPageView(store: monitor.systemStore, processes: monitor.processStore, state: pages.memory,
-                           hover: pages.hover, ui: ui)
+                           hover: pages.hover, ui: ui, range: pages.range)
         case .power:
             PowerPageView(battery: battery, power: monitor.powerStore, extras: monitor.extrasStore, hover: pages.hover, ui: ui)
         case .devices:
@@ -93,6 +93,8 @@ final class PanelPageStates {
         hover.clear()
         memory.setHovered(nil)
     }
+    /// The chart range of the System and Memory tabs.
+    let range = ChartRangeState()
 }
 
 /// "Local Monitor", the machine chip (click copies a summary) and the live state.
@@ -205,7 +207,7 @@ private struct PanelFooter: View {
             DSType.text(ui.copied.map { L10n.copied($0) } ?? L10n.panelBadge, .meta, .ink3, in: palette)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar)
+            MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: monitor.recorderSettings)
         }
         .padding(.horizontal, DSGrid.inset)
         .frame(maxHeight: .infinity)
@@ -223,10 +225,11 @@ private struct MoreMenuButton: View {
 
     var body: some View {
         Button {
-            MoreMenu.shared.popUp(launchAtLogin: launchAtLogin, menuBar: menuBar)
+            MoreMenu.shared.popUp(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder)
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15))
+    let recorder: RecorderSettings?
                 .foregroundColor(palette.color(.ink2))
                 .contentShape(Rectangle())
         }
@@ -244,17 +247,19 @@ final class MoreMenu: NSObject {
     private weak var menuBar: MenuBarSettings?
 
     /// The menu for the current state; exposed so the checks can read its items.
-    func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings) -> NSMenu {
+    func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings? = nil) -> NSMenu {
         self.launchAtLogin = launchAtLogin
         self.menuBar = menuBar
         let menu = NSMenu()
         menu.autoenablesItems = false
         let title = NSMenuItem(title: L10n.menuBarShows, action: nil, keyEquivalent: "")
+    private weak var recorder: RecorderSettings?
         title.isEnabled = false
         menu.addItem(title)
         for metric in MenuBarMetric.allCases {
             let item = NSMenuItem(title: metric.label, action: #selector(selectMetric(_:)), keyEquivalent: "")
             item.target = self
+        self.recorder = recorder
             item.representedObject = metric.rawValue
             item.state = menuBar.metric == metric ? .on : .off
             item.indentationLevel = 1
@@ -269,14 +274,26 @@ final class MoreMenu: NSObject {
         }
         if let version = AppInfo.version {
             let item = NSMenuItem(title: L10n.version(version), action: nil, keyEquivalent: "")
+        if let recorder {
+            let item = NSMenuItem(title: L10n.recordInBackground, action: #selector(toggleRecording), keyEquivalent: "")
+            item.target = self
+            item.state = recorder.enabled ? .on : .off
+            menu.addItem(item)
+        }
             item.isEnabled = false
             menu.addItem(item)
         }
         return menu
     }
 
-    func popUp(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings) {
-        makeMenu(launchAtLogin: launchAtLogin, menuBar: menuBar).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    func popUp(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings?) {
+        makeMenu(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder)
+            .popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    @objc private func toggleRecording() {
+        guard let recorder else { return }
+        recorder.setEnabled(!recorder.enabled)
     }
 
     @objc private func selectMetric(_ sender: NSMenuItem) {

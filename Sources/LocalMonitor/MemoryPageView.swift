@@ -16,6 +16,8 @@ struct MemoryPageView: View {
     @ObservedObject var state: MemoryPageState
     let hover: ChartHoverState
     let ui: PanelUIState
+    /// The chart range, shared with the System tab.
+    @ObservedObject var range: ChartRangeState = ChartRangeState()
 
     /// The treemap's size: what is left of the 550 pt viewport under the header, the "By
     /// kind" bar and the "By app" header, with room for a three-line caption in both
@@ -24,12 +26,13 @@ struct MemoryPageView: View {
 
     var body: some View {
         let apps = state.apps(from: processes)
-        let page = MemoryPageModel.make(snapshot: store.snapshot, history: store.history, processes: processes.snapshot,
-                                        apps: apps, carried: store.carried)
+        let selected = range.range
+        let page = MemoryPageModel.make(snapshot: store.snapshot, history: store.window(selected), processes: processes.snapshot,
+                                        apps: apps, carried: store.carried, range: selected)
         let content = state.table(from: processes)
         VStack(alignment: .leading, spacing: 0) {
             if let header = page.header {
-                MemoryHeaderView(header: header, hover: hover, ui: ui)
+                MemoryHeaderView(header: header, hover: hover, ui: ui, range: range)
             } else {
                 DSSection(showsRule: false) { PageStatement(title: store.isSampling ? L10n.sampling : L10n.systemNotSampled) }
             }
@@ -112,12 +115,16 @@ private struct MemoryHeaderView: View {
     let header: MemoryPage.Header
     let hover: ChartHoverState
     let ui: PanelUIState
+    let range: ChartRangeState
 
     var body: some View {
         DSSection(showsRule: false) {
+            ChartRangeRow(state: range) { [hover] in hover.clear() }
             HoverSectionHeader(L10n.memoryUsedSection, meta: header.meta, chart: .memory, hover: hover,
                                reading: { [header] slot in Self.crosshair(header, slot: slot)?.reading },
-                               readout: { [header] in ChartTime.readoutItems($0, times: header.times, unit: .memory) })
+                               readout: { [header] in
+                                   ChartTime.readoutItems($0, times: header.times, unit: .memory, range: header.range)
+                               })
             HStack(alignment: .top, spacing: 8) {
                 DSReadout(value: header.value, unit: "GB", sub: header.sub, width: 132)
                     .equatable()
@@ -125,7 +132,7 @@ private struct MemoryHeaderView: View {
                     .copyOnClick(header.value.map { "\(L10n.memoryUsedLabel) \($0) GB" }, ui)
                 if let total = header.totalBytes {
                     DSScopeTrace(samples: header.samples, scale: .memory(totalBytes: total), size: .memory,
-                                 label: L10n.memoryUsedChart)
+                                 axis: header.axis, capacity: header.capacity, label: L10n.memoryUsedChart)
                         .equatable()
                         .overlay {
                             HoverOverlay(chart: .memory, hover: hover) { [header] slot, onHover in
@@ -144,7 +151,7 @@ private struct MemoryHeaderView: View {
                           onHover: @escaping (DSChartReading?) -> Void = { _ in }) -> DSChartCrosshair? {
         guard let total = header.totalBytes else { return nil }
         return DSChartCrosshair.scope(samples: header.samples, scale: .memory(totalBytes: total), size: .memory,
-                                      hoveredSlot: slot, onHover: onHover)
+                                      capacity: header.capacity, hoveredSlot: slot, onHover: onHover)
     }
 }
 

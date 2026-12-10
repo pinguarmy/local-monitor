@@ -6,21 +6,27 @@ import DeviceCore
 
 /// The contained non-Sendable reader is touched only by its owning serial queue.
 private final class SerialSystemReader: @unchecked Sendable {
-    /// Replaces the system reader in tests; called on the sampling queue.
+    /// Replace the system reader in tests; called on the sampling queue. `injectedParts` also
+    /// sees which parts were asked for (`SystemReadParts`).
     private let injected: (() -> SystemSnapshot)?
+    private let injectedParts: ((SystemReadParts) -> SystemSnapshot)?
     /// Created by the first use, on the sampling queue (its first read does the one-time
-    /// lookups), and never by a user who does not open the System or Memory tab.
+    /// lookups), and never by a user who neither opens the System or Memory tab nor records.
     private lazy var system = SystemReader()
 
-    init(read: (() -> SystemSnapshot)?) { injected = read }
+    init(read: (() -> SystemSnapshot)?, readParts: ((SystemReadParts) -> SystemSnapshot)? = nil) {
+        injected = read
+        injectedParts = readParts
+    }
 
-    func read() -> SystemSnapshot {
+    func read(parts: SystemReadParts = .all) -> SystemSnapshot {
+        if let injectedParts { return injectedParts(parts) }
         if let injected { return injected() }
-        return system.read()
+        return system.read(parts: parts)
     }
 
     func resetBaselines() {
-        if injected == nil { system.resetBaselines() }
+        if injected == nil && injectedParts == nil { system.resetBaselines() }
     }
 }
 
@@ -167,10 +173,21 @@ final class MonitorModel: ObservableObject {
          initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
          devices: DeviceSource? = nil, extraSources: ExtraSources? = nil, usesDeviceMonitor: Bool = true,
-         previewSampling: Bool? = nil, lightRead: (() -> SystemLoadSample)? = nil) {
-        reader = SerialSystemReader(read: systemRead)
+         previewSampling: Bool? = nil, lightRead: (() -> SystemLoadSample)? = nil,
+         initialRecorded: RecordedHistory? = nil, systemReadParts: ((SystemReadParts) -> SystemSnapshot)? = nil) {
+        reader = SerialSystemReader(read: systemRead, readParts: systemReadParts)
         lightReader = SerialLightLoadReader(read: lightRead)
-        systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory)
+    /// The background recorder (`HistoryRecorder.swift`): one timer on `queue` that records
+    /// while `recorderEnabled` and nothing suspends it, and drives the System and Memory tabs'
+    /// reads while one of them is visible. Created by its first use.
+    private(set) lazy var recorder: SystemRecorder = makeRecorder()
+    private(set) var recorderEnabled = false
+    /// The Mac, its display or the screen is asleep or locked (`PanelSuspension`): the recorder
+    /// pauses. Set by `AppDelegate`; `sleeping` covers the same while the panel is shown.
+    private var recorderSuspended = false
+    /// The user's choice, for the ⋯ menu (`AppDelegate` sets it and applies it).
+    weak var recorderSettings: RecorderSettings?
+        systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory, initialRecorded: initialRecorded)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
         powerStore = PowerStore(initialHistory: initialPowerHistory)
@@ -268,6 +285,7 @@ final class MonitorModel: ObservableObject {
         let interval = next
         systemInterval = interval
         systemStore.setSampling(interval != nil)
+        if recorderEnabled { return configureRecordedSampling(pageChange: pageChange) }
         guard let interval else {
             refreshPending = false
             processes.stop()
@@ -317,14 +335,21 @@ final class MonitorModel: ObservableObject {
     /// The early reads of a session (`SamplingPolicy.earlyReadDelays`), counted from the moment
     /// its first read returned on the sampling queue. The settled one also reads the process
     /// list, whose first read of the session was its baseline.
-    private func scheduleEarlyReads(firstReadAt: TimeInterval) {
+    ///
+    /// `systemReads` false: the session's first snapshot already had its deltas (the recorder
+    /// kept its baselines), so only the process list's settled read is taken.
+    private func scheduleEarlyReads(firstReadAt: TimeInterval, systemReads: Bool = true) {
         let now = ProcessInfo.processInfo.systemUptime
         let delays = SamplingPolicy.earlyReadDelays(interval: systemInterval)
         earlyTimers = delays.map { delay in
             let settled = delay == SamplingPolicy.settledReadDelay
             return oneShotRead(after: firstReadAt + delay - now) { model in
                 let withProcesses = settled && SamplingPolicy.processTickDivisor(page: model.page) != nil
-                let joined = model.inFlight ? JoinedReads() : model.refreshSystem(withProcesses: withProcesses)
+                guard systemReads else {
+                    if withProcesses { model.processes.read() }
+                    return
+                }
+                let joined = model.inFlight ? JoinedReads() : model.refreshSystem(withProcesses: withProcesses, kind: .early)
                 if withProcesses && !joined.contains(.processes) { model.processes.read() }
             }
         }
@@ -340,7 +365,8 @@ final class MonitorModel: ObservableObject {
         tickCount += 1
         let withProcesses = SamplingPolicy.readsProcesses(onTick: tickCount, page: page, interval: systemInterval ?? 2)
         let link = systemExtrasDue(opening: false)
-        let joined = inFlight ? JoinedReads() : refreshSystem(withProcesses: withProcesses, link: link)
+            .filter { systemReads || $0 == SamplingPolicy.settledReadDelay }
+        let joined = inFlight ? JoinedReads() : refreshSystem(withProcesses: withProcesses, link: link, kind: .tick)
         if withProcesses && !joined.contains(.processes) { processes.read() }
         if let wifi = link, !joined.contains(.link) { readLink(wifi: wifi) }
     }
@@ -394,13 +420,15 @@ final class MonitorModel: ObservableObject {
     /// Returns which of those were joined; for one that was not (no read now, or that read
     /// still running), the caller reads it on its own if it wants it.
     @discardableResult
-    func refreshSystem(withProcesses: Bool = false, link: Bool? = nil) -> JoinedReads {
+    func refreshSystem(withProcesses: Bool = false, link: Bool? = nil, kind: RecorderRead = .extra) -> JoinedReads {
         guard panelVisible, page == .system || page == .memory, !sleeping else { return [] }
         guard !inFlight else {
             refreshPending = true
             return []
         }
-        let sinceLastRead = lastReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let recording: SystemRecorder? = recorderEnabled ? recorder : nil
+        let previousRead: TimeInterval? = recording == nil ? lastReadAt : recording?.lastReadUptime
+        let sinceLastRead = previousRead.map { ProcessInfo.processInfo.systemUptime - $0 }
         let wait = SamplingPolicy.delayBeforeRead(sinceLastRead: sinceLastRead)
         guard wait <= 0 else {
             if spacingTimer == nil {
@@ -413,6 +441,10 @@ final class MonitorModel: ObservableObject {
         }
         refreshPending = false
         // This read also serves a request that was still waiting for the window.
+    ///
+    /// With the recorder on, the read goes through it (`SystemRecorder.readForPanel`): it is
+    /// recorded there, `kind` places it in the recorder's cadence, and the spacing counts
+    /// from the recorder's latest read.
         spacingTimer?.invalidate()
         spacingTimer = nil
         inFlight = true
@@ -420,7 +452,16 @@ final class MonitorModel: ObservableObject {
         let join = withProcesses ? processes.beginJoinedRead() : nil
         let linkJoin = link.flatMap { extras.beginJoinedLink(wifi: $0) }
         queue.async { [reader, weak self] in
-            let sample = reader.read()
+            let sample: SystemSnapshot
+            let recorded: RecordedHistory?
+            if let recording {
+                let result = recording.readForPanel(kind)
+                sample = result.snapshot
+                recorded = result.history
+            } else {
+                sample = reader.read()
+                recorded = nil
+            }
             let returnedAt = ProcessInfo.processInfo.systemUptime
             let swept = join?.run()
             let linked = linkJoin?.run()
@@ -435,13 +476,19 @@ final class MonitorModel: ObservableObject {
                 if let linkJoin, let linked {
                     self.extras.finishJoinedLink(linkJoin, result: linked, isWanted: self.wantsLink)
                 }
-                if self.generation == requestGeneration, self.isSampling {
+                // A read the recorder did not record (it stopped meanwhile) is not shown either.
+                if self.generation == requestGeneration, self.isSampling, recording == nil || recorded != nil {
                     let isFirstOfSession = self.lastReadAt == nil
                     self.lastReadAt = returnedAt
-                    self.systemStore.publish(sample)
+                    if let recorded {
+                        self.systemStore.publish(sample, recorded: recorded)
+                    } else {
+                        self.systemStore.publish(sample)
+                    }
                     self.updateTabValues()
                     if isFirstOfSession {
-                        self.scheduleEarlyReads(firstReadAt: returnedAt)
+                        self.scheduleEarlyReads(firstReadAt: returnedAt,
+                                                systemReads: recording == nil || sample.cpu?.usagePercent == nil)
                         // After the first snapshot: it says whether the Network section shows Wi-Fi.
                         self.readSystemExtrasIfDue(opening: true)
                     }
@@ -699,3 +746,95 @@ final class MonitorModel: ObservableObject {
 
     func stop() { updateVisibility(false) }
 }
+
+    // MARK: Background recorder
+
+    private func makeRecorder() -> SystemRecorder {
+        let recorder = SystemRecorder(queue: queue, read: { [reader] in reader.read(parts: $0) },
+                                      resetBaselines: { [reader] in reader.resetBaselines() })
+        // While the panel samples, a tick is the panel's: the main actor reads what the tab shows.
+        recorder.setPanelTick { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.recorderEnabled, self.systemInterval != nil else { return }
+                    self.timerTick()
+                }
+            }
+        }
+        return recorder
+    }
+
+    /// Turns the background recorder on or off. On, it takes over the panel's System and
+    /// Memory reads and the history recorded so far; off, everything is as without it: the
+    /// panel reads only while it shows those tabs, on a timer of its own.
+    func setRecording(_ enabled: Bool) {
+        guard enabled != recorderEnabled else { return }
+        // Whichever way, the panel's sampling session (if any) starts over in the other mode.
+        timer?.invalidate()
+        timer = nil
+        cancelOneShotReads()
+        generation += 1
+        systemInterval = nil
+        if enabled {
+            recorder.adopt(systemStore.recorded)
+        } else {
+            systemStore.showRecorded(recorder.stopAndTakeHistory())
+        }
+        recorderEnabled = enabled
+        configureSampling()
+    }
+
+    /// Sleep, display sleep, screen lock, fast user switching (`PanelSuspension`).
+    func setRecorderSuspended(_ suspended: Bool) {
+        guard suspended != recorderSuspended else { return }
+        recorderSuspended = suspended
+        if recorderEnabled { configureSampling() }
+    }
+
+    /// Stops the recorder for good (termination).
+    func stopRecorder() {
+        if recorderEnabled { recorder.apply(.stopped) }
+    }
+
+    /// The recorder's counterpart of `configureSystemSampling`. The recorder runs whatever the
+    /// panel does; the panel's session starts when System or Memory becomes visible, without a
+    /// baseline reset (the recorder's baselines carry on, so the first snapshot has its deltas)
+    /// and with the recorded history on screen at once. A switch between System and Memory
+    /// keeps the session, as without the recorder.
+    private func configureRecordedSampling(pageChange: Bool) {
+        let interval = SamplingPolicy.recorderInterval(enabled: true, isSuspended: recorderSuspended || sleeping,
+                                                        lowPower: lowPower)
+        let panel = interval == nil ? nil
+            : SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping, lowPower: lowPower)
+        if pageChange, let panel, panel == systemInterval {
+            if SamplingPolicy.processTickDivisor(page: page) != nil {
+                if !processes.isActive { processes.read() }
+            } else {
+                processes.stop()
+            }
+            readSystemExtrasIfDue(opening: true)
+            return
+        }
+        let opens = panel != nil && panel != systemInterval
+        if panel != systemInterval {
+            cancelOneShotReads()
+            generation += 1
+            lastReadAt = nil
+            tickCount = 0
+            systemInterval = panel
+            systemStore.setSampling(panel != nil)
+            if panel == nil {
+                refreshPending = false
+                processes.stop()
+            }
+        }
+        recorder.apply(RecorderPlan(interval: interval, panelSampling: panel != nil, lowPower: lowPower))
+        guard opens else { return }
+        systemStore.showRecorded(recorder.currentHistory())
+        refreshSystem()
+        if SamplingPolicy.processTickDivisor(page: page) != nil {
+            processes.read()
+        } else {
+            processes.stop()
+        }
+    }

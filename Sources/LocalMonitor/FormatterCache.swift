@@ -14,6 +14,7 @@ final class FormatterCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var timeFormatter: DateFormatter?
+    private var shortTimeFormatter: DateFormatter?
     private var builds = 0
     private let center: NotificationCenter
     private var observers: [NSObjectProtocol] = []
@@ -44,6 +45,7 @@ final class FormatterCache: @unchecked Sendable {
     func invalidate() {
         lock.lock()
         timeFormatter = nil
+        shortTimeFormatter = nil
         lock.unlock()
     }
 
@@ -60,6 +62,23 @@ final class FormatterCache: @unchecked Sendable {
             formatter.dateStyle = .none
             formatter.timeStyle = .medium
             timeFormatter = formatter
+            builds += 1
+        }
+        return formatter.string(from: date)
+    }
+
+    /// Time of day without seconds ("14:32"): the minute buckets of the 24-hour charts.
+    func shortTime(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter: DateFormatter
+        if let cached = shortTimeFormatter {
+            formatter = cached
+        } else {
+            formatter = DateFormatter()
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            shortTimeFormatter = formatter
             builds += 1
         }
         return formatter.string(from: date)

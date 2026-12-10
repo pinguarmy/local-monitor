@@ -171,6 +171,62 @@ enum PreviewFixtures {
     /// Apps with their processes, as the process reader groups them.
     static var processes: ProcessSnapshot {
         typealias App = (id: String, name: String, cpu: Double, members: [(String, UInt64, Double)])
+    /// 24 hours ending in `history`: a day's activity at one sample a minute, the last hour
+    /// at 10 s, the last ten minutes at 2 s (as the recorder takes them while the panel is
+    /// closed), with a night's sleep 7.5 to 9 hours ago and the lid closed for four minutes
+    /// 35 minutes ago, so every range has data and real gaps. The recorder never writes a
+    /// sample for those times; the fixture leaves them out the same way.
+    static var recorded: RecordedHistory {
+        var recorded = RecordedHistory()
+        let now: Date = Date()
+        var age: Double = -86_400
+        var resumes: Bool = false
+        while age < -120 {
+            let step: Double = age < -3_600 ? 60 : (age < -600 ? 10 : 2)
+            let night: Bool = age > -32_400 && age < -27_000
+            let lid: Bool = age > -2_100 && age < -1_860
+            if night || lid {
+                resumes = true
+            } else {
+                let time: Date = now.addingTimeInterval(age)
+                recorded.append(pastPoint(age: age, at: time), startsSession: resumes, interval: step, padsPause: true)
+                resumes = false
+            }
+            age += step
+        }
+        let recent: SystemHistory = history
+        for index in recent.cpuUsagePercent.indices {
+            recorded.append(recent.point(index), startsSession: false)
+        }
+        return recorded
+    }
+
+    /// One sample `age` seconds before now (negative): a daily rhythm with slower and faster
+    /// swings on top. Short expressions with explicit types: some compilers' type checkers
+    /// give up on long mixed-literal ones.
+    private static func pastPoint(age: Double, at time: Date) -> RecordedPoint {
+        let minute: Int = Int(-age / 60)
+        let tick: Int = Int(-age / 2)
+        let daily: Double = wave(minute, 1_440, 1.3)
+        let swing: Double = wave(minute, 47) * wave(tick, 23)
+        let cpu: Double = 6 + 14 * daily + 22 * swing
+        let cores: [Double?] = (0..<8).map { core -> Double? in
+            let fast: Double = 1.5 - Double(core) * 0.25
+            let slow: Double = 0.3 - Double(core - 4) * 0.05
+            let scale: Double = core < 4 ? fast : slow
+            return min(100, cpu * scale)
+        }
+        let gigabyte: Double = Double(gib)
+        let usedGB: Double = 4.9 + 0.9 * daily + 0.2 * wave(minute, 90)
+        let down: Double = 150_000 + 2_400_000 * wave(minute, 31, 2) * daily
+        let up: Double = 40_000 + 260_000 * wave(minute, 19, 1) * daily
+        let read: Double = 6_000_000 * wave(minute, 13) * daily
+        let write: Double = 1_800_000 * wave(minute, 11, 3)
+        let gpu: Double = 3 + 18 * wave(minute, 29) * daily
+        return RecordedPoint(time: time, cpu: cpu, cores: cores, memoryUsed: usedGB * gigabyte, gpu: gpu,
+                             download: down, upload: up, diskRead: read, diskWrite: write)
+    }
+
         let apps: [App] = [
             ("app:com.apple.Safari", "Safari",
              38.6, [("Safari Web Content", 92, 2.6)] + Array(repeating: ("Safari Web Content", 51, 2.4), count: 11)

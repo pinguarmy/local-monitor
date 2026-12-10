@@ -9,7 +9,7 @@ import DeviceCore
 // writer (timers and readers live there); views read them.
 
 /// System sampling: the latest snapshot and the in-memory history of the System and Memory
-/// tabs.
+/// tabs (`RecordedHistory`, up to 24 hours) with the chart windows built from it.
 @MainActor
 final class SystemStore: ObservableObject {
     /// The latest snapshot, exactly as the reader returned it.
@@ -25,19 +25,48 @@ final class SystemStore: ObservableObject {
     /// The same flag in an object of its own, for a view that needs only it (the header's
     /// live state), so it is not re-evaluated by every sample.
     let sampling = SamplingFlag()
-    /// Recent traces, as measured. Not `@Published` on its own: it only changes together with
-    /// `snapshot` and is updated first, so an observer woken by `snapshot` always reads the
-    /// matching history. Kept when the panel closes, bounded by its capacity.
-    private(set) var history: SystemHistory
+    /// Everything recorded, as measured. Not `@Published` on its own: it only changes together
+    /// with `snapshot` and is updated first, so an observer woken by `snapshot` always reads
+    /// the matching history (`showRecorded` is the one change without a snapshot, and says so
+    /// itself). Kept when the panel closes, bounded by its tiers.
+    private(set) var recorded: RecordedHistory
     /// False until the current sampling session has published its first snapshot.
     private var sessionHasSnapshot = false
+    /// The chart window last built, for the range and sampling interval it was built for.
+    private var windowCache: (revision: Int, range: ChartRange, interval: TimeInterval, history: SystemHistory)?
 
     /// `initialSnapshot` seeds preview renders; it is displayed but not recorded in `history`.
-    /// `initialHistory` seeds the traces of a preview.
+    /// `initialHistory` / `initialRecorded` seed the traces of a preview. `historyCapacity`
+    /// is the fine tier's (the checks use small ones).
     init(initialSnapshot: SystemSnapshot? = nil, initialHistory: SystemHistory? = nil,
-         historyCapacity: Int = SystemHistory.defaultCapacity) {
+         initialRecorded: RecordedHistory? = nil, historyCapacity: Int = RecordedHistory.fineCapacity) {
         snapshot = initialSnapshot
-        history = initialHistory ?? SystemHistory(capacity: historyCapacity)
+        recorded = initialRecorded ?? initialHistory.map { RecordedHistory($0, fineCapacity: historyCapacity) }
+            ?? RecordedHistory(fineCapacity: historyCapacity)
+    }
+
+    /// The 2-minute window at the current sampling interval: what the charts showed before
+    /// they had ranges.
+    var history: SystemHistory { window(.twoMinutes) }
+
+    /// The samples a chart of `range` draws (`RecordedHistory.window`), built once per
+    /// recorded change, range and sampling interval.
+    /// One window is kept: a 24-hour window is about 280 KB of samples, and only the selected
+    /// range is drawn.
+    func window(_ range: ChartRange, interval: TimeInterval = SamplingPolicy.systemSampleInterval) -> SystemHistory {
+        if let cache = windowCache, cache.revision == recorded.revision, cache.range == range, cache.interval == interval {
+            return cache.history
+        }
+        let history = recorded.window(range, interval: interval)
+        windowCache = (recorded.revision, range, interval, history)
+        return history
+    }
+
+    /// The heat strip's per-core window for `range` (`RecordedHistory.coreWindow`): the chart
+    /// window itself at 2 minutes and at 10 minutes, the 10-minute window otherwise.
+    func coreWindow(_ range: ChartRange, interval: TimeInterval = SamplingPolicy.systemSampleInterval) -> SystemHistory {
+        range == .twoMinutes || range == .tenMinutes
+            ? window(range, interval: interval) : recorded.coreWindow(range, interval: interval)
     }
 
     /// Sampling started or stopped. Every start begins a new session, whose first snapshot
@@ -50,12 +79,29 @@ final class SystemStore: ObservableObject {
     }
 
     /// Records a measured sample and publishes it unchanged; called for every sample of a
-    /// session. Only the first one gets carried values next to it, and a gap in the history
-    /// before it when an earlier session left samples there.
+    /// session while the recorder is off. Only the first one gets carried values next to it,
+    /// and a gap in the history before it when an earlier session left samples there.
     func publish(_ measured: SystemSnapshot) {
         let isFirstOfSession = !sessionHasSnapshot
-        if isFirstOfSession, !history.isEmpty { history.appendGap(at: measured.timestamp) }
-        history.append(measured)
+        recorded.append(RecordedPoint(measured), startsSession: isFirstOfSession)
+        finishPublishing(measured, isFirstOfSession: isFirstOfSession)
+    }
+
+    /// Publishes a sample the recorder has already recorded, with its history as of that
+    /// sample (`SystemRecorder.readForPanel`).
+    func publish(_ measured: SystemSnapshot, recorded: RecordedHistory) {
+        self.recorded = recorded
+        finishPublishing(measured, isFirstOfSession: !sessionHasSnapshot)
+    }
+
+    /// Shows the recorder's history without a new snapshot: the panel opens on the charts as
+    /// recorded, before its first read is back.
+    func showRecorded(_ recorded: RecordedHistory) {
+        objectWillChange.send()
+        self.recorded = recorded
+    }
+
+    private func finishPublishing(_ measured: SystemSnapshot, isFirstOfSession: Bool) {
         sessionHasSnapshot = true
         carried = isFirstOfSession
             ? SnapshotContinuity.carried(for: measured,
