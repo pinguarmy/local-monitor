@@ -79,6 +79,10 @@ struct StandaloneRunner {
             ("Wi-Fi JSON and privacy", WiFiReaderTests().testWiFiSnapshotJSONHasNoNetworkIdentity),
             ("menu bar load sample", system.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
             ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal),
+            ("per-core sampler delta rule", NarrowReaderTests().testPerCoreSamplerFollowsTheSharedDeltaRule),
+            ("per-core sampler wraps and failed reads", NarrowReaderTests().testPerCoreSamplerWrapsTicksAndDropsTheBaselineOnAFailedRead),
+            ("per-core sample counts", NarrowReaderTests().testPerCoreSampleCarriesTheSamplersCounts),
+            ("interface rate sampler rules", NarrowReaderTests().testInterfaceRateSamplerUsesThePerInterfaceRules),
             ("host text sanitising", HostInfoTests().testTextKeepsDisplayStringsAndRejectsGarbage),
             ("host version and model tokens", HostInfoTests().testTokensAcceptOnlyCodeCharacters),
             ("host boot time", HostInfoTests().testBootDateRejectsZeroFutureAndMalformedValues),
@@ -109,9 +113,17 @@ struct StandaloneRunner {
     private static func verifyLive() throws {
         let reader = SystemReader()
         let loadReader = SystemLoadReader()
+        let coreReader = PerCoreLoadReader()
+        let rateReader = InterfaceRateReader()
         let processReader = ProcessReader()
         let firstLoad = loadReader.read()
         XCTAssertNil(firstLoad.cpuUsagePercent)
+        let firstCores = coreReader.read()
+        XCTAssertNil(firstCores.usagePercent)
+        XCTAssertTrue(firstCores.cores?.allSatisfy { $0.usagePercent == nil } ?? true)
+        let firstRates = rateReader.read()
+        XCTAssertNil(firstRates.downloadBytesPerSecond)
+        XCTAssertNil(firstRates.intervalSeconds)
         let firstProcesses = processReader.read()
         XCTAssertNil(firstProcesses.readableCPUPercent)
         XCTAssertTrue(firstProcesses.readableProcessCount > 0)
@@ -129,6 +141,24 @@ struct StandaloneRunner {
         let second = reader.read()
         let secondCost = ProcessInfo.processInfo.systemUptime - secondStart
         let secondLoad = loadReader.read()
+        let secondCores = coreReader.read()
+        let secondRates = rateReader.read()
+        if let usage = secondCores.usagePercent { XCTAssertTrue((0...100).contains(usage)) }
+        if let cores = secondCores.cores {
+            XCTAssertEqual(cores.count, second.cpu?.logicalCoreCount ?? -1)
+            XCTAssertEqual(cores.map { $0.kind }, second.cpu?.cores?.map { $0.kind } ?? [])
+            XCTAssertTrue(cores.allSatisfy { ($0.usagePercent ?? 0) >= 0 && ($0.usagePercent ?? 0) <= 100 })
+        }
+        XCTAssertEqual(secondCores.performanceCoreCount, second.cpu?.performanceCoreCount)
+        if let interval = secondRates.intervalSeconds {
+            XCTAssertTrue(interval >= 2)
+            XCTAssertTrue((secondRates.downloadBytesPerSecond ?? 0) >= 0 && (secondRates.uploadBytesPerSecond ?? 0) >= 0)
+            XCTAssertEqual(secondRates.interfaces?.map { $0.name } ?? [], second.network?.interfaces?.map { $0.name } ?? [])
+        }
+        coreReader.resetBaseline()
+        rateReader.resetBaseline()
+        XCTAssertNil(coreReader.read().usagePercent)
+        XCTAssertNil(rateReader.read().intervalSeconds)
         if let usage = secondLoad.cpuUsagePercent { XCTAssertTrue((0...100).contains(usage)) }
         if let percent = secondLoad.memoryUsedPercent { XCTAssertTrue((0...100).contains(percent)) }
         XCTAssertTrue((second.cpu?.logicalCoreCount ?? 0) > 0)

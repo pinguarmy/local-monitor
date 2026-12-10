@@ -28,39 +28,25 @@ public final class SystemReader {
         "Network totals count only active physical enN interfaces, deduplicated by interface index; loopback, VPN, bridge, AWDL and other overlay interfaces are excluded. Byte counters are the 64-bit counters of the interface MIB. Rates add up the counter deltas of the interfaces present in both samples; a direction in which one of them was reset has no rate in that sample. They are not internet billing totals."
     ]
 
-    private struct CPUBaseline {
-        let uptime: Double
-        let aggregate: CPUTicks
-        let cores: [CPUTicks]?
-    }
-
     private let host: host_t
-    private let logicalCoreCount: Int
     private let physicalCoreCount: Int?
-    private let coreKinds: [CPUCoreKind]?
-    private let performanceCoreCount: Int?
-    private let efficiencyCoreCount: Int?
+    /// CPU ticks and network counters are sampled by the same code as `PerCoreLoadReader` and
+    /// `InterfaceRateReader` (NarrowReaders.swift).
+    private let cpuSampler: CPUTickSampler
+    private let networkSampler = NetworkRateSampler()
     private let memoryReader = MemoryReader()
-    private let networkReader = NetworkReader()
     private let gpuReader = GPUReader()
     private let volumeReader = VolumeReader()
     private let diskIOReader = DiskIOReader()
 
-    private var cpuBaseline: CPUBaseline?
     private var memoryBaseline: (uptime: Double, counters: VMActivityCounters)?
-    private var networkBaseline: NetworkBaseline?
     private var diskIOBaseline: DiskIOBaseline?
     private var volumeCache: (uptime: Double, root: DiskStats?, volumes: [VolumeStats]?)?
 
     public init() {
         host = mach_host_self()
-        let logical = max(1, Int(Sysctl.int32("hw.logicalcpu") ?? Int32(ProcessInfo.processInfo.processorCount)))
-        logicalCoreCount = logical
+        cpuSampler = CPUTickSampler.forThisMac()
         physicalCoreCount = Sysctl.int32("hw.physicalcpu").flatMap { $0 > 0 ? Int($0) : nil }
-        let kinds = CPUReader.coreKinds(logicalCount: logical)
-        coreKinds = kinds
-        performanceCoreCount = kinds.map { $0.filter { $0 == .performance }.count }
-        efficiencyCoreCount = kinds.map { $0.filter { $0 == .efficiency }.count }
     }
 
     deinit {
@@ -71,9 +57,9 @@ public final class SystemReader {
     /// The next CPU percentages and every rate (network, disk I/O, memory activity) will be nil
     /// until the following read. Disk capacity is not a delta and keeps its refresh schedule.
     public func resetBaselines() {
-        cpuBaseline = nil
+        cpuSampler.reset()
         memoryBaseline = nil
-        networkBaseline = nil
+        networkSampler.reset()
         diskIOBaseline = nil
     }
 
@@ -97,31 +83,16 @@ public final class SystemReader {
     }
 
     private func readCPU(uptime: Double) -> CPUStats {
-        var usage: Double?
-        var cores: [CPUCoreStats]?
-        // The per-core call also yields the aggregate; the host-wide call is only a fallback.
-        let perCore = CPUReader.perCoreTicks(host: host)
-        if let aggregate = perCore.map(CPUTicks.aggregate) ?? CPUReader.aggregateTicks(host: host) {
-            let window = SystemMetrics.deltaWindow(now: uptime, baseline: cpuBaseline?.uptime)
-            let baseline = window.elapsed == nil ? nil : cpuBaseline
-            if let elapsed = window.elapsed, let baseline {
-                usage = aggregate.utilization(since: baseline.aggregate, maximumTotalTicks: SystemMetrics.maximumTicks(elapsed: elapsed, cores: logicalCoreCount))
-            }
-            if let perCore {
-                cores = SystemMetrics.cores(current: perCore, previous: baseline?.cores, kinds: coreKinds,
-                                            maximumTicksPerCore: window.elapsed.map { SystemMetrics.maximumTicks(elapsed: $0, cores: 1) })
-            }
-            if window.replacesBaseline { cpuBaseline = CPUBaseline(uptime: uptime, aggregate: aggregate, cores: perCore) }
-        } else {
-            cpuBaseline = nil
-        }
+        let measurement = cpuSampler.read(host: host, uptime: uptime)
         var averages = [Double](repeating: 0, count: 3)
         let loadCount = getloadavg(&averages, 3)
-        return CPUStats(logicalCoreCount: logicalCoreCount, physicalCoreCount: physicalCoreCount, usagePercent: usage,
+        return CPUStats(logicalCoreCount: cpuSampler.logicalCoreCount, physicalCoreCount: physicalCoreCount,
+                        usagePercent: measurement.usagePercent,
                         loadAverage1: loadCount >= 1 ? averages[0] : nil,
                         loadAverage5: loadCount >= 2 ? averages[1] : nil,
                         loadAverage15: loadCount >= 3 ? averages[2] : nil,
-                        cores: cores, performanceCoreCount: performanceCoreCount, efficiencyCoreCount: efficiencyCoreCount)
+                        cores: measurement.cores, performanceCoreCount: cpuSampler.performanceCoreCount,
+                        efficiencyCoreCount: cpuSampler.efficiencyCoreCount)
     }
 
     private func readMemory(uptime: Double) -> MemoryStats? {
@@ -166,15 +137,7 @@ public final class SystemReader {
     }
 
     private func readNetwork(uptime: Double) -> NetworkStats? {
-        guard let interfaces = networkReader.read() else {
-            networkBaseline = nil
-            return nil
-        }
-        let stats = SystemMetrics.network(interfaces: interfaces, uptime: uptime, previous: networkBaseline)
-        if SystemMetrics.deltaWindow(now: uptime, baseline: networkBaseline?.uptime).replacesBaseline {
-            networkBaseline = NetworkBaseline(uptime: uptime, interfaces: interfaces)
-        }
-        return stats
+        networkSampler.read(uptime: uptime)
     }
 
     private static func thermalState(_ state: ProcessInfo.ThermalState) -> ThermalState {
