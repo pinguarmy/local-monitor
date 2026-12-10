@@ -622,6 +622,15 @@ enum DSTickGaugeLayout {
         percent >= threshold
     }
 
+    /// Leading edge of the threshold label: 3 pt left of its tick or 6 pt right of it (see
+    /// `labelLeftOfThreshold`), but never outside the gauge. A label wider than the room on
+    /// its side (a long translation, a threshold near an end) is pushed back in.
+    static func thresholdLabelX(percent: Double, threshold: Double, labelWidth: CGFloat, width: CGFloat) -> CGFloat {
+        let tick = x(percent: threshold, width: width)
+        let preferred = labelLeftOfThreshold(percent: percent, threshold: threshold) ? tick - 3 - labelWidth : tick + 6
+        return max(0, min(preferred, width - labelWidth))
+    }
+
     /// Below the service threshold the fill and marker turn to the warning colour (next to the
     /// label that says what the threshold means).
     static func tone(percent: Double, threshold: Double?) -> DSTone {
@@ -694,11 +703,9 @@ struct DSTickGauge: View, Equatable {
                     tick.addLine(to: CGPoint(x: x, y: y + 7))
                     context.stroke(tick, with: .color(colors.color(.warn)), lineWidth: 1.5)
                     let text = DSType.text(DSStrings.serviceBelow(String(format: "%.0f", limit)), .tick, colors.color(.ink3))
-                    if L.labelLeftOfThreshold(percent: percent, threshold: limit) {
-                        context.dsDraw(text, x: x - 3, baseline: y - 4, anchor: .trailing)
-                    } else {
-                        context.dsDraw(text, x: x + 6, baseline: y - 4, anchor: .leading)
-                    }
+                    let labelX = L.thresholdLabelX(percent: percent, threshold: limit,
+                                                   labelWidth: context.dsMeasure(text).width, width: size.width)
+                    context.dsDraw(text, x: labelX, baseline: y - 4, anchor: .leading)
                 }
 
                 var marker = Path()

@@ -206,6 +206,15 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(Gauge.ticks.count == 21 && Gauge.ticks.filter { $0.major }.map { $0.percent } == [0, 25, 50, 75, 100], "ds ticks every 5, majors every 25")
     check(Gauge.labelLeftOfThreshold(percent: 89.4, threshold: 80) && Gauge.labelLeftOfThreshold(percent: 80, threshold: 80)
             && !Gauge.labelLeftOfThreshold(percent: 74, threshold: 80), "ds threshold label avoids the marker")
+    // The label keeps its side of the tick but never leaves the gauge.
+    let thresholdTick = Gauge.x(percent: 80, width: 388)
+    check(near(Gauge.thresholdLabelX(percent: 89.4, threshold: 80, labelWidth: 66, width: 388), thresholdTick - 69),
+          "ds threshold label ends 3 pt left of its tick")
+    check(near(Gauge.thresholdLabelX(percent: 74, threshold: 80, labelWidth: 66, width: 388), thresholdTick + 6),
+          "ds threshold label starts 6 pt right of its tick")
+    check(near(Gauge.thresholdLabelX(percent: 74, threshold: 80, labelWidth: 90, width: 388), 298), "ds a long threshold label stays inside on the right")
+    check(near(Gauge.thresholdLabelX(percent: 50, threshold: 10, labelWidth: 66, width: 388), 0), "ds a threshold label stays inside on the left")
+    check(near(Gauge.thresholdLabelX(percent: 50, threshold: 10, labelWidth: 500, width: 388), 0), "ds an oversized threshold label starts at the left edge")
     check(Gauge.tone(percent: 89.4, threshold: 80) == .normal && Gauge.tone(percent: 79.9, threshold: 80) == .warning
             && Gauge.tone(percent: 20, threshold: nil) == .normal, "ds gauge warns below the threshold only")
     check(Gauge.spoken(percent: 89.4, threshold: 80) == "89 percent, service is recommended below 80 percent"

@@ -79,23 +79,31 @@ struct DSProcessHeaderRow: View {
         DSType.text(text, .tileLabel, active ? .ink1 : .ink3, in: palette).dsSingleLine()
     }
 
+    static let chevronGap: CGFloat = 4
+    static let chevronWidth: CGFloat = 9
+
     /// What VoiceOver adds to a sortable column's name.
     static func spokenState(_ key: DSProcessSortKey, sort: DSProcessSort) -> String {
         guard sort.key == key else { return DSStrings.notSorted }
         return sort.ascending ? DSStrings.sortedAscending : DSStrings.sortedDescending
     }
 
-    private func sortable(_ text: String, _ key: DSProcessSortKey, width: CGFloat) -> some View {
+    /// `chevronHangs`: the label stays right-aligned over its numbers and the chevron hangs
+    /// into the free space after the column. The CPU column is too narrow to hold both, and
+    /// its neighbour's label leaves that space; Memory keeps label and chevron inside.
+    private func sortable(_ text: String, _ key: DSProcessSortKey, width: CGFloat, chevronHangs: Bool = false) -> some View {
         Button {
             onSort(key)
         } label: {
-            HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .center, spacing: Self.chevronGap) {
                 label(text, active: sort.key == key)
                 if sort.key == key {
                     DSChevronMark(direction: sort.ascending ? .up : .down, ink: .ink1)
+                        .frame(width: Self.chevronWidth)
                 }
             }
             .fixedSize()
+            .offset(x: chevronHangs && sort.key == key ? Self.chevronGap + Self.chevronWidth : 0)
             .frame(width: width, height: 18, alignment: .trailing)
             .contentShape(Rectangle())
         }
@@ -109,7 +117,7 @@ struct DSProcessHeaderRow: View {
             label(DSStrings.columnRank).frame(width: DSProcessColumns.rank + DSProcessColumns.disclosure, alignment: .leading)
             label(DSStrings.columnApp).frame(maxWidth: .infinity, alignment: .leading)
             label(DSStrings.columnProcesses).frame(width: DSProcessColumns.processes, alignment: .trailing)
-            sortable(DSStrings.columnCPU, .cpu, width: DSProcessColumns.cpu)
+            sortable(DSStrings.columnCPU, .cpu, width: DSProcessColumns.cpu, chevronHangs: true)
             sortable(DSStrings.columnMemory, .memory, width: DSProcessColumns.memory)
             Color.clear.frame(width: DSProcessColumns.bar, height: 1)
         }
@@ -170,11 +178,13 @@ struct DSProcessRowView: View, Equatable {
     }
 
     var body: some View {
+        // Cells are ZStacks, not Groups: an empty Group has no frame, and an absent reading
+        // must leave its column empty, not hand the width to the name.
         HStack(alignment: .center, spacing: 0) {
             DSType.text(rankText, .tableRank, .ink3, in: palette)
                 .dsSingleLine()
                 .frame(width: DSProcessColumns.rank, alignment: .leading)
-            Group {
+            ZStack {
                 if isChild {
                     DSTreeGuide(isLast: row.isLastChild)
                         .stroke(palette.ink3.color(opacity: 0.7), lineWidth: 1)
@@ -189,21 +199,21 @@ struct DSProcessRowView: View, Equatable {
                 .truncationMode(.tail)
                 .padding(.trailing, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
+            ZStack {
                 if let count = row.processCount {
                     DSType.text("\(count)", .tableNumber, .ink2, in: palette).dsSingleLine()
                 }
             }
             .frame(width: DSProcessColumns.processes, alignment: .trailing)
-            Group {
+            ZStack {
                 if let cpuText { cpuText.dsSingleLine() }
             }
             .frame(width: DSProcessColumns.cpu, alignment: .trailing)
-            Group {
+            ZStack {
                 if let memoryText { memoryText.dsSingleLine() }
             }
             .frame(width: DSProcessColumns.memory, alignment: .trailing)
-            Group {
+            ZStack {
                 if row.barFraction != nil {
                     DSRowBar(fraction: row.barFraction, ink: row.kind == .app ? .accent : .ink3)
                 }

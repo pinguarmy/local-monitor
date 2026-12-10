@@ -54,11 +54,12 @@ enum DSStrings {
     // MARK: Gauges
 
     static func percentSpoken(_ value: String) -> String { tr(en: "\(value) percent", zh: "\(value)%") }
+    /// Short in both languages: at a threshold of 80 % it has 71 pt to the right of its tick.
     static func serviceBelow(_ threshold: String) -> String {
-        tr(en: "service < \(threshold)", zh: "低于 \(threshold) 建议检修")
+        tr(en: "service < \(threshold)", zh: "< \(threshold) 建议维修")
     }
     static func serviceBelowSpoken(_ threshold: String) -> String {
-        tr(en: "service is recommended below \(threshold) percent", zh: "低于 \(threshold)% 建议检修")
+        tr(en: "service is recommended below \(threshold) percent", zh: "低于 \(threshold)% 建议维修")
     }
     static var capacityRatio: String { tr(en: "Capacity ratio", zh: "容量比") }
     static var charge: String { tr(en: "Charge", zh: "电量") }
