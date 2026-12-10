@@ -16,7 +16,7 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
     check(DSRGB(0x007A67).hex == "#007A67", "ds hex round trip")
     check(DSPalette.light.accent == DSRGB(0x007A67) && DSPalette.dark.accent == DSRGB(0x25CCA8), "ds accent tokens")
     check(DSPalette.light.ink1 == DSRGB(0x17191B) && DSPalette.dark.ink1 == DSRGB(0xECEEEF), "ds ink1 tokens")
-    check(DSPalette.light.track == DSRGB(0xDDDEDB) && DSPalette.dark.track == DSRGB(0x404347), "ds track tokens")
+    check(DSPalette.light.track == DSRGB(0xD6D7D4) && DSPalette.dark.track == DSRGB(0x46494D), "ds track tokens")
     check(DSPalette.light.warnFill == DSRGB(0xE08A00) && DSPalette.light.warn == DSRGB(0xA65700), "ds warn text and fill differ in light")
     check(near(DSRGB(0xFFFFFF).contrast(against: DSRGB(0x000000)), 21, 0.01), "ds contrast of black on white is 21")
     check(near(DSRGB(0x808080).contrast(against: DSRGB(0x808080)), 1), "ds contrast of a colour with itself is 1")
@@ -50,16 +50,38 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
         check(high != base, "ds palettes differ by contrast dark=\(dark)")
     }
 
-    // Dark rules, axes, tracks and the hover wash stay visible where the panel is drawn: on
-    // the surface token and on the vibrant material behind it (rendered about #262626), in
-    // that order of strength; the earlier values (#303236 rule, #2C2E32 track) fell below
-    // 1.2:1 on the material and vanished.
+    // Dark rules, axes and tracks stay visible where the panel is drawn: on the surface token
+    // and on the vibrant material behind it (#323232 in sRGB; an unconverted Generic RGB render
+    // reads #262626, which once made these look stronger than they were), in that order of
+    // strength; the earlier values (#303236 rule, #2C2E32 track) vanished on the material.
     let dark = DSPalette.dark
+    check(DSPalette.darkMaterial == DSRGB(0x323232) && DSPalette.lightMaterial == DSRGB(0xECECEC)
+            && dark.material == DSPalette.darkMaterial && DSPalette.light.material == DSPalette.lightMaterial,
+          "ds the materials are the sRGB values of the rendered panel")
     for (background, place) in [(dark.surface, "surface"), (DSPalette.darkMaterial, "material")] {
         check(dark.axis.contrast(against: background) >= 1.9, "ds dark axis visible on the \(place)")
         check(dark.rule.contrast(against: background) >= 1.6, "ds dark rule visible on the \(place)")
         check(dark.track.contrast(against: background) >= 1.4, "ds dark track visible on the \(place)")
-        check(dark.hover.contrast(against: background) >= 1.3, "ds dark hover visible on the \(place)")
+    }
+    // Light rules and tracks on the light material (the spec's #DADBD8 / #DDDEDB read 1.19 and 1.16:1).
+    let light = DSPalette.light
+    check(light.rule.contrast(against: DSPalette.lightMaterial) >= 1.24 && light.track.contrast(against: DSPalette.lightMaterial) >= 1.2
+            && light.axis.contrast(against: DSPalette.lightMaterial) > light.rule.contrast(against: DSPalette.lightMaterial),
+          "ds light axis > rule > track, visible on the material")
+    // The hover wash is ink1 over the material (8 % dark, 6 % light): it shows in both
+    // appearances (the light #EAEBE8 fill was 1.01:1 on the material), and text on it keeps
+    // 3:1 because a raised row draws its ink3 runs in ink2.
+    for palette in [DSPalette.light, DSPalette.dark, DSPalette(isDark: false, increasedContrast: true),
+                    DSPalette(isDark: true, increasedContrast: true)] {
+        let name = "dark \(palette.isDark), contrast \(palette.increasedContrast)"
+        check(palette.hover == palette.ink1.mixed(over: palette.material, opacity: palette.hoverOpacity)
+                && palette.hover.contrast(against: palette.material) >= 1.1, "ds hover wash visible on the material (\(name))")
+        check(palette.raised.ink3 == palette.ink2 && palette.raised.ink1 == palette.ink1 && palette.raised.rule == palette.rule,
+              "ds a raised row only lifts ink3 (\(name))")
+        check(palette.raised.rgb(.ink3).contrast(against: palette.hover) >= 3
+                && palette.raised.rgb(.ink2).contrast(against: palette.hover) >= 3
+                && palette.raised.rgb(.ink1).contrast(against: palette.hover) >= 4.5,
+              "ds text on a hovered row keeps 3:1 (\(name))")
     }
     check(dark.axis.contrast(against: dark.surface) > dark.rule.contrast(against: dark.surface)
           && dark.rule.contrast(against: dark.surface) > dark.track.contrast(against: dark.surface),
@@ -67,7 +89,8 @@ func runDSFoundationChecks(_ check: (Bool, String) -> Void) {
     check(dark.accent.contrast(against: dark.track) >= 3 && dark.ink3.contrast(against: dark.track) >= 1.8,
           "ds dark fills on the track stay distinct")
     let darkHigh = DSPalette(isDark: true, increasedContrast: true)
-    check(darkHigh.strong.contrast(against: darkHigh.track) >= 7, "ds strong fill stands off the increased-contrast track")
+    // The increased-contrast track is the rule, lighter now that it is tuned on the material.
+    check(darkHigh.strong.contrast(against: darkHigh.track) >= 6, "ds strong fill stands off the increased-contrast track")
     check(DSKeycapHint.borderInk == .axis && dark.axis.contrast(against: dark.surface) > dark.rule.contrast(against: dark.surface),
           "ds keycap border uses the axis ink")
 

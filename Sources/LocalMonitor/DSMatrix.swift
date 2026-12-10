@@ -202,8 +202,8 @@ struct DSHeatStripLayout: Equatable {
     /// Accent opacity of a step over the track colour. Step 0 is the bare track: a core below
     /// 12.5 % is idle for this purpose, and an idle strip should look empty. The light ramp
     /// starts at 0.28: the light accent over the light track needs that for the first step to
-    /// stand 1.4:1 off the track. The dark one needs 0.25 on the dark track (#404347) and the
-    /// increased-contrast track (#484B50), which are lighter than they were.
+    /// stand 1.4:1 off the track. The dark one needs 0.25 on the dark track (#46494D) and the
+    /// increased-contrast track (#4F5257), which are lighter than they were.
     static func opacity(step: Int, dark: Bool) -> Double {
         let ramp: [Double] = dark ? [0, 0.25, 0.37, 0.49, 0.61, 0.74, 0.87, 1] : [0, 0.28, 0.40, 0.52, 0.64, 0.76, 0.88, 1]
         return ramp[min(steps - 1, max(0, step))]

@@ -79,7 +79,7 @@ struct DSPalette: Equatable {
     let surface: DSRGB
     let ink1: DSRGB
     let ink2: DSRGB
-    let ink3: DSRGB
+    private(set) var ink3: DSRGB
     let rule: DSRGB
     /// Chart axes and node outlines: one step stronger than a rule.
     let axis: DSRGB
@@ -91,6 +91,9 @@ struct DSPalette: Equatable {
     let warn: DSRGB
     let warnFill: DSRGB
     let crit: DSRGB
+    /// A hovered or expanded table row: ink1 at `hoverOpacity` over the material, so the wash
+    /// shows on whatever the popover's vibrancy puts behind it. This is its colour over the
+    /// measured material; the table paints the translucent ink itself.
     let hover: DSRGB
 
     init(isDark: Bool, increasedContrast: Bool = false) {
@@ -106,34 +109,35 @@ struct DSPalette: Equatable {
             ink3 = DSRGB(0x7F848A)
             // The specification's dark rule, axis, track and hover (#303236, #3A3D42, #2C2E32,
             // #25272A) were set against its #1B1C1E stand-in for the popover. The real dark
-            // popover material is lighter (it renders as #262626 offscreen), and on it those
-            // values all but vanished: a rule came out darker than the panel. These keep the
-            // spec's intent, a visible 1 pt rule, a lighter track and a hover fill above the
-            // material (see `DSPalette.darkMaterial` and the checks on it).
-            baseRule = DSRGB(0x484B50)
-            baseAxis = DSRGB(0x53565C)
-            baseTrack = DSRGB(0x404347)
+            // popover material is lighter (#323232 in sRGB offscreen), and on it those values
+            // all but vanished: a rule came out darker than the panel. These keep the spec's
+            // intent, a visible 1 pt rule, a lighter track and an axis above both, measured in
+            // sRGB against the material (see `DSPalette.darkMaterial` and the checks on it).
+            baseRule = DSRGB(0x4F5257)
+            baseAxis = DSRGB(0x5A5D63)
+            baseTrack = DSRGB(0x46494D)
             accent = DSRGB(0x25CCA8)
             strong = DSRGB(0xE6E8EA)
             warn = DSRGB(0xFFB224)
             warnFill = DSRGB(0xFFB224)
             crit = DSRGB(0xFF6257)
-            hover = DSRGB(0x3A3C40)
         } else {
             surface = DSRGB(0xF4F4F2)
             ink1 = DSRGB(0x17191B)
             ink2 = DSRGB(0x575C61)
             ink3 = DSRGB(0x696E73)
-            baseRule = DSRGB(0xDADBD8)
+            // Against the light material (#ECECEC in sRGB) the spec's #DADBD8 rule and #DDDEDB
+            // track measured 1.19 and 1.16:1; one step darker keeps them visible on it.
+            baseRule = DSRGB(0xD4D5D2)
             baseAxis = DSRGB(0xC9CAC7)
-            baseTrack = DSRGB(0xDDDEDB)
+            baseTrack = DSRGB(0xD6D7D4)
             accent = DSRGB(0x007A67)
             strong = DSRGB(0x2A2D30)
             warn = DSRGB(0xA65700)
             warnFill = DSRGB(0xE08A00)
             crit = DSRGB(0xC92A21)
-            hover = DSRGB(0xEAEBE8)
         }
+        hover = ink1.mixed(over: isDark ? Self.darkMaterial : Self.lightMaterial, opacity: isDark ? 0.08 : 0.06)
         if increasedContrast {
             rule = ink3
             axis = ink3
@@ -148,12 +152,25 @@ struct DSPalette: Equatable {
     static let light = DSPalette(isDark: false)
     static let dark = DSPalette(isDark: true)
 
-    /// The dark popover material as the panel renders it offscreen (measured): the
+    /// The dark popover material as the panel renders it offscreen, in sRGB (measured on a
+    /// render converted to sRGB; the raw pixels of a Generic RGB bitmap read #262626): the
     /// background the dark rule, axis, track and hover tokens must stand off. `surface` stays
     /// the specification's #1B1C1E, the reference of the text contrast checks.
-    static let darkMaterial = DSRGB(0x262626)
-    /// The light popover material as the panel renders it offscreen (measured).
-    static let lightMaterial = DSRGB(0xE7E7E7)
+    static let darkMaterial = DSRGB(0x323232)
+    /// The light popover material as the panel renders it offscreen, in sRGB (raw #E7E7E7).
+    static let lightMaterial = DSRGB(0xECECEC)
+    /// The material of this appearance (the gallery paints it behind its sheets).
+    var material: DSRGB { isDark ? Self.darkMaterial : Self.lightMaterial }
+    /// Opacity of ink1 in the hover wash (`hover`).
+    var hoverOpacity: Double { isDark ? 0.08 : 0.06 }
+
+    /// The palette of a hovered or expanded row: its ink3 runs (rank, chevron, counts, the
+    /// bucket's bar) are drawn in ink2, which keeps 3:1 on the hover wash where ink3 would not.
+    var raised: DSPalette {
+        var copy = self
+        copy.ink3 = ink2
+        return copy
+    }
 
     func rgb(_ ink: DSInk) -> DSRGB {
         switch ink {

@@ -291,7 +291,10 @@ extension AppDelegate {
             return false
         }
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        guard let data = bitmap.representation(using: .png, properties: [:]) else {
+        // The cached bitmap is in Generic RGB: converted, the PNG's pixels are the sRGB values
+        // the tokens are written in, so a colour picked from it compares with them directly.
+        guard let data = (bitmap.converting(to: .sRGB, renderingIntent: .default) ?? bitmap)
+            .representation(using: .png, properties: [:]) else {
             print("UI_PREVIEW_FAILED PNG encoding")
             return false
         }

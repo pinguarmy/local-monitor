@@ -109,14 +109,16 @@ enum DSGallery {
         let renderer = ImageRenderer(content: view)
         renderer.scale = variant.scale
         guard let image = renderer.cgImage else { return nil }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        return (bitmap.converting(to: .sRGB, renderingIntent: .default) ?? bitmap).representation(using: .png, properties: [:])
     }
 
     nonisolated static func tr(_ en: String, _ zh: String) -> String { DSStrings.tr(en: en, zh: zh) }
 }
 
 /// The mock panel column a sheet is drawn in. The real panel keeps the popover material; an
-/// offscreen render has none, so the sheet paints the surface token the material approximates.
+/// offscreen render has none, so the sheet paints the material as the panel renders it
+/// (`DSPalette.material`): rules, tracks and the hover wash look as they will in the panel.
 struct DSGalleryPage: View {
     let title: String
     let dark: Bool
@@ -135,7 +137,7 @@ struct DSGalleryPage: View {
             content
         }
         .frame(width: DSGrid.panelWidth, alignment: .leading)
-        .background(palette.color(.surface))
+        .background(palette.material.color)
     }
 }
 
@@ -264,7 +266,7 @@ private struct DSGalleryGrid: View {
 extension DSGallery {
     static func tokensSheet() -> DSGallerySheet {
         let tokens: [(String, DSInk, String)] = [
-            ("surface", .surface, "≈ popover material, never painted"),
+            ("surface", .surface, "text contrast reference, never painted"),
             ("ink1", .ink1, "values, names"),
             ("ink2", .ink2, "labels, units"),
             ("ink3", .ink3, "captions, ticks, keys"),
@@ -276,7 +278,7 @@ extension DSGallery {
             ("warn", .warn, "warning (text)"),
             ("warnFill", .warnFill, "warning (fill)"),
             ("crit", .crit, "critical"),
-            ("hover", .hover, "hover row"),
+            ("hover", .hover, "hover row · ink1 8 % dark, 6 % light"),
         ]
         let fills: [(String, DSFill, String)] = [
             ("app", .app, "accent solid · resident, apps"),
@@ -358,10 +360,10 @@ extension DSGallery {
             DSTile(label: tr("Reported max", "系统上报"), value: .number("90", unit: "%")),
         ]
         let machine = [
-            DSTile(label: tr("Thermal", "温控状态"), value: .ladder(.thermal(level: 1), word: tr("Nominal", "正常"))),
-            DSTile(label: tr("SoC", "芯片温度"), value: .number("48.2", unit: "°C")),
-            DSTile(label: tr("SSD", "硬盘温度"), value: .number("36.0", unit: "°C")),
-            DSTile(label: tr("Low Power", "低电量模式"), value: .word(tr("Off", "关"))),
+            DSTile(label: tr("Thermal", "热状态"), value: .ladder(.thermal(level: 1), word: tr("Nominal", "正常"))),
+            DSTile(label: tr("SoC", "芯片"), value: .number("48.2", unit: "°C")),
+            DSTile(label: tr("SSD", "SSD"), value: .number("36.0", unit: "°C")),
+            DSTile(label: tr("Low Power", "低功耗"), value: .word(tr("Off", "已关闭"))),
             DSTile(label: tr("Uptime", "运行时间"), value: .reading([
                 DSReadingPart(text: "3"), DSReadingPart(text: "d ", isUnit: true),
                 DSReadingPart(text: "04"), DSReadingPart(text: "h ", isUnit: true),
@@ -370,7 +372,7 @@ extension DSGallery {
         ]
         let degraded = [machine[0], machine[3], machine[4]]
         let hot = [
-            DSTile(label: tr("Thermal", "温控状态"), value: .ladder(.thermal(level: 3), word: tr("Serious", "过热"))),
+            DSTile(label: tr("Thermal", "热状态"), value: .ladder(.thermal(level: 3), word: tr("Serious", "严重"))),
             DSTile(label: tr("Charge", "电量"), value: .number("18", unit: "%"), tone: .warning),
             DSTile(label: tr("Charge", "电量") + " 2", value: .number("7", unit: "%"), tone: .critical),
         ]
