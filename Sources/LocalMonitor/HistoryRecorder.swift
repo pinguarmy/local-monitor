@@ -50,6 +50,8 @@ final class SystemRecorder: @unchecked Sendable {
     private var feed: MenuBarFeed?
     private var deliver: (@Sendable (MenuBarReading, Int) -> Void)?
     private var panelTick: (@Sendable () -> Void)?
+    /// When the timer last fired (system uptime), to keep its phase when the panel closes.
+    private var lastTick: TimeInterval?
 
     // Any thread, under `lock`.
     private let lock = NSLock()
@@ -110,10 +112,13 @@ final class SystemRecorder: @unchecked Sendable {
             }
             if timer == nil || needsSession {
                 startSession(interval: interval)
-            } else if previous.interval != interval || previous.panelSampling != next.panelSampling {
-                // Same session, new cadence or a new owner of the ticks: the next tick comes
-                // one interval from now.
+            } else if previous.interval != interval || next.panelSampling && !previous.panelSampling {
+                // A new cadence, or the panel opened (its own read is taken now): the next
+                // tick comes one interval from now.
                 schedule(interval)
+            } else if previous.panelSampling != next.panelSampling {
+                // The panel closed: the series goes on at the same phase, with the wider leeway.
+                schedule(interval, keepingPhase: true)
             }
         }
     }
@@ -224,10 +229,14 @@ final class SystemRecorder: @unchecked Sendable {
     }
 
     /// The one timer: created once, rescheduled when the cadence or its owner changes.
-    private func schedule(_ interval: TimeInterval) {
+    private func schedule(_ interval: TimeInterval, keepingPhase: Bool = false) {
         let leeway = SamplingPolicy.recorderLeeway(interval: interval, panelSampling: plan.panelSampling)
         let source = timer ?? DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(Int(leeway * 1000)))
+        var first = interval
+        if keepingPhase, let lastTick {
+            first = min(interval, max(0, lastTick + interval - ProcessInfo.processInfo.systemUptime))
+        }
+        source.schedule(deadline: .now() + first, repeating: interval, leeway: .milliseconds(Int(leeway * 1000)))
         if timer == nil {
             source.setEventHandler { [weak self] in self?.tick() }
             source.resume()
@@ -243,6 +252,7 @@ final class SystemRecorder: @unchecked Sendable {
 
     private func tick() {
         guard plan.interval != nil else { return }
+        lastTick = ProcessInfo.processInfo.systemUptime
         if plan.panelSampling {
             panelTick?()
         } else {

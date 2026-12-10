@@ -12,13 +12,13 @@ extension L10n {
     static var historyRecorded: String { tr(en: "recorded in background", zh: "后台记录中") }
     static var historyPanelOnly: String { tr(en: "while the panel is open", zh: "仅在面板打开时") }
 
-    /// The range segments: short enough for four of them in one header row.
+    /// The range segments: four of them fit one header row in both languages.
     static func chartRangeLabel(_ range: ChartRange) -> String {
         switch range {
-        case .twoMinutes: return tr(en: "2m", zh: "2分")
-        case .tenMinutes: return tr(en: "10m", zh: "10分")
-        case .oneHour: return tr(en: "1h", zh: "1时")
-        case .oneDay: return tr(en: "24h", zh: "24时")
+        case .twoMinutes: return tr(en: "2m", zh: "2分钟")
+        case .tenMinutes: return tr(en: "10m", zh: "10分钟")
+        case .oneHour: return tr(en: "1h", zh: "1小时")
+        case .oneDay: return tr(en: "24h", zh: "24小时")
         }
     }
 
