@@ -75,7 +75,9 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
         // Room left between the CPU chevron and the right-aligned Memory label.
         let toMemory = DSProcessColumns.memory - memory - hang
         check(cpu > 10 && toMemory >= 2 * Header.chevronGap, "ds the CPU chevron stays clear of the Memory label (\(language.rawValue): \(cpu) pt, \(toMemory) pt)")
-        check(Header.overhang(labelWidth: memory, column: DSProcessColumns.memory) == 0, "ds the Memory chevron fits its column (\(language.rawValue))")
+        // The header has nothing over the bar column, so a Memory chevron may reach into it a little.
+        let memoryHang = Header.overhang(labelWidth: memory, column: DSProcessColumns.memory)
+        check(memoryHang <= DSProcessColumns.barInset, "ds the Memory chevron stays by its column (\(language.rawValue): \(memory) pt, hang \(memoryHang) pt)")
     }
     L10n.language = .english
 
