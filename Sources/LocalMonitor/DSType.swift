@@ -197,6 +197,13 @@ enum DSMono {
     static func width(of text: String, size: CGFloat, weight: DSFontWeight = .regular) -> CGFloat {
         width(characters: text.count, size: size, weight: weight)
     }
+
+    /// Unrounded width of a string set in SF Mono, as the text system measures it. For rules
+    /// that used to measure a resolved Text and must land on the same fraction of a point.
+    static func exactWidth(of text: String, size: CGFloat, weight: DSFontWeight = .regular) -> CGFloat {
+        guard size.isFinite, size > 0 else { return 0 }
+        return CGFloat(min(text.count, 1000)) * (advancePerPoint[weight] ?? 0.6) * size
+    }
 }
 
 extension DSTextStyle {

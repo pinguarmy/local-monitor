@@ -196,15 +196,19 @@ private func runDSScopeChecks(_ check: (Bool, String) -> Void) {
           "ds memory scale is 0…total")
     check(!DSScopeScale.memory(totalBytes: 0).isUsable && !DSScopeScale.memory(totalBytes: .nan).isUsable, "ds a scale without a total is unusable")
     // The grid ends 4 pt into the gutter, clear of the widest label, without shaping any text.
-    check(system.lineEnd(labels: DSScopeScale.percent.labels) == 280, "ds percent grid ends 4 pt into the gutter")
+    // Same fraction of a point as measuring the resolved label: SF Mono 8 has one advance.
+    let threeWide = DSMono.exactWidth(of: "100", size: DSSeriesText.gutterSize)
+    check(threeWide > 14 && threeWide < 16 && near(threeWide, 3 * DSMono.exactWidth(of: "0", size: DSSeriesText.gutterSize)),
+          "ds a gutter label is its characters times one advance, unrounded")
+    check(near(system.lineEnd(labels: DSScopeScale.percent.labels), min(280, 296 - threeWide - 1.5)),
+          "ds percent grid ends up to 4 pt into the gutter, 1.5 pt short of \"100\"")
     check(memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 8 * gb).labels) == 232
-            && memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 36 * gb).labels) == 232
+            && near(memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 36 * gb).labels), min(232, 248 - threeWide - 1.5))
             && memory.lineEnd(labels: DSScopeScale.memory(totalBytes: 128 * gb).labels) == 228,
-          "ds memory grid ends 4 pt into the gutter, at the plot when \"128G\" needs the room")
+          "ds memory grid ends up to 4 pt into the gutter, at the plot when \"128G\" needs the room")
     check(system.lineEnd(labels: ["100000"]) == 276 && system.lineEnd(labels: []) == 280,
           "ds a wide label pulls the grid back to the plot, never further")
-    let percentWidth = DSMono.width(of: "100", size: DSSeriesText.gutterSize)
-    check(system.lineEnd(labels: ["100"]) <= system.size.width - percentWidth - 1.5, "ds the grid stays 1.5 pt clear of the label")
+    check(system.lineEnd(labels: ["100"]) <= system.size.width - threeWide - 1.5 + 0.001, "ds the grid stays 1.5 pt clear of the label")
 
     // Mirror chart.
     typealias Mirror = DSMirrorGeometry

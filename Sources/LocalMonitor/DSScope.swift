@@ -65,7 +65,7 @@ struct DSScopeGeometry: Equatable {
     /// never into a label (1.5 pt clear of the widest). The labels are SF Mono digits and a unit
     /// letter, so their width is their length times the advance (`DSMono`); no text is shaped.
     func lineEnd(labels: [String]) -> CGFloat {
-        let labelWidth = labels.map { DSMono.width(of: $0, size: DSSeriesText.gutterSize) }.max() ?? 0
+        let labelWidth = labels.map { DSMono.exactWidth(of: $0, size: DSSeriesText.gutterSize) }.max() ?? 0
         return max(plotWidth, min(plotWidth + 4, size.width - labelWidth - 1.5))
     }
 
