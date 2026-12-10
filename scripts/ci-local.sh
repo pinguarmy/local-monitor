@@ -103,8 +103,9 @@ full_checks() {
     "$app" --smoke-test --language "$language" --preview-page memory --preview-fixture --memory-view map \
       --render-preview "$previews/memory-map-sample-$language.png"
   done
-  for page in system memory power devices; do
-    "$app" --smoke-test --language en --preview-page "$page" --render-preview "$previews/$page-live-en.png"
+  # Live renders: the panel samples first, and visits Power or Devices for their own reads.
+  for page in memory power devices; do
+    "$app" --sampling-test --language en --preview-page "$page" --render-preview "$previews/$page-live-en.png"
   done
 
   step "every menu bar style"
