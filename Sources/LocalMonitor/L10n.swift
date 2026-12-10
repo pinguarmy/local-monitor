@@ -380,9 +380,14 @@ enum L10n {
     static func lastRead(_ time: String) -> String { tr(en: "last read \(time)", zh: "最后读取 \(time)") }
     static var notRefreshed: String { tr(en: "not refreshed", zh: "未能刷新") }
     /// An accessory's kind as the accessory reader reports it; never a user-given name.
+    /// The row name of an accessory (`AccessoryKind` raw values): its kind, never a name the
+    /// user gave it. Earbuds are "Headphones": the system's category says headset, not brand.
     static func accessoryKind(_ kind: String) -> String {
         switch kind.lowercased() {
-        case "airpods", "headphones": return tr(en: "AirPods", zh: "AirPods")
+        case "airpods": return tr(en: "AirPods", zh: "AirPods")
+        case "headphones": return tr(en: "Headphones", zh: "耳机")
+        case "chargingcase": return tr(en: "Charging case", zh: "充电盒")
+        case "speaker": return tr(en: "Speaker", zh: "扬声器")
         case "keyboard": return tr(en: "Keyboard", zh: "键盘")
         case "mouse": return tr(en: "Mouse", zh: "鼠标")
         case "trackpad": return tr(en: "Trackpad", zh: "触控板")

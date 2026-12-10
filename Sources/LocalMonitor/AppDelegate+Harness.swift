@@ -208,13 +208,16 @@ extension AppDelegate {
             popover.performClose(nil)
             monitor.stop()
             let checks = success
+            // Requested reads; one requested just before the close may still come back.
+            let extrasRequested = monitor.extras.lastLinkReadAt
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
                 let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
                     && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
                     && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
-                    && !monitor.isMonitoringDevices
+                    && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
+                    && monitor.extras.lastLinkReadAt == extrasRequested
                 // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
-                print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning)")
+                print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil)")
                 finishSmoke(success: checks && stopped)
             }
         }

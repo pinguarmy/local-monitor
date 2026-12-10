@@ -152,7 +152,8 @@ final class PowerStore: ObservableObject {
     }
 }
 
-/// Readings from part B of the core work (see `ExtraReadings`). Nothing writes them yet.
+/// Readings from the part B readers (see `ExtraReadings`), written by `ExtrasSampler` and by
+/// `MonitorModel` (whole-Mac power, from the battery snapshot).
 @MainActor
 final class ExtrasStore: ObservableObject {
     @Published private(set) var readings: ExtraReadings
@@ -163,6 +164,13 @@ final class ExtrasStore: ObservableObject {
 
     func publish(_ readings: ExtraReadings) {
         if readings != self.readings { self.readings = readings }
+    }
+
+    /// Changes some fields and publishes only when that changed anything.
+    func update(_ change: (inout ExtraReadings) -> Void) {
+        var next = readings
+        change(&next)
+        publish(next)
     }
 }
 

@@ -1,0 +1,249 @@
+import Foundation
+import SystemCore
+import BatteryCore
+
+// The part B readers of the core (host info, Wi-Fi link, experimental temperatures, accessory
+// batteries; whole-Mac power arrives inside the battery snapshot) and the pure mappings from
+// their snapshots to the panel's seams (`ExtraReadings`). Which tab triggers which read, and
+// how often, is decided in `MonitorModel` with the rules in `SamplingPolicy`.
+
+// MARK: - Mappings (pure)
+
+extension HostSummary {
+    /// The header chip's name and the line the chip copies: chip, cores, installed memory and
+    /// the macOS version from `operatingSystemVersion` ("Apple M2 · 4P+4E · 8 GB · macOS
+    /// 27.0.1"). Nothing personal: no computer, host or user name, no serial number, no
+    /// hardware identifier, no build string.
+    static func make(_ info: HostInfo, os: OperatingSystemVersion) -> HostSummary {
+        let facts = MachineFacts(performanceCores: info.performanceCoreCount, efficiencyCores: info.efficiencyCoreCount,
+                                 logicalCores: info.logicalCoreCount, memoryBytes: info.memoryBytes,
+                                 chipName: MachineFacts.appleChipName(info.chipName),
+                                 osVersion: MachineFacts.osVersionText(os))
+        let copy = PanelChromeModel.copySummary(facts: facts, host: nil)
+        return HostSummary(chipName: facts.chipName, copyText: copy.isEmpty ? nil : copy)
+    }
+}
+
+extension WiFiLinkReading {
+    /// Link quality of a connected interface; nil when Wi-Fi is off, not connected or absent.
+    /// The reader never asks for a network name, so nothing here can carry one.
+    static func make(_ snapshot: WiFiSnapshot) -> WiFiLinkReading? {
+        guard snapshot.state == .connected, let link = snapshot.link else { return nil }
+        let rate = link.transmitRateMbps.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        return WiFiLinkReading(rssiDBm: link.rssiDBm, transmitRateMbps: rate, channel: link.channelNumber)
+    }
+}
+
+extension TemperatureReadings {
+    /// Plausible readings (0…130 °C) of an available sensor reader; nil otherwise, so the
+    /// temperature tiles are absent rather than empty.
+    static func make(_ snapshot: TemperatureSnapshot) -> TemperatureReadings? {
+        guard snapshot.status == .available else { return nil }
+        func valid(_ value: Double?) -> Double? {
+            value.flatMap { $0.isFinite && $0 > 0 && $0 <= 130 ? $0 : nil }
+        }
+        let soc = valid(snapshot.socCelsius)
+        let ssd = valid(snapshot.storageCelsius)
+        guard soc != nil || ssd != nil else { return nil }
+        return TemperatureReadings(socCelsius: soc, ssdCelsius: ssd)
+    }
+}
+
+extension SystemPowerReading {
+    /// Telemetry older than this (by the driver's own update time) is not shown: the driver
+    /// refreshes it every 13-60 s, so five minutes means it stopped.
+    static let staleAfter: TimeInterval = 300
+
+    /// The whole-Mac draw for the System node of the power flow; nil without a plausible
+    /// value or when the telemetry is stale at `now` (the battery read's time).
+    static func make(_ telemetry: SystemPowerTelemetry?, now: Date) -> SystemPowerReading? {
+        guard let telemetry, let watts = telemetry.systemLoadWatts, watts.isFinite, watts >= 0 else { return nil }
+        if let updated = telemetry.updatedAt, now.timeIntervalSince(updated) > staleAfter { return nil }
+        return SystemPowerReading(systemWatts: watts, updatedAt: telemetry.updatedAt)
+    }
+}
+
+extension AccessoryReading {
+    /// The accessory rows: nil when the reader is unavailable (no section), empty when it
+    /// answered and found none. A row carries the KIND only. One pair of earbuds and one
+    /// charging case become one row with L, R and C gauges; with more than one of either, the
+    /// pairing is unknown and each stays a row of its own.
+    static func make(_ snapshot: AccessoryBatterySnapshot) -> [AccessoryReading]? {
+        guard snapshot.isAvailable else { return nil }
+        var rows = snapshot.accessories.compactMap { accessory -> (kind: AccessoryKind, row: AccessoryReading)? in
+            let sides = accessory.parts.sorted { $0.side == .left && $1.side == .right }
+            var parts = sides.map { Part(key: $0.side == .left ? "L" : "R", percent: Double($0.percent)) }
+            if parts.isEmpty, let percent = accessory.percent { parts = [Part(key: nil, percent: Double(percent))] }
+            guard !parts.isEmpty else { return nil }
+            return (accessory.kind, AccessoryReading(id: accessory.id, kind: accessory.kind.rawValue, parts: parts))
+        }
+        let earbuds = rows.indices.filter { rows[$0].kind == .headphones }
+        let cases = rows.indices.filter { rows[$0].kind == .chargingCase }
+        if earbuds.count == 1, cases.count == 1, rows[cases[0]].row.parts.count == 1,
+           rows[earbuds[0]].row.parts.allSatisfy({ $0.key != nil }) {
+            rows[earbuds[0]].row.parts.append(Part(key: "C", percent: rows[cases[0]].row.parts[0].percent))
+            rows.remove(at: cases[0])
+        }
+        return rows.map { $0.row }
+    }
+}
+
+// MARK: - Sources
+
+/// Where the part B readings come from: the core readers in the app, fakes in the checks.
+/// Every closure is called on `ExtrasSampler`'s serial queue only, never on the main thread;
+/// `WiFiReader` and `TemperatureReader` are not thread-safe and live on that queue.
+final class ExtraSources: @unchecked Sendable {
+    let host: () -> HostInfo
+    let wifi: () -> WiFiSnapshot
+    let temperatures: () -> TemperatureSnapshot
+    let resetTemperatures: () -> Void
+    let accessories: () -> AccessoryBatterySnapshot
+
+    init(host: @escaping () -> HostInfo, wifi: @escaping () -> WiFiSnapshot,
+         temperatures: @escaping () -> TemperatureSnapshot, resetTemperatures: @escaping () -> Void = {},
+         accessories: @escaping () -> AccessoryBatterySnapshot) {
+        self.host = host
+        self.wifi = wifi
+        self.temperatures = temperatures
+        self.resetTemperatures = resetTemperatures
+        self.accessories = accessories
+    }
+
+    /// The core readers, each created by its first use on the sampling queue.
+    static func live() -> ExtraSources {
+        let readers = LiveExtraReaders()
+        return ExtraSources(host: { HostInfoReader.read() }, wifi: { readers.wifi.read() },
+                            temperatures: { readers.temperature.read() },
+                            resetTemperatures: { readers.resetTemperature() },
+                            accessories: { AccessoryBatteryReader().read() })
+    }
+}
+
+/// The stateful readers; touched only on `ExtrasSampler`'s queue.
+private final class LiveExtraReaders: @unchecked Sendable {
+    lazy var wifi = WiFiReader()
+    private var temperatureReader: TemperatureReader?
+    var temperature: TemperatureReader {
+        if let temperatureReader { return temperatureReader }
+        let reader = TemperatureReader()
+        temperatureReader = reader
+        return reader
+    }
+
+    /// Drops the sensor connection (about 1 MB) and the sensor list.
+    func resetTemperature() { temperatureReader?.reset() }
+}
+
+// MARK: - Sampler
+
+/// Runs the part B reads on one utility queue when `MonitorModel` asks, and writes the mapped
+/// results into the `ExtrasStore`. No timer of its own except the one-shot that lets the
+/// temperature reader go after its tab has been hidden for a while.
+@MainActor
+final class ExtrasSampler {
+    private let queue = DispatchQueue(label: "local.monitor.extras", qos: .utility)
+    private let sources: ExtraSources
+    private let store: ExtrasStore
+    private var hostRequested = false
+    private var linkInFlight = false
+    private var accessoriesInFlight = false
+    /// The sensor reader said this Mac has none it can read (Intel, the x86_64 build).
+    private(set) var temperaturesUnsupported = false
+    private var temperatureReset: Timer?
+    private var temperaturesOpen = false
+    private(set) var hostReadCount = 0
+    private(set) var linkReadCount = 0
+    private(set) var accessoryReadCount = 0
+    /// When the latest Wi-Fi / temperature read was requested (system uptime).
+    private(set) var lastLinkReadAt: TimeInterval?
+
+    init(store: ExtrasStore, sources: ExtraSources) {
+        self.store = store
+        self.sources = sources
+    }
+
+    /// Host facts never change while the app runs: read once, the first time the panel shows.
+    func readHostOnce() {
+        guard !hostRequested else { return }
+        hostRequested = true
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        queue.async { [sources, weak self] in
+            let info = sources.host()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hostReadCount += 1
+                // Mapped here: the summary's words follow the app's language.
+                let summary = HostSummary.make(info, os: os)
+                self.store.update { $0.host = summary }
+            }
+        }
+    }
+
+    /// One Wi-Fi link and temperature read. `wifi` false leaves the Wi-Fi value as it is (the
+    /// Network section does not show it then). `isWanted` decides, when the result is back,
+    /// whether its tab is still shown; a result for a hidden tab is dropped.
+    func readLink(wifi: Bool, isWanted: @escaping @MainActor () -> Bool) {
+        let temperatures = !temperaturesUnsupported
+        guard !linkInFlight, wifi || temperatures else { return }
+        cancelTemperatureReset()
+        linkInFlight = true
+        lastLinkReadAt = ProcessInfo.processInfo.systemUptime
+        if temperatures { temperaturesOpen = true }
+        queue.async { [sources, weak self] in
+            let link = wifi ? WiFiLinkReading.make(sources.wifi()) : nil
+            let sensors = temperatures ? sources.temperatures() : nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.linkInFlight = false
+                self.linkReadCount += 1
+                if sensors?.status == .unsupported { self.temperaturesUnsupported = true }
+                guard isWanted() else { return }
+                self.store.update { readings in
+                    if wifi { readings.wifi = link }
+                    if temperatures { readings.temperatures = sensors.flatMap(TemperatureReadings.make) }
+                }
+            }
+        }
+    }
+
+    /// The temperature tiles were hidden: the sensor connection is dropped after
+    /// `SamplingPolicy.temperatureResetDelay` unless they show again first.
+    func scheduleTemperatureReset(after delay: TimeInterval = SamplingPolicy.temperatureResetDelay) {
+        guard temperaturesOpen, temperatureReset == nil else { return }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.temperatureReset = nil
+                self.temperaturesOpen = false
+                self.queue.async { [sources = self.sources] in sources.resetTemperatures() }
+            }
+        }
+        timer.tolerance = delay * 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        temperatureReset = timer
+    }
+
+    func cancelTemperatureReset() {
+        temperatureReset?.invalidate()
+        temperatureReset = nil
+    }
+
+    var isTemperatureResetScheduled: Bool { temperatureReset != nil }
+
+    /// One accessory battery read; dropped when `isWanted` is false by the time it is back.
+    func readAccessories(isWanted: @escaping @MainActor () -> Bool) {
+        guard !accessoriesInFlight else { return }
+        accessoriesInFlight = true
+        queue.async { [sources, weak self] in
+            let rows = AccessoryReading.make(sources.accessories())
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.accessoriesInFlight = false
+                self.accessoryReadCount += 1
+                guard isWanted() else { return }
+                self.store.update { $0.accessories = rows }
+            }
+        }
+    }
+}

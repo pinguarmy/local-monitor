@@ -42,6 +42,10 @@ extension DeviceMonitor: DeviceSource {}
 /// - Power: a battery refresh every 5 s, which also feeds the battery power history.
 /// - Devices: one `DeviceMonitor` subscription, read on every attach or detach, on ⌘R and on
 ///   a slow timer for the battery values.
+/// - Part B (`ExtrasSampler`): host facts once, the first time the panel shows (header chip);
+///   the Wi-Fi link and the temperatures on the System tab's ticks every 10 s (Network meta,
+///   machine tiles); accessory batteries when the Devices tab appears and every 30 s while it
+///   stays. Whole-Mac power needs no read of its own: it comes with each battery snapshot.
 ///
 /// The model itself publishes only page-level state (`page`, `lowPower`). The data each tab
 /// displays lives in its own observable store, so a new sample re-evaluates the views of that
@@ -58,6 +62,8 @@ final class MonitorModel: ObservableObject {
     let powerStore: PowerStore
     let extrasStore: ExtrasStore
     let tabValues: TabValuesStore
+    /// Host, Wi-Fi, temperature and accessory reads.
+    let extras: ExtrasSampler
     /// At most one device read runs at a time, shown or silent.
     private(set) var isReadingDevices = false
     /// Refreshed by the Power tab's timer only; set by AppDelegate and by the previews, whose
@@ -88,6 +94,7 @@ final class MonitorModel: ObservableObject {
     private var lastReadAt: TimeInterval?
     private var batteryTimer: Timer?
     private var deviceTimer: Timer?
+    private var accessoryTimer: Timer?
     private var deviceRetry: Timer?
     private var deviceReadTask: Task<Void, Never>?
     private var devicesMonitored = false
@@ -108,20 +115,22 @@ final class MonitorModel: ObservableObject {
     private let isPreview: Bool
 
     /// `initial…` values seed preview renders without starting any reads. `systemRead`,
-    /// `processRead` and `devices` replace the readers in tests; the first two are called on
-    /// their sampling queues. Without `devices` the model uses a `DeviceMonitor`, created only
-    /// when `usesDeviceMonitor` is true (never in previews).
+    /// `processRead`, `devices` and `extraSources` replace the readers in tests; the first two
+    /// are called on their sampling queues. Without `devices` the model uses a
+    /// `DeviceMonitor`, created only when `usesDeviceMonitor` is true (never in previews).
     init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil,
          initialHistory: SystemHistory? = nil, initialProcesses: ProcessSnapshot? = nil,
          initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
-         devices: DeviceSource? = nil, usesDeviceMonitor: Bool = true, previewSampling: Bool? = nil) {
+         devices: DeviceSource? = nil, extraSources: ExtraSources? = nil, usesDeviceMonitor: Bool = true,
+         previewSampling: Bool? = nil) {
         reader = SerialSystemReader(read: systemRead)
         systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
         powerStore = PowerStore(initialHistory: initialPowerHistory)
         extrasStore = ExtrasStore(readings: extras)
+        self.extras = ExtrasSampler(store: extrasStore, sources: extraSources ?? .live())
         tabValues = TabValuesStore()
         processes = ProcessSampler(store: processStore, read: processRead)
         devicesSource = devices ?? (usesDeviceMonitor ? DeviceMonitor() : nil)
@@ -143,6 +152,8 @@ final class MonitorModel: ObservableObject {
     var isBatteryTimerRunning: Bool { batteryTimer != nil }
     /// The slow device refresh; it runs exactly while the subscription is held.
     var isDeviceTimerRunning: Bool { deviceTimer != nil }
+    /// The accessory battery refresh; it runs exactly while the Devices tab is visible.
+    var isAccessoryTimerRunning: Bool { accessoryTimer != nil }
     var isMonitoringDevices: Bool { devicesMonitored }
     /// The interval of the reads on the visible tab, for the header's "live · 2 s".
     var liveInterval: TimeInterval? {
@@ -152,6 +163,8 @@ final class MonitorModel: ObservableObject {
     func updateVisibility(_ visible: Bool, sleeping: Bool = false) {
         panelVisible = visible
         self.sleeping = sleeping
+        // The header chip is on every tab: the host facts are read the first time it shows.
+        if visible && !sleeping { extras.readHostOnce() }
         configureSampling()
     }
 
@@ -173,6 +186,8 @@ final class MonitorModel: ObservableObject {
         configureSystemSampling(pageChange: pageChange)
         configureBatteryTimer()
         configureDevices()
+        configureAccessories()
+        configureTemperatureReset()
         // A tab that stopped being sampled drops its value from the strip.
         updateTabValues()
     }
@@ -194,6 +209,7 @@ final class MonitorModel: ObservableObject {
             } else {
                 processes.stop()
             }
+            readSystemExtrasIfDue(opening: true)
             return
         }
         timer?.invalidate()
@@ -272,6 +288,32 @@ final class MonitorModel: ObservableObject {
         tickCount += 1
         if !inFlight { refreshSystem() }
         if SamplingPolicy.readsProcesses(onTick: tickCount, page: page) { processes.read() }
+        readSystemExtrasIfDue(opening: false)
+    }
+
+    /// The Wi-Fi link and the temperatures, on the System tab only (`SamplingPolicy
+    /// .readsSystemExtras`). The Wi-Fi link only when the interface the Network section names
+    /// is Wi-Fi in the latest snapshot.
+    private func readSystemExtrasIfDue(opening: Bool) {
+        guard panelVisible, !sleeping, systemInterval != nil else { return }
+        let since = extras.lastLinkReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+        guard SamplingPolicy.readsSystemExtras(page: page, sinceLastRead: since, lowPower: lowPower, opening: opening) else {
+            return
+        }
+        let primary = systemStore.snapshot?.network.flatMap(SystemPageModel.primaryInterface)
+        extras.readLink(wifi: SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)) { [weak self] in
+            guard let self else { return false }
+            return self.page == .system && self.systemInterval != nil
+        }
+    }
+
+    /// The sensor connection is let go a while after the System tab stops being sampled.
+    private func configureTemperatureReset() {
+        if page == .system && systemInterval != nil {
+            extras.cancelTemperatureReset()
+        } else {
+            extras.scheduleTemperatureReset()
+        }
     }
 
     /// Manual refresh, sampling (re)start and every timer. Two rules hold for all of them:
@@ -313,7 +355,11 @@ final class MonitorModel: ObservableObject {
                     self.lastReadAt = returnedAt
                     self.systemStore.publish(sample)
                     self.updateTabValues()
-                    if isFirstOfSession { self.scheduleEarlyReads(firstReadAt: returnedAt) }
+                    if isFirstOfSession {
+                        self.scheduleEarlyReads(firstReadAt: returnedAt)
+                        // After the first snapshot: it says whether the Network section shows Wi-Fi.
+                        self.readSystemExtrasIfDue(opening: true)
+                    }
                 }
                 if self.refreshPending {
                     self.refreshPending = false
@@ -330,7 +376,9 @@ final class MonitorModel: ObservableObject {
             refreshSystem()
             if SamplingPolicy.processTickDivisor(page: page) != nil, systemInterval != nil { processes.read() }
         case .power: battery?.refresh()
-        case .devices: refreshDevices()
+        case .devices:
+            refreshDevices()
+            if accessoryTimer != nil { readAccessories() }
         }
     }
 
@@ -356,9 +404,38 @@ final class MonitorModel: ObservableObject {
         batteryTimer = timer
     }
 
+    /// Also maps the battery read's whole-Mac power telemetry into the Power tab's flow: it
+    /// comes with every battery read, so it costs no read of its own.
     private func batteryPublished(_ snapshot: BatterySnapshot) {
         if let batteryTimer { powerStore.record(snapshot, minimumSpacing: batteryTimer.timeInterval / 2) }
+        let power = SystemPowerReading.make(snapshot.systemPower, now: snapshot.timestamp)
+        extrasStore.update { $0.systemPower = power }
         updateTabValues(battery: snapshot)
+    }
+
+    // MARK: Accessories
+
+    /// Accessory batteries while the Devices tab is visible: one read when it appears, then
+    /// every `SamplingPolicy.accessoryInterval`.
+    private func configureAccessories() {
+        let interval = SamplingPolicy.accessoryInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping,
+                                                        lowPower: lowPower)
+        if let accessoryTimer, accessoryTimer.timeInterval == interval { return }
+        let appeared = accessoryTimer == nil
+        accessoryTimer?.invalidate()
+        accessoryTimer = nil
+        guard let interval else { return }
+        if appeared { readAccessories() }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.readAccessories() }
+        }
+        timer.tolerance = SamplingPolicy.tolerance(interval: interval)
+        RunLoop.main.add(timer, forMode: .common)
+        accessoryTimer = timer
+    }
+
+    private func readAccessories() {
+        extras.readAccessories { [weak self] in self?.accessoryTimer != nil }
     }
 
     // MARK: Devices

@@ -17,13 +17,47 @@ enum PreviewFixtures {
         (sin(Double(index) / period * 2 * .pi + phase) + 1) / 2
     }
 
-    /// A present battery charging at 82 % from a 67 W adapter.
+    /// A present battery charging at 82 % from a 67 W adapter, with the driver's whole-Mac
+    /// power telemetry (14.2 W load, updated 20 s ago).
     static var battery: BatterySnapshot {
-        BatterySnapshot(
-            isPresent: true, percentage: 82, powerSource: "AC Power", isCharging: true, isCharged: false,
+        let now = Date()
+        return BatterySnapshot(
+            timestamp: now, isPresent: true, percentage: 82, powerSource: "AC Power", isCharging: true, isCharged: false,
             condition: "Good", maximumCapacityMAh: 4563, designCapacityMAh: 5103, healthPercent: 89.4, cycleCount: 214,
             temperatureCelsius: 31.4, voltageVolts: 12.48, amperageMA: 1490, powerWatts: 18.6,
-            reportedHealthPercent: 90, timeToFullChargeMinutes: 48, adapterWatts: 67)
+            reportedHealthPercent: 90, timeToFullChargeMinutes: 48, adapterWatts: 67,
+            systemPower: SystemPowerTelemetry(systemLoadWatts: 14.2, adapterInputWatts: 32.8, batteryWatts: 18.6,
+                                              adapterInputVoltageVolts: 20.1, adapterInputCurrentMA: 1632,
+                                              updatedAt: now.addingTimeInterval(-20)))
+    }
+
+    /// What the host reader returns on the test Mac (no name, serial or identifier of any kind).
+    static var host: HostInfo {
+        HostInfo(chipName: "Apple M2", modelIdentifier: "Mac14,2", logicalCoreCount: 8, physicalCoreCount: 8,
+                 performanceCoreCount: 4, efficiencyCoreCount: 4, memoryBytes: 8 * gib, osVersion: "27.0.1",
+                 osBuild: "26A434", gpuCoreCount: 10)
+    }
+
+    /// A connected 5 GHz link, as the Wi-Fi reader returns it.
+    static var wifi: WiFiSnapshot {
+        WiFiSnapshot(state: .connected, link: WiFiLink(rssiDBm: -52, noiseDBm: -91, snrDB: 39, transmitRateMbps: 866,
+                                                       channelNumber: 149, band: .band5GHz, channelWidthMHz: 80,
+                                                       phyMode: .ac))
+    }
+
+    static var temperatures: TemperatureSnapshot {
+        TemperatureSnapshot(status: .available, socCelsius: 46.2, storageCelsius: 38.0, batteryCelsius: 31.4)
+    }
+
+    /// Earbuds with their case, a keyboard and a mouse low on charge.
+    static var accessories: AccessoryBatterySnapshot {
+        AccessoryBatterySnapshot(isAvailable: true, accessories: [
+            AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 80),
+                                                                            AccessoryBatteryPart(side: .right, percent: 85)]),
+            AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 62),
+            AccessoryBattery(id: "keyboard-1", kind: .keyboard, percent: 100),
+            AccessoryBattery(id: "mouse-1", kind: .mouse, percent: 14),
+        ])
     }
 
     /// One iPhone charging with full details and one iPad low on charge.
@@ -169,20 +203,14 @@ enum PreviewFixtures {
         return history
     }
 
-    /// The Part B readings, as their readers would return them.
+    /// The part B readings: the fixtures above through the app's own mappings.
     static var extras: ExtraReadings {
-        ExtraReadings(
-            host: HostSummary(chipName: "Apple M2",
-                              copyText: "Apple M2 · 4P+4E · 8 GB · macOS 15.1 (24B83) · Mac14,2"),
-            wifi: WiFiLinkReading(rssiDBm: -52, transmitRateMbps: 866, channel: 149),
-            temperatures: TemperatureReadings(socCelsius: 46.2, ssdCelsius: 38.0),
-            systemPower: SystemPowerReading(systemWatts: 14.2, updatedAt: Date()),
-            accessories: [
-                AccessoryReading(id: "a", kind: "airpods", parts: [.init(key: "left", percent: 80),
-                                                                   .init(key: "right", percent: 85),
-                                                                   .init(key: "case", percent: 62)]),
-                AccessoryReading(id: "k", kind: "keyboard", parts: [.init(key: nil, percent: 100)]),
-                AccessoryReading(id: "m", kind: "mouse", parts: [.init(key: nil, percent: 14)]),
-            ])
+        let charging = Self.battery
+        return ExtraReadings(
+            host: HostSummary.make(host, os: OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 1)),
+            wifi: WiFiLinkReading.make(wifi),
+            temperatures: TemperatureReadings.make(temperatures),
+            systemPower: SystemPowerReading.make(charging.systemPower, now: charging.timestamp),
+            accessories: AccessoryReading.make(accessories))
     }
 }

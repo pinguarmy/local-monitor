@@ -1,5 +1,6 @@
 import Foundation
 import DeviceCore
+import SystemCore
 
 /// Every periodic read in the app, as pure rules. Panel reads run only while the panel is
 /// really visible on their tab (`PanelSuspension` says when it is not, whatever the popover
@@ -77,6 +78,46 @@ enum SamplingPolicy {
     static func delayBeforeRead(sinceLastRead elapsed: TimeInterval?) -> TimeInterval {
         guard let elapsed else { return 0 }
         return max(0, minimumDeltaWindow - max(0, elapsed))
+    }
+
+    // MARK: Part B readers
+
+    /// The Wi-Fi link (Network meta) and the experimental temperatures (machine tiles) are
+    /// read only while the System tab is sampled, riding on its ticks: every 10 s, 20 s in Low
+    /// Power Mode. Each read costs about 10 ms of waiting on its queue (CoreWLAN, the HID
+    /// event system) and under 2 ms of CPU; neither value moves faster than that.
+    static func systemExtrasPeriod(lowPower: Bool) -> TimeInterval { lowPower ? 20 : 10 }
+
+    /// A read when the System tab appears (panel opened, ⌘1) is taken unless the previous one
+    /// is younger than this: the sensor reader's own floor is 5 s.
+    static let systemExtrasMinimumSpacing: TimeInterval = 5
+
+    /// Whether to read the Wi-Fi link and temperatures now. `sinceLastRead` is the time since
+    /// the previous read (nil: never read); `opening` is true for the first snapshot of a
+    /// sampling session and for a switch to the System tab. A tick a little early (timer
+    /// tolerance) still counts as due.
+    static func readsSystemExtras(page: MonitorPage, sinceLastRead: TimeInterval?, lowPower: Bool, opening: Bool) -> Bool {
+        guard page == .system else { return false }
+        guard let elapsed = sinceLastRead else { return true }
+        let needed = opening ? systemExtrasMinimumSpacing : systemExtrasPeriod(lowPower: lowPower) * 0.9
+        return elapsed >= needed
+    }
+
+    /// The Wi-Fi link is shown only next to a Wi-Fi interface, so it is read only when the
+    /// interface the Network section names is one.
+    static func readsWiFi(primaryInterface kind: NetworkInterfaceKind?) -> Bool {
+        kind == .wifi
+    }
+
+    /// After the temperature tiles were hidden this long, the sensor connection (about 1 MB)
+    /// is dropped; showing them within that time reuses it (its first read costs 25-70 ms).
+    static let temperatureResetDelay: TimeInterval = 120
+
+    /// Bluetooth accessory batteries: read when the Devices tab appears, then every 30 s while
+    /// it stays visible (60 s in Low Power Mode). About 1 ms per read.
+    static func accessoryInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
+        guard panelVisible, page == .devices, !isSleeping else { return nil }
+        return lowPower ? 60 : 30
     }
 
     /// The Mac battery is re-read while the panel is visible on the Power tab, so power,
