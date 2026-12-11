@@ -208,7 +208,8 @@ private func runAccessoryMappingChecks(_ check: (Bool, String) -> Void) {
     check(unpaired.first?.parts.map { $0.key } == ["L", "R"], "accessories: left before right")
     // Names are shown now (the rule changed); earbuds and a case with the same name are one row,
     // two named ones that differ never are.
-    check(rows.map { $0.name } == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"], "accessories: names carried")
+    let rowNames: [String?] = rows.map { $0.name }
+    check(rowNames == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"], "accessories: names carried")
     let strangers = AccessoryBatterySnapshot(isAvailable: true, accessories: [
         AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 40),
                                                                         AccessoryBatteryPart(side: .right, percent: 50)],
@@ -226,13 +227,15 @@ private func runAccessoryMappingChecks(_ check: (Bool, String) -> Void) {
         AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 90, name: "Earbuds B"),
     ])
     let joined = AccessoryReading.make(byName) ?? []
-    check(joined.map { $0.id } == ["headphones-1", "headphones-2"] && joined.last?.parts.map { $0.key } == ["L", "R", "C"]
-            && joined.first?.parts.count == 2, "accessories: with two pairs the case joins the earbuds of its name")
+    let joinedIDs: [String] = joined.map { $0.id }
+    check(joinedIDs == ["headphones-1", "headphones-2"], "accessories: with two pairs the case joins the earbuds of its name")
+    let joinedKeys: [String?] = joined.last?.parts.map { $0.key } ?? []
+    check(joinedKeys == ["L", "R", "C"] && joined.first?.parts.count == 2, "accessories: and only those")
     for language in AppLanguage.allCases {
         L10n.language = language
         let shown = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: rows)
-        check(shown.accessories.map { $0.name } == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"],
-              "accessories (\(language.rawValue)): names shown")
+        let shownNames: [String] = shown.accessories.map { $0.name }
+        check(shownNames == ["Travel Earbuds", "Desk Keyboard", "Desk Mouse"], "accessories (\(language.rawValue)): names shown")
         let page = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: rows, hidesNames: true)
         let names = page.accessories.map { $0.name }
         check(names == [L10n.accessoryKind("headphones"), L10n.accessoryKind("keyboard"), L10n.accessoryKind("mouse")]

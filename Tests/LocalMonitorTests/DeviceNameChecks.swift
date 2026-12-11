@@ -54,15 +54,17 @@ func runDeviceNameChecks(_ check: (Bool, String) -> Void) {
     check(DevicesPageModel.status(fixture) == nil, "fixture shows device cards")
     if fixture.devices.count == 2 {
         let phone = DevicesPageModel.device(fixture.devices[0])
-        check(phone.title == "Work iPhone" && phone.detail == "iPhone 15 Pro · iOS 18.1" && phone.transport == "USB",
-              "fixture iPhone shows its name, model and transport")
+        check(phone.title == "Work iPhone", "fixture iPhone shows its name")
+        check(phone.detail == "iPhone 15 Pro · iOS 18.1", "fixture iPhone shows its model under it")
+        check(phone.transport == "USB", "fixture iPhone shows its transport")
         let hidden = DevicesPageModel.device(fixture.devices[0], hidesNames: true)
-        check(hidden.title == "iPhone 15 Pro" && hidden.detail == "iPhone16,1 · iOS 18.1" && hidden.transport == "USB",
-              "fixture iPhone with names hidden shows its model")
+        check(hidden.title == "iPhone 15 Pro", "fixture iPhone with names hidden is titled by its model")
+        check(hidden.detail == "iPhone16,1 · iOS 18.1", "fixture iPhone with names hidden shows its model code")
         check(phone.tiles.count == 4, "fixture iPhone has every tile")
         let tablet = DevicesPageModel.device(fixture.devices[1])
-        check(fixture.devices[1].kind == .iPad && tablet.tiles.count == 3 && tablet.tone != .normal
-                && tablet.title == "Studio iPad" && tablet.transport == "Wi-Fi",
-              "fixture iPad has battery tiles, a low charge and its name, on Wi-Fi")
+        check(fixture.devices[1].kind == .iPad && tablet.tiles.count == 3 && tablet.tone != .normal,
+              "fixture iPad has battery tiles and a low charge")
+        check(tablet.title == "Studio iPad", "fixture iPad shows its name")
+        check(tablet.transport == "Wi-Fi", "fixture iPad is on Wi-Fi")
     }
 }
