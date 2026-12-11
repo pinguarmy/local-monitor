@@ -1,6 +1,6 @@
 # Privacy
 
-Local Monitor reads system counters and battery information locally. It does not make network requests, upload data or save a history. Readings are taken while you look at a tab; if you set the menu bar item to a CPU, memory, core or network style, one light reading is also taken every few seconds in the background. Charts keep the last two minutes in memory and are gone when the app quits. Nothing read is written to disk.
+Local Monitor reads system counters and battery information locally. It does not make network requests, upload data or save a history. Readings are taken while you look at a tab. Unless you turn off Record in Background, a light recorder also reads CPU, GPU, memory, network and disk counters every 2 seconds while the panel is closed, so the charts have no gaps; it pauses while the Mac sleeps or the screen is locked. Chart history is kept in memory for up to 24 hours and is gone when the app quits. Nothing read is written to disk.
 
 ## Data access
 
@@ -11,13 +11,17 @@ Local Monitor reads system counters and battery information locally. It does not
 - Wi-Fi link quality: signal and noise, transmit rate, channel, band, width and mode. The network name (SSID), BSSID and all addresses are never read, so the app needs no Location permission.
 - The current user's running processes: their names, the app each belongs to, memory footprint, CPU time, energy and disk counters, read with public libproc calls only while the Memory tab or the System tab's top lines are visible. Executable paths are reduced to names inside the reader; paths, arguments and environment are never read or shown. Processes of other users are only counted.
 - Temperatures of the processor, SSD and battery from the system's temperature sensors (experimental). Only temperature sensors are matched; no keyboard, pointer or other input events are read.
-- Battery charge and charging state of Bluetooth accessories, by kind (earbuds and case, keyboard, mouse, trackpad) (experimental). Their user-assigned names and identifiers are never read.
-- Connected mobile-device model codes, OS versions and battery status.
+- Battery charge and charging state of Bluetooth accessories, with their kind and name (experimental).
+- iPhones and iPads connected by USB or visible over Wi-Fi through an existing pairing: their name, model code, OS version and battery status.
+- USB devices (product and vendor name, kind, link speed, bus power), displays (name, resolution, refresh rate), audio devices (name, direction, transport, sample rate, which is the default) and game controllers (name, battery).
+- Only if you turn on “Show all Bluetooth devices”, and only after you allow it in the macOS prompt: the names and kinds of connected Bluetooth devices.
 
-The app does not scan user directories or read network traffic contents, destination addresses, photos, messages, user-assigned device names, computer or user names, serial numbers, UDIDs or pairing records. Diagnostic replies are processed in memory; only allowlisted numeric fields are retained, and other properties are neither output nor saved.
+Device names are the ones you or the manufacturer gave the device, and often include a person's first name. Hide Device Names in the ⋯ menu replaces them with the device's kind in the panel and in everything copied; the CLI has `--hide-names`.
 
-The app stores one preference, the menu bar choice, in its own macOS preferences. Launch at Login is off by default. Turning it on registers the app itself with macOS as a login item; it stores no data of its own and can be turned off in the app or in System Settings.
+The app does not scan user directories or read network traffic contents, destination addresses, photos, messages, computer or user names, serial numbers, UDIDs, ECIDs, MAC or Bluetooth addresses, audio device UIDs, display IDs, USB serial, vendor or product numbers, or pairing records. Diagnostic replies are processed in memory; only allowlisted numeric fields are retained, and other properties are neither output nor saved.
 
-The CLI writes snapshots to the terminal. Preview commands render the app's own view to a specified file. Check model, timestamp and status information, volume names and process names before sharing these outputs or a copied machine summary.
+The app stores its settings in its own macOS preferences: the menu bar choice, Record in Background, Hide Device Names and “Show all Bluetooth devices”. Launch at Login is off by default. Turning it on registers the app itself with macOS as a login item; it stores no data of its own and can be turned off in the app or in System Settings.
+
+The CLI writes snapshots to the terminal. Preview commands render the app's own view to a specified file. Check model, timestamp and status information, volume names, process names and device names before sharing these outputs or a copied machine summary.
 
 Report privacy issues through the repository's private vulnerability reporting feature. Do not publish raw device trees or pairing records.

@@ -8,7 +8,9 @@ The capacity ratio is full-charge capacity divided by design capacity in the sam
 
 ## System
 
-CPU usage uses Mach tick differences, in total and per logical core; core kinds (performance or efficiency) come from the CPU topology. A reading closer than 0.1 seconds to the previous one gives no percentage. Load averages are not percentages. When sampling starts, extra samples are taken 0.25 and 1 second after the first so that the first difference is available early. The menu bar's CPU and memory styles use the same two Mach reads and nothing else; the core-bar style reads only per-core ticks and the network style only interface counters.
+CPU usage uses Mach tick differences, in total and per logical core; core kinds (performance or efficiency) come from the CPU topology. A reading closer than 0.1 seconds to the previous one gives no percentage. Load averages are not percentages. When sampling starts, extra samples are taken 0.25 and 1 second after the first so that the first difference is available early.
+
+With Record in Background on (the default), one timer reads CPU ticks (total and per core), GPU statistics, memory statistics and the network and disk byte counters every 2 seconds (5 seconds in Low Power Mode) whether or not the panel is open, and pauses while the Mac or its display sleeps or the screen is locked. Without the volume list, the drive list behind the disk counters is looked up again once a minute. The same timer drives the System and Memory tabs while they are visible, so a reopened panel continues the same series. History is kept in memory only: 2-second samples for 10 minutes, 10-second averages for an hour and 1-minute averages for a day. An average uses only measured values; a bucket with nothing measured in it is a gap, never zero, and a pause leaves a gap of its real length. The menu bar's CPU, memory, core and network styles then show the recorder's values every second tick (4 seconds), CPU, per-core and network averaged over those ticks. With the recorder off, the menu bar's CPU and memory styles use their own two Mach reads every 3 seconds, the core-bar style reads only per-core ticks and the network style only interface counters.
 
 GPU name and core count come from the accelerator's registry entry; utilization and GPU memory from its published performance statistics (known keys only). With several accelerators, one is chosen deterministically and all values come from it. Metal is not used.
 
@@ -24,11 +26,15 @@ Temperatures (experimental) come from the system's HID temperature sensors: the 
 
 ## Mobile devices and accessories
 
-The system's non-public MobileDevice interface reuses an existing trusted session. Only wired connections are read: a device that reports a Wi-Fi interface type is skipped, which also prevents one device from appearing twice. A scan ends once the list of connected devices has been stable for a moment, or at its fixed limit when no device is found. Basic values are queried by individual key. Detailed battery readings use a fixed `IORegistry / EntryName=AppleSmartBatteryPack` request and allowlisted fields from `Diagnostics.IORegistry.BatteryData`.
+The system's non-public MobileDevice interface reuses an existing trusted session. Devices are read over USB and, where Finder already shows them over Wi-Fi, over that network connection; the notification subscription also asks for paired network devices and falls back to the plain subscription where that option is missing. USB devices are read first; a Wi-Fi read gets a longer diagnostics window and is not started with less than 2 seconds left. A device seen over both is shown once, matched on name, model and OS version. A scan ends once the list of connected devices has been stable for a moment, or at its fixed limit when no device is found. Basic values are queried by individual key. Detailed battery readings use a fixed `IORegistry / EntryName=AppleSmartBatteryPack` request and allowlisted fields from `Diagnostics.IORegistry.BatteryData`.
 
 Product names for known iPhone model codes come from a fixed table in the app; unknown codes are shown as reported. Temperature is divided by 100 for Celsius. VirtualTemperature is not substituted for physical temperature. Full-charge capacity prefers AppleRawMaxCapacity, then the same source's NominalChargeCapacity; DesignCapacity is design capacity in mAh. Top-level percentage values never populate mAh fields. Missing values are omitted.
 
-Accessory batteries (experimental) come from the power-source list that includes Bluetooth accessories; only the kind, part (left, right, case), charge and charging state are kept.
+Accessory batteries (experimental) come from the power-source list that includes Bluetooth accessories; only the kind, name, part (left, right, case), charge and charging state are kept.
+
+USB devices come from the IOUSBHostDevice entries of the IORegistry: product and vendor name, device class, link speed and the bus current drawn and available where published. Hubs are listed first with the devices behind them, using the location ID; entries marked Built-In are skipped. Serial, vendor and product numbers are not read. Displays come from CoreGraphics and AppKit (name, size in points and pixels, refresh rate, built-in or external, which is the main display); display IDs are not shown. Audio devices come from CoreAudio (name, input and output, transport, nominal sample rate, default input and output); device UIDs are not read. Game controllers come from the GameController framework (name, category, battery level and charging state). The list of all connected Bluetooth devices comes from IOBluetooth's paired devices filtered to connected ones, with the kind taken from the class of device, and is read only after you turn it on and macOS grants Bluetooth access.
+
+Device names are shown as the device reports them; Hide Device Names replaces each with its kind in the panel and in copies, and the CLI's `--hide-names` does the same.
 
 ## References
 
@@ -37,6 +43,10 @@ These references document APIs, protocols and units; they are not bundled depend
 - [Apple IOPowerSources](https://developer.apple.com/documentation/iokit/iopowersources)
 - [Apple IOPSKeys.h power source keys](https://developer.apple.com/documentation/iokit/iopskeys_h)
 - [Apple SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)
+- [Apple Core Audio](https://developer.apple.com/documentation/coreaudio)
+- [Apple Game Controller](https://developer.apple.com/documentation/gamecontroller)
+- [Apple IOBluetooth](https://developer.apple.com/documentation/iobluetooth)
+- [Apple IOUSBHost](https://developer.apple.com/documentation/iousbhost)
 - [Stats battery reader](https://github.com/exelban/stats/blob/master/Modules/Battery/readers.swift)
 - [libimobiledevice diagnostics_relay protocol](https://github.com/libimobiledevice/libimobiledevice/blob/master/src/diagnostics_relay.c)
 - [pymobiledevice3 diagnostic requests](https://github.com/doronz88/pymobiledevice3/blob/master/pymobiledevice3/services/diagnostics.py)
