@@ -349,7 +349,7 @@ enum L10n {
     }
     static var stepConnectCable: String {
         tr(en: "Connect the iPhone or iPad with a USB data cable, or keep it on the same Wi-Fi network with “Show this iPhone when on Wi-Fi” on in Finder.",
-           zh: "用 USB 数据线连接 iPhone / iPad，或在“访达”中打开“连接 Wi-Fi 时显示此 iPhone”并保持在同一 Wi-Fi 网络。")
+           zh: "用 USB 数据线连接 iPhone / iPad，或在“访达”中开启通过 Wi-Fi 显示该设备，并保持在同一 Wi-Fi 网络。")
     }
     static var stepUnlockAndTrustYourself: String {
         tr(en: "Unlock the device and confirm “Trust This Computer” on it yourself.",
