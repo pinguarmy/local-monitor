@@ -46,7 +46,7 @@ extension L10n {
 
     static var showAllBluetooth: String { tr(en: "Show all Bluetooth devices", zh: "显示所有蓝牙设备") }
     static var bluetoothOffHint: String {
-        tr(en: "Turn on Show all Bluetooth devices to list every connected one. macOS asks for Bluetooth access once.",
+        tr(en: "Turn on “Show all Bluetooth devices” to list every connected one. macOS asks for Bluetooth access once.",
            zh: "打开“显示所有蓝牙设备”可列出全部已连接的设备。macOS 会请求一次蓝牙权限。")
     }
     static var bluetoothDenied: String {

@@ -174,7 +174,7 @@ private func runChartRangeChecks(_ check: (Bool, String) -> Void) {
     check(ChartRange.oneHour.axis.spokenWindow == "last hour" && ChartRange.oneDay.axis.spokenWindow == "last 24 hours",
           "spoken windows")
     let english = ChartRange.allCases.map { $0.axis.labels + [$0.label, L10n.chartRangeSpoken($0)] }
-    check(L10n.recordInBackground == "Record in background" && L10n.historySection == "History", "en recorder strings")
+    check(L10n.recordInBackground == "Record in Background" && L10n.historySection == "History", "en recorder strings")
     L10n.language = .simplifiedChinese
     let chinese = ChartRange.allCases.map { $0.axis.labels + [$0.label, L10n.chartRangeSpoken($0)] }
     check(L10n.recordInBackground == "后台记录" && containsCJK(L10n.historySection) && containsCJK(L10n.historyRecorded)
@@ -492,7 +492,7 @@ private func runRecorderSettingsChecks(_ check: (Bool, String) -> Void) {
     let menuBar = MenuBarSettings(defaults: defaults, hasBattery: true)
     let menu = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar, recorder: RecorderSettings(defaults: defaults, override: true))
     let item = menu.items.first { $0.title == L10n.recordInBackground }
-    check(item?.state == .on && item?.isEnabled == true, "the ⋯ menu has Record in background, checked when on")
+    check(item?.state == .on && item?.isEnabled == true, "the ⋯ menu has Record in Background, checked when on")
     let without = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: menuBar)
     check(!without.items.contains { $0.title == L10n.recordInBackground }, "no item without the setting (previews)")
 

@@ -54,7 +54,7 @@ struct HarnessOptions {
     }
     /// Overrides the stored menu bar choice for this run; unknown values are ignored.
     var menuBarMetric: MenuBarMetric? { value(after: "--menu-bar-metric").flatMap { MenuBarMetric(rawValue: $0) } }
-    /// `--recorder on|off` overrides "Record in background" for this run; anything else is ignored.
+    /// `--recorder on|off` overrides "Record in Background" for this run; anything else is ignored.
     var recorder: Bool? {
         switch value(after: "--recorder") {
         case "on": return true

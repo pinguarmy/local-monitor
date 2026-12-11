@@ -352,7 +352,7 @@ struct MenuBarFeed {
     }
 }
 
-/// "Record in background": on unless the user turned it off. Only an explicit choice is
+/// "Record in Background": on unless the user turned it off. Only an explicit choice is
 /// written to UserDefaults (key `RecordInBackground`); `--recorder on|off` applies to one run
 /// and is never persisted.
 @MainActor

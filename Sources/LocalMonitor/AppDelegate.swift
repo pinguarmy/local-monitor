@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     lazy var menuBar: MenuBarSettings = MenuBarSettings(hasBattery: self.model.snapshot.availability != .absent,
                                                         override: HarnessOptions().menuBarMetric)
     let loadSampler = LoadSampler()
-    /// "Record in background"; `--recorder on|off` overrides it for one run without persisting.
+    /// "Record in Background"; `--recorder on|off` overrides it for one run without persisting.
     lazy var recorderSettings = RecorderSettings(override: HarnessOptions().recorder)
     private var recorderObserver: AnyCancellable?
     /// Pin and copy feedback, and the per-tab UI state; session only, never persisted.

@@ -4,7 +4,7 @@ import Foundation
 // `L10n`: both languages or it does not compile.
 extension L10n {
     /// The ⋯ menu's toggle.
-    static var recordInBackground: String { tr(en: "Record in background", zh: "后台记录") }
+    static var recordInBackground: String { tr(en: "Record in Background", zh: "后台记录") }
 
     /// The range row above the charts of the System and Memory tabs.
     static var historySection: String { tr(en: "History", zh: "历史") }
