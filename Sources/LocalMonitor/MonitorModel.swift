@@ -637,6 +637,12 @@ final class MonitorModel: ObservableObject {
         peripherals.setShowsAllBluetooth(shows)
     }
 
+    /// Shows these peripheral readings without reading (previews), counted in the tab strip.
+    func seedPeripherals(_ readings: PeripheralReadings) {
+        peripheralStore.publish(readings)
+        peripheralsPublished()
+    }
+
     /// Accessories or peripherals were published: the tab strip counts their rows.
     private func peripheralsPublished() {
         peripheralRowCount = DevicesPageModel.peripheralRowCount(accessories: extrasStore.readings.accessories,

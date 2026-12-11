@@ -314,7 +314,7 @@ extension AppDelegate {
         let harness = HarnessOptions()
         if previewMonitor !== monitor {
             // The Devices tab's peripherals and name choice, as the live panel has them (or the fixture's).
-            previewMonitor.peripheralStore.publish(fixture ? PreviewFixtures.peripherals : monitor.peripheralStore.readings)
+            previewMonitor.seedPeripherals(fixture ? PreviewFixtures.peripherals : monitor.peripheralStore.readings)
             previewMonitor.deviceSettings.setHidesNames(harness.hideNames || monitor.deviceSettings.hidesNames)
             previewMonitor.deviceSettings.setShowsAllBluetooth(fixture || monitor.deviceSettings.showsAllBluetooth)
         }

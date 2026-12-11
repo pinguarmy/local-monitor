@@ -473,4 +473,11 @@ private func runPeripheralModelChecks(_ check: (Bool, String) -> Void) {
     monitor.stop()
     pumpMainRunLoop(timeout: 1.5) { false }
     check(monitor.peripheralReadCount == reads && !monitor.isWatchingPeripherals, "nothing is read once the panel is closed")
+
+    // A preview shows the fixture and counts it in the tab strip, reading nothing.
+    let preview = MonitorModel(initialDevices: PreviewFixtures.devices, extras: PreviewFixtures.extras,
+                               usesDeviceMonitor: false, previewSampling: true)
+    preview.seedPeripherals(PreviewFixtures.peripherals)
+    check(preview.tabValues.values.deviceCount == 17 && !preview.isWatchingPeripherals && preview.peripheralReadCount == 0,
+          "a preview counts the fixture's 17 devices without reading: \(String(describing: preview.tabValues.values.deviceCount))")
 }
