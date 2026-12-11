@@ -80,12 +80,11 @@ extension RingBuffer where Element == MetricSample {
     }
 }
 
-/// The recent trace of every metric the System and Memory tabs draw. In memory only: nothing
-/// is written to disk and each trace holds at most `capacity` samples (two minutes at the 2 s
-/// sampling interval). `SystemStore` appends one sample per trace for every system sample it
-/// publishes and keeps the traces across panel closes, so a reopened panel shows the earlier
-/// trace; a gap sample (`appendGap`) separates two sessions so no line bridges the time the
-/// panel was closed.
+/// One chart window of every metric the System and Memory tabs draw: `capacity` samples, all
+/// traces aligned, a gap sample (`appendGap`, or a point without values) wherever nothing was
+/// measured so no line bridges it. `SystemStore` builds it for the selected range from the
+/// recorded history (`RecordedHistory.window`); the default capacity is the 2-minute window at
+/// the 2 s sampling interval.
 struct SystemHistory: Equatable {
     static let defaultCapacity = 60
 
