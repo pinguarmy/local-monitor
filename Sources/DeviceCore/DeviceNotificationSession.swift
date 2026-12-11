@@ -547,10 +547,11 @@ final class DeviceNotificationSession: @unchecked Sendable {
         let now = Date()
         condition.lock()
         let running = phase == .subscribed && !stopRequested
-        let cards = !running ? [] : attached.compactMap {
+        // A phone on USB and Wi-Fi has a previous card for each handle: shown once, as in a read.
+        let cards = !running ? [] : DeviceSnapshotAssembly.removingDuplicates(attached.compactMap {
             DeviceStalePolicy.staleCard(previous: $0.lastGood, reason: failure.status, now: now,
                                         maximumAge: tuning.staleMaximumAge)
-        }
+        })
         condition.unlock()
         guard !cards.isEmpty else { return failure }
         return DeviceSnapshot(capturedAt: now, status: .available, devices: cards,
