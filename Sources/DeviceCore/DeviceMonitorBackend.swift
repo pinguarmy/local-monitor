@@ -88,7 +88,7 @@ final class MobileDeviceMonitorBackend: DeviceMonitorBackend, @unchecked Sendabl
     func subscribe(deliver: @escaping (DeviceHandle, UInt32) -> Void) -> DeviceSubscription? {
         let context = Unmanaged.passRetained(DeviceCallbackBox(deliver))
         var native: UnsafeMutableRawPointer?
-        let code = library.subscribe?(monitorNotificationCallback, 0, 0, context.toOpaque(), &native) ?? -1
+        let code = library.subscribeToDevices(monitorNotificationCallback, context: context.toOpaque(), reference: &native)
         guard code == 0, let native else {
             // On a failed subscription the framework must not retain the callback.
             context.release()

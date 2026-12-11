@@ -72,6 +72,7 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("scan policy quiet period", reader.testScanPolicyStopsAfterQuietPeriodWithDevice),
             ("transport reads Wi-Fi after USB", reader.testTransportPolicyReadsWiFiAfterUSB),
             ("interface type symbol optional", reader.testInterfaceTypeSymbolIsOptional),
+            ("subscription asks for paired network devices only", reader.testSubscriptionAsksForPairedNetworkDevicesOnly),
             ("gate quarantine from outside a read", reader.testGateQuarantineFromOutsideARead),
             ("gate tells a refused observer when released", reader.testGateTellsRefusedObserverWhenReleased),
             ("monitor start/stop idempotent", monitor.testMonitorStartStopIdempotent),

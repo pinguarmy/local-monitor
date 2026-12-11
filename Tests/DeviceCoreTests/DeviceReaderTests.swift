@@ -345,6 +345,26 @@ final class DeviceReaderTests: XCTestCase {
         XCTAssertEqual(DeviceTransportPolicy.wifiInterfaceType, 2)
     }
 
+    /// The subscription asks for paired network devices only, and its options variant is
+    /// optional: without it the plain subscription is used and readiness is unchanged.
+    func testSubscriptionAsksForPairedNetworkDevicesOnly() {
+        let options = MobileDeviceLibrary.subscriptionOptions as NSDictionary
+        XCTAssertEqual(options.count, 1)
+        XCTAssertEqual(options["NotificationOptionSearchForPairedNetworkDevices"] as? Bool, true)
+        XCTAssertNil(options["NotificationOptionSearchForWiFiPairableDevices"])
+        guard let fake = UnsafeMutableRawPointer(bitPattern: 0x1000) else {
+            XCTAssertTrue(false)
+            return
+        }
+        let without = MobileDeviceLibrary(paths: ["/usr/lib/libSystem.B.dylib"], resolve: { _, name in
+            name == "AMDeviceNotificationSubscribeWithOptions" ? nil : fake
+        })
+        XCTAssertTrue(without.ready)
+        XCTAssertTrue(without.subscribeWithOptions == nil)
+        let with = MobileDeviceLibrary(paths: ["/usr/lib/libSystem.B.dylib"], resolve: { _, _ in fake })
+        XCTAssertTrue(with.subscribeWithOptions != nil)
+    }
+
     /// AMDeviceGetInterfaceType is optional: its absence never affects readiness.
     /// The fake addresses below are only stored, never called.
     func testInterfaceTypeSymbolIsOptional() {

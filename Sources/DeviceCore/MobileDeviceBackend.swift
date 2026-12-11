@@ -6,6 +6,8 @@ import Darwin
 ///
 /// What this module reads, and nothing else:
 ///   - device attach/detach notifications (opaque handle + event code only, never am_device fields),
+///     for USB devices and, with the options variant where it exists, for network devices this
+///     Mac already paired with (never for devices that could be paired),
 ///     through a subscription that lasts for one read (`MobileDeviceBackend.read`, the one-shot
 ///     path) or for as long as the app shows its devices view (`DeviceMonitor`);
 ///   - the transport of each handle via AMDeviceGetInterfaceType (optional): USB handles are read
@@ -32,6 +34,15 @@ final class MobileDeviceLibrary {
     // Optional transport query: int AMDeviceGetInterfaceType(AMDeviceRef). Per ios-deploy MobileDevice.h,
     // 1 = USB/wired, 2 = Wi-Fi. Same C shape as DeviceCall. Absence never affects `ready`.
     typealias InterfaceType = DeviceCall
+    // Optional: the subscription with an options dictionary (ios-deploy uses it the same way).
+    // Absence never affects `ready`: the plain subscription is used instead.
+    typealias SubscribeWithOptions = @convention(c) (Callback?, UInt32, UInt32, UnsafeMutableRawPointer?,
+                                                     UnsafeMutablePointer<UnsafeMutableRawPointer?>?, CFDictionary?) -> Int32
+
+    /// The one option given: also announce devices visible over the network that this Mac
+    /// already paired with. Devices that could be paired are not searched for.
+    static let pairedNetworkDevicesOption = "NotificationOptionSearchForPairedNetworkDevices"
+    static var subscriptionOptions: CFDictionary { [pairedNetworkDevicesOption: true] as CFDictionary }
 
     static let paths = [
         "/Library/Apple/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice",
@@ -55,7 +66,9 @@ final class MobileDeviceLibrary {
     let connInvalidate: ConnInvalidate?
     let connGetSocket: ConnGetSocket?
     let interfaceType: InterfaceType?
-    // interfaceType is deliberately not required: without it every handle is read as before.
+    let subscribeWithOptions: SubscribeWithOptions?
+    // interfaceType and subscribeWithOptions are deliberately not required: without them every
+    // handle is read as before, and only USB devices are announced.
     var ready: Bool {
         loaded && subscribe != nil && unsubscribe != nil && connect != nil && disconnect != nil &&
         isPaired != nil && validatePairing != nil && startSession != nil && stopSession != nil &&
@@ -87,8 +100,19 @@ final class MobileDeviceLibrary {
         connInvalidate = symbol("AMDServiceConnectionInvalidate", ConnInvalidate.self)
         connGetSocket = symbol("AMDServiceConnectionGetSocket", ConnGetSocket.self)
         interfaceType = symbol("AMDeviceGetInterfaceType", InterfaceType.self)
+        subscribeWithOptions = symbol("AMDeviceNotificationSubscribeWithOptions", SubscribeWithOptions.self)
         // Keep a successfully loaded private image resident. Its callbacks/CF classes may outlive a read.
         // No error text from dlerror is exposed because framework diagnostics are not our public API.
+    }
+
+    /// Subscribes to attach / detach notifications for USB devices and, where the framework has
+    /// the options variant, for network devices with an existing pairing. Returns the code.
+    func subscribeToDevices(_ callback: Callback, context: UnsafeMutableRawPointer?,
+                            reference: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32 {
+        if let subscribeWithOptions {
+            return subscribeWithOptions(callback, 0, 0, context, reference, MobileDeviceLibrary.subscriptionOptions)
+        }
+        return subscribe?(callback, 0, 0, context, reference) ?? -1
     }
 }
 
@@ -323,7 +347,7 @@ enum MobileDeviceBackend {
         let context = Unmanaged.passRetained(enumeration)
         var subscription: UnsafeMutableRawPointer?
         let subscribeCode = DeviceNotificationRegistration.exclusively {
-            library.subscribe?(notificationCallback, 0, 0, context.toOpaque(), &subscription) ?? -1
+            library.subscribeToDevices(notificationCallback, context: context.toOpaque(), reference: &subscription)
         }
         guard subscribeCode == 0, let subscription else {
             // On a failed subscription the framework must not retain the callback.
