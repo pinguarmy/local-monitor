@@ -104,7 +104,8 @@ extension AccessoryReading {
             let row = rows[index]
             if row.kind == .headphones, let name = row.row.name, row.row.parts.allSatisfy({ $0.key != nil }),
                !row.row.parts.contains(where: { $0.key == "C" }),
-               let caseIndex = rows.firstIndex(where: { $0.kind == .chargingCase && $0.row.name == name && $0.row.parts.count == 1 }) {
+               let caseIndex = rows.firstIndex(where: { $0.kind == .chargingCase && $0.row.parts.count == 1
+                   && caseName($0.row.name, belongsTo: name) }) {
                 rows[index].row.parts.append(Part(key: "C", percent: rows[caseIndex].row.parts[0].percent))
                 rows.remove(at: caseIndex)
                 if caseIndex < index { index -= 1 }
@@ -123,6 +124,17 @@ extension AccessoryReading {
             rows.remove(at: cases[0])
         }
         return rows.map { $0.row }
+    }
+
+    /// A case belongs to earbuds of the same name, or of that name followed by "Case" or
+    /// "Charging Case" (the system names the case of "X" "X Case"); case and spacing ignored.
+    static func caseName(_ caseName: String?, belongsTo earbudsName: String) -> Bool {
+        guard let caseName else { return false }
+        let fold: (String) -> String = { $0.lowercased().trimmingCharacters(in: .whitespaces) }
+        let full = fold(caseName), base = fold(earbudsName)
+        guard !base.isEmpty, full.hasPrefix(base) else { return false }
+        let rest = fold(String(full.dropFirst(base.count)))
+        return rest.isEmpty || rest == "case" || rest == "charging case"
     }
 }
 

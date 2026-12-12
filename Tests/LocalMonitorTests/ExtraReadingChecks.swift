@@ -217,6 +217,19 @@ private func runAccessoryMappingChecks(_ check: (Bool, String) -> Void) {
         AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 90, name: "Earbuds B"),
     ])
     check((AccessoryReading.make(strangers) ?? []).count == 2, "accessories: a case named for other earbuds is not joined")
+    let suffixed = AccessoryBatterySnapshot(isAvailable: true, accessories: [
+        AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 90),
+                                                                        AccessoryBatteryPart(side: .right, percent: 91)],
+                         name: "Travel Earbuds"),
+        AccessoryBattery(id: "chargingCase-1", kind: .chargingCase, percent: 78, name: "Travel Earbuds Case"),
+    ])
+    let suffixedRows = AccessoryReading.make(suffixed) ?? []
+    let suffixedKeys: [String?] = suffixedRows.first?.parts.map { $0.key } ?? []
+    check(suffixedRows.count == 1 && suffixedKeys == ["L", "R", "C"], "accessories: a case named \"<earbuds> Case\" joins its earbuds")
+    check(AccessoryReading.caseName("travel earbuds charging case", belongsTo: "Travel Earbuds")
+          && !AccessoryReading.caseName("Travel Earbuds 2", belongsTo: "Travel Earbuds")
+          && !AccessoryReading.caseName("Earbuds B Case", belongsTo: "Earbuds A")
+          && !AccessoryReading.caseName(nil, belongsTo: "Earbuds A"), "accessories: case name rule")
     let byName = AccessoryBatterySnapshot(isAvailable: true, accessories: [
         AccessoryBattery(id: "headphones-1", kind: .headphones, parts: [AccessoryBatteryPart(side: .left, percent: 40),
                                                                         AccessoryBatteryPart(side: .right, percent: 50)],

@@ -143,7 +143,7 @@ private func runPageCopyFixChecks(_ check: (Bool, String) -> Void) {
     let history = SystemHistory()
     let withMemory = SystemPageModel.gpu(GPUStats(name: "Apple M2", utilizationPercent: 12, coreCount: 10,
                                                   memoryInUseBytes: 1_299_227_607), history: history)
-    check(withMemory?.caption == "Apple M2 · 10-core GPU · 1.21 GB in use", "the GPU caption names the memory in use")
+    check(withMemory?.caption == "10-core GPU · 1.21 GB in use", "the GPU caption names the memory in use, without the chip name the header already shows")
     let without = SystemPageModel.gpu(GPUStats(name: "Apple M2", utilizationPercent: 12, coreCount: 10), history: history)
     check(without?.caption == "Apple M2 · 10-core GPU", "without a memory reading the caption says nothing of it")
 }

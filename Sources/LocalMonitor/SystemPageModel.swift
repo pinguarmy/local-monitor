@@ -300,7 +300,10 @@ enum SystemPageModel {
         let cores = gpu.coreCount.map { L10n.gpuCores($0) }
         // "1.21 GB in use": the memory the GPU holds, absent when the driver does not say.
         let memory = gpu.memoryInUseBytes.flatMap { DSFormat.memory(Double($0)) }.map { L10n.gpuMemoryInUse($0.spaced) }
-        let caption = [name, cores, memory].compactMap { $0 }.joined(separator: " · ")
+        // With the memory reading the name is left out: it repeats the header's chip, and all
+        // three no longer fit the half-width column ("Apple M2 · 8-core GPU · 389 M…").
+        let caption = (memory != nil && cores != nil ? [cores, memory] : [name, cores, memory])
+            .compactMap { $0 }.joined(separator: " · ")
         let value = gpu.utilizationPercent.flatMap(gpuPercent)
         guard value != nil || !caption.isEmpty else { return nil }
         let values = history.gpuUtilizationPercent.values
