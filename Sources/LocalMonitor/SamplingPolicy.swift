@@ -152,6 +152,16 @@ enum SamplingPolicy {
         return lowPower ? 60 : 30
     }
 
+    /// The activity readings (`ActivitySampler`): while the visible content shows one of them,
+    /// every 2 s, 5 s in Low Power Mode. Input idle and the counts move by the second; a GPU
+    /// share needs two reads at least 0.1 s apart, which two ticks are; the purgeable space is
+    /// asked again only every 5 minutes by its reader. Each read takes well under a millisecond,
+    /// the first capture read about 20 ms (CoreAudio and CoreMediaIO are set up then).
+    static func activityInterval(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
+        guard panelVisible, !isSleeping, demand.readsActivity else { return nil }
+        return lowPower ? 5 : 2
+    }
+
     /// The Mac battery is re-read while the panel is visible on the Power tab, so power,
     /// current, temperature and the battery power history stay current: every 5 s, 10 s in
     /// Low Power Mode. A Mac without a battery has nothing to refresh. Power events, wake,

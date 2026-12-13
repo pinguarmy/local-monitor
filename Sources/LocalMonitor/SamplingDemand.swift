@@ -34,6 +34,14 @@ struct SamplingDemand: Equatable, Sendable {
     var accessories = false
     /// USB devices, displays, audio devices, game controllers and the opt-in Bluetooth list.
     var peripherals = false
+    /// Sleep and wake, input idle, thermal pressure, process and thread counts.
+    var activity = false
+    /// GPU time per app.
+    var gpuApps = false
+    /// Microphone and camera in use.
+    var capture = false
+    /// Each volume's purgeable space.
+    var purgeable = false
 
     static let none = SamplingDemand()
 
@@ -61,7 +69,9 @@ struct SamplingDemand: Equatable, Sendable {
                               link: link || other.link, sensors: sensors || other.sensors,
                               power: power || other.power, devices: devices || other.devices,
                               accessories: accessories || other.accessories,
-                              peripherals: peripherals || other.peripherals)
+                              peripherals: peripherals || other.peripherals,
+                              activity: activity || other.activity, gpuApps: gpuApps || other.gpuApps,
+                              capture: capture || other.capture, purgeable: purgeable || other.purgeable)
     }
 
     /// The union of many, `none` for an empty list.

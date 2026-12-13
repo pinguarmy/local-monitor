@@ -88,6 +88,10 @@ final class MonitorModel: ObservableObject {
     let tabValues: TabValuesStore
     /// Host, Wi-Fi, temperature and accessory reads.
     let extras: ExtrasSampler
+    /// Sleep and wake, input idle, thermal pressure, counts, capture, GPU time per app and
+    /// purgeable space, while the visible content shows them.
+    let activity: ActivitySampler
+    var activityStore: ActivityStore { activity.store }
     /// USB devices, displays, audio devices, controllers and the Bluetooth list (Devices tab).
     let peripheralStore = PeripheralStore()
     /// Hide device names; show all Bluetooth devices. A preview reads them and never writes.
@@ -175,16 +179,17 @@ final class MonitorModel: ObservableObject {
 
     /// `initial…` values seed preview renders without starting any reads. `systemRead` (or
     /// `systemReadParts`, which also sees the parts asked for), `batteryPowerRead`,
-    /// `processRead`, `devices` and `extraSources` replace the readers in tests; the readers are
-    /// called on their sampling queues. Without `devices` the model uses a `DeviceMonitor`,
-    /// created only when `usesDeviceMonitor` is true (never in previews).
+    /// `processRead`, `devices`, `extraSources` and `activitySources` replace the readers in
+    /// tests; the readers are called on their sampling queues. Without `devices` the model uses
+    /// a `DeviceMonitor`, created only when `usesDeviceMonitor` is true (never in previews).
     init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil,
          initialHistory: SystemHistory? = nil, initialProcesses: ProcessSnapshot? = nil,
          initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
          devices: DeviceSource? = nil, extraSources: ExtraSources? = nil, usesDeviceMonitor: Bool = true,
          previewSampling: Bool? = nil, initialRecorded: RecordedHistory? = nil,
-         systemReadParts: ((SystemReadParts) -> SystemSnapshot)? = nil, batteryPowerRead: (() -> Double?)? = nil) {
+         systemReadParts: ((SystemReadParts) -> SystemSnapshot)? = nil, batteryPowerRead: (() -> Double?)? = nil,
+         activitySources: ActivitySources? = nil) {
         var read: ((SystemReadParts) -> SystemSnapshot)? = systemReadParts
         if read == nil, let systemRead { read = { _ in systemRead() } }
         reader = SerialSystemReader(read: read, battery: batteryPowerRead)
@@ -194,6 +199,7 @@ final class MonitorModel: ObservableObject {
         powerStore = PowerStore(initialHistory: initialPowerHistory)
         extrasStore = ExtrasStore(readings: extras)
         self.extras = ExtrasSampler(store: extrasStore, sources: extraSources ?? .live())
+        activity = ActivitySampler(sources: activitySources ?? .live())
         tabValues = TabValuesStore()
         processes = ProcessSampler(store: processStore, read: processRead)
         devicesSource = devices ?? (usesDeviceMonitor ? DeviceMonitor() : nil)
@@ -258,6 +264,9 @@ final class MonitorModel: ObservableObject {
         configureDevices()
         configureAccessories()
         configurePeripherals()
+        activity.configure(interval: SamplingPolicy.activityInterval(panelVisible: panelVisible, demand: demand,
+                                                                     isSleeping: sleeping, lowPower: lowPower),
+                           demand: demand)
         configureTemperatureReset()
         // A tab that stopped being sampled drops its value from the strip.
         updateTabValues()

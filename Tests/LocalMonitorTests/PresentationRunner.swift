@@ -42,6 +42,7 @@ struct PresentationRunner {
         runPanelReviewChecks(check)
         runExtraReadingChecks(check)
         runActivityReadingChecks(check)
+        runActivitySamplingChecks(check)
         runReviewFixChecks(check)
         runRecorderChecks(check)
         runDesignSystemChecks(check)
