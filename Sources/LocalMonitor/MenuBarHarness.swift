@@ -39,14 +39,15 @@ private struct MenuBarRenderRow {
     static let all: [MenuBarRenderRow] = [
         MenuBarRenderRow(values: nil, history: [],
                          battery: BatterySnapshot(isPresent: true, percentage: 100, powerSource: "AC Power", isCharging: false)),
-        MenuBarRenderRow(values: MenuBarValues(cpu: 3, memory: 7, cores: cores(3), download: 0, upload: 820),
+        MenuBarRenderRow(values: MenuBarValues(cpu: 3, memory: 7, cores: cores(3), download: 0, upload: 820, gpu: 0),
                          history: wave(4, 2),
                          battery: BatterySnapshot(isPresent: true, percentage: 5, powerSource: "Battery Power", isCharging: false)),
-        MenuBarRenderRow(values: MenuBarValues(cpu: 23, memory: 71, cores: cores(23), download: 2_527_000, upload: 188_000),
+        MenuBarRenderRow(values: MenuBarValues(cpu: 23, memory: 71, cores: cores(23), download: 2_527_000, upload: 188_000,
+                                               gpu: 12),
                          history: wave(20, 12),
                          battery: BatterySnapshot(isPresent: true, percentage: 80, powerSource: "AC Power", isCharging: true)),
         MenuBarRenderRow(values: MenuBarValues(cpu: 100, memory: 100, cores: cores(100), download: 1_290_000_000,
-                                               upload: 1_047_000_000),
+                                               upload: 1_047_000_000, gpu: 100),
                          history: wave(80, 25),
                          battery: BatterySnapshot(isPresent: true, percentage: 100, powerSource: "Battery Power", isCharging: false)),
     ]
@@ -60,6 +61,15 @@ private struct MenuBarRenderRow {
 }
 
 extension AppDelegate {
+    /// The end of `UI_STATUS_ITEM` while the menu bar is a composition: what it shows, the
+    /// image's width and what VoiceOver says (` items=cpuGraph+memory width=103 value="…"`).
+    /// Nothing for one style, so that line is as it was.
+    var statusItemSuffix: String {
+        guard menuBarItems.count > 1, let button = item?.button else { return "" }
+        let value = button.accessibilityValue() as? String ?? ""
+        return " items=\(menuBarItems.map { $0.rawValue }.joined(separator: "+")) width=\(Int(button.image?.size.width ?? 0)) value=\"\(value)\""
+    }
+
     /// `--render-menu-bar <directory>`: developer mode's menu bar (`--menu-bar-items`, or the
     /// stored composition) from fixed readings, a row each for nothing read yet, low values,
     /// typical ones and every scale at its top, as menu-bar-light@1x.png, -light@2x, -dark@1x

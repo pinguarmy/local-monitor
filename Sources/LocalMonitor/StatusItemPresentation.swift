@@ -46,6 +46,7 @@ struct MenuBarReading: Equatable, Sendable {
     var cpuPercent: Int?
     var memoryPercent: Int?
     var graphic: MenuBarGraphic?
+    var gpuPercent: Int?
     /// Network style: the rates as printed, for the tooltip.
     var network: DSMenuBarNetwork? {
         if case .network(let content) = graphic { return content }
@@ -73,7 +74,7 @@ struct MenuBarReadingBuilder {
         case .cpuMemory: return MenuBarReading(graphic: .dual(DSMenuBarDualLine(cpuPercent: nil, memoryPercent: nil)))
         case .network:
             return MenuBarReading(graphic: .network(DSMenuBarNetwork(uploadBytesPerSecond: nil, downloadBytesPerSecond: nil)))
-        case .battery, .cpu, .memory, .iconOnly: return MenuBarReading()
+        case .battery, .cpu, .memory, .iconOnly, .gpu: return MenuBarReading()
         }
     }
 
@@ -101,6 +102,7 @@ struct MenuBarReadingBuilder {
         case .network:
             let rates = DSMenuBarNetwork(uploadBytesPerSecond: values.upload, downloadBytesPerSecond: values.download)
             return MenuBarReading(graphic: .network(rates))
+        case .gpu: return MenuBarReading(gpuPercent: StatusItemPresentation.wholePercentValue(values.gpu))
         case .battery, .iconOnly: return MenuBarReading()
         }
     }
@@ -116,6 +118,8 @@ struct MenuBarValues: Equatable {
     var cores: [CPUCoreStats]?
     var download: Double?
     var upload: Double?
+    /// The accelerator's utilisation, 0...100, a mean like the CPU's.
+    var gpu: Double?
 }
 
 /// Everything the menu bar item shows, decided without AppKit so tests can assert it.
@@ -168,6 +172,9 @@ struct StatusItemChanges: OptionSet, Equatable {
 enum StatusItemPresentation {
     static let cpuSymbols = ["cpu", "gauge", "chart.bar"]
     static let memorySymbols = ["memorychip", "square.stack.3d.up", "chart.bar"]
+    /// A grid, as the panel draws the GPU's matrix (SF Symbols has no GPU), outlined like the
+    /// CPU and memory glyphs and on whole pixels at 1x.
+    static let gpuSymbols = ["squareshape.split.3x3", "circle.grid.3x3", "chart.bar"]
     /// U+2007 FIGURE SPACE: exactly one digit wide in a font with tabular (monospaced) digits,
     /// which the status item button uses.
     static let figureSpace = "\u{2007}"
@@ -206,23 +213,14 @@ enum StatusItemPresentation {
                 accessibilityValue: BatteryPresentation.statusItemAccessibilityValue(battery),
                 showsChargingIndicator: battery.availability != .absent && battery.isCharging == true)
         case .cpu:
-            let value = reading?.cpuPercent
-            let percentage = value.map { MonitorFormat.integerPercent($0) }
-            return StatusItemContent(
-                symbols: cpuSymbols,
-                title: value.map { " " + paddedPercent($0) } ?? placeholderTitle,
-                toolTip: L10n.statusItemCPUToolTip(percentage: percentage),
-                accessibilityValue: L10n.statusItemCPUAccessibilityValue(percentage: percentage),
-                showsChargingIndicator: false)
+            return number(cpuSymbols, reading?.cpuPercent, toolTip: L10n.statusItemCPUToolTip(percentage:),
+                          spoken: L10n.statusItemCPUAccessibilityValue(percentage:))
         case .memory:
-            let value = reading?.memoryPercent
-            let percentage = value.map { MonitorFormat.integerPercent($0) }
-            return StatusItemContent(
-                symbols: memorySymbols,
-                title: value.map { " " + paddedPercent($0) } ?? placeholderTitle,
-                toolTip: L10n.statusItemMemoryToolTip(percentage: percentage),
-                accessibilityValue: L10n.statusItemMemoryAccessibilityValue(percentage: percentage),
-                showsChargingIndicator: false)
+            return number(memorySymbols, reading?.memoryPercent, toolTip: L10n.statusItemMemoryToolTip(percentage:),
+                          spoken: L10n.statusItemMemoryAccessibilityValue(percentage:))
+        case .gpu:
+            return number(gpuSymbols, reading?.gpuPercent, toolTip: L10n.statusItemGPUToolTip(percentage:),
+                          spoken: L10n.statusItemGPUAccessibilityValue(percentage:))
         case .cpuGraph, .cores:
             let percentage = reading?.cpuPercent.map { MonitorFormat.integerPercent($0) }
             // The sparkline rescales to 25 / 50 / 100 %, so its height alone does not say how
@@ -256,6 +254,15 @@ enum StatusItemPresentation {
                 accessibilityValue: L10n.appName,
                 showsChargingIndicator: false)
         }
+    }
+
+    /// A glyph and a whole percentage (CPU, memory, GPU); the placeholder until it is measured.
+    private static func number(_ symbols: [String], _ value: Int?, toolTip: (String?) -> String,
+                               spoken: (String?) -> String) -> StatusItemContent {
+        let percentage = value.map { MonitorFormat.integerPercent($0) }
+        return StatusItemContent(symbols: symbols, title: value.map { " " + paddedPercent($0) } ?? placeholderTitle,
+                                 toolTip: toolTip(percentage), accessibilityValue: spoken(percentage),
+                                 showsChargingIndicator: false)
     }
 
     /// The battery glyph with the charging bolt beside it (`StatusItemImageCache`): the room a

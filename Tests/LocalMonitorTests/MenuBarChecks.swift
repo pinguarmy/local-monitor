@@ -15,7 +15,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(MenuBarMetric.resolve(stored: "iconOnly", hasBattery: false) == .iconOnly, "stored icon only")
     check(MenuBarMetric.resolve(stored: "bogus", hasBattery: true) == .battery, "invalid stored value falls back")
     check(MenuBarMetric.allCases.map { $0.rawValue }
-            == ["battery", "cpu", "cpuGraph", "cores", "memory", "cpuMemory", "network", "iconOnly"],
+            == ["battery", "cpu", "cpuGraph", "cores", "memory", "cpuMemory", "network", "iconOnly", "gpu"],
           "raw values are stable (the four old ones keep their spelling)")
     check(MenuBarMetric.resolve(stored: "cpu", hasBattery: true) == .cpu && MenuBarMetric.resolve(stored: "battery", hasBattery: false) == .battery,
           "an old stored value still resolves")
@@ -26,6 +26,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
           "CPU and memory variants read CPU and memory")
     check(MenuBarMetric.allCases.filter { $0.parts == .cpu } == [.cores], "core bars read the CPU ticks")
     check(MenuBarMetric.allCases.filter { $0.parts == .network } == [.network], "network reads the interface counters")
+    check(MenuBarMetric.allCases.filter { $0.parts == .gpu } == [.gpu], "the GPU number reads the accelerator's statistics only")
     check(MenuBarMetric.allCases.filter { $0.isGraphic } == [.cpuGraph, .cores, .cpuMemory, .network], "graphic variants")
 
     let suite = "local-monitor-ui-tests-\(UUID().uuidString)"
@@ -47,7 +48,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
         check(false, "test defaults suite available")
     }
     check(HarnessOptions(arguments: ["app", "--menu-bar-metric", "cpu"]).menuBarMetric == .cpu, "--menu-bar-metric parsed")
-    check(HarnessOptions(arguments: ["app", "--menu-bar-metric", "gpu"]).menuBarMetric == nil, "unknown --menu-bar-metric ignored")
+    check(HarnessOptions(arguments: ["app", "--menu-bar-metric", "bogus"]).menuBarMetric == nil, "unknown --menu-bar-metric ignored")
     check(HarnessOptions(arguments: ["app"]).menuBarMetric == nil, "no override by default")
     check(HarnessOptions(arguments: ["app", "--smoke-test", "--preview-fixture"]).previewFixture
             && !HarnessOptions(arguments: ["app", "--smoke-test"]).previewFixture, "--preview-fixture parsed")
@@ -61,7 +62,8 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
             && StatusItemPresentation.wholePercent(Double.infinity) == nil, "invalid values have no percent")
 
     // Glyph candidates resolve on this system.
-    for (name, symbols) in [("cpu", StatusItemPresentation.cpuSymbols), ("memory", StatusItemPresentation.memorySymbols)] {
+    for (name, symbols) in [("cpu", StatusItemPresentation.cpuSymbols), ("memory", StatusItemPresentation.memorySymbols),
+                            ("gpu", StatusItemPresentation.gpuSymbols)] {
         check(NSImage(systemSymbolName: symbols[0], accessibilityDescription: nil) != nil, "\(name) glyph resolves: \(symbols[0])")
         check(StatusItemImageCache().firstAvailable(symbols)?.name == symbols[0], "\(name) resolves to its first glyph")
         check(!symbols.contains { $0.hasPrefix("battery") }, "\(name) never shows a battery glyph")
@@ -148,7 +150,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.statusItemMemoryToolTip(percentage: "60%") == "Local Monitor · Memory used 60%", "en memory tooltip")
     check(L10n.statusItemMemoryAccessibilityValue(percentage: nil) == "Memory used, measuring", "en memory a11y pending")
     check(MenuBarMetric.allCases.map { $0.label } == ["Battery", "CPU Usage", "CPU Graph", "CPU Cores", "Memory Usage",
-                                                       "CPU and Memory", "Network Rates", "Icon Only"], "en menu labels")
+                                                       "CPU and Memory", "Network Rates", "Icon Only", "GPU Usage"], "en menu labels")
     check(L10n.statusItemCPUMemory(cpu: "23%", memory: nil) == "CPU 23%, memory measuring", "en cpu and memory text")
     check(L10n.statusItemNetwork(upload: nil, download: "2.4 M") == "Network rates, measuring", "en network pending")
     check(L10n.menuBarShows == "Menu Bar Shows", "en menu title")
@@ -159,7 +161,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.statusItemMemoryToolTip(percentage: "60%") == "本机监控 · 内存已用 60%", "zh memory tooltip")
     check(L10n.statusItemMemoryAccessibilityValue(percentage: nil) == "内存已用，测量中", "zh memory a11y pending")
     check(MenuBarMetric.allCases.map { $0.label } == ["电池", "CPU 使用率", "CPU 曲线", "CPU 各核心", "内存使用率",
-                                                       "CPU 与内存", "网络速率", "仅图标"], "zh menu labels")
+                                                       "CPU 与内存", "网络速率", "仅图标", "GPU 使用率"], "zh menu labels")
     check(L10n.statusItemCPUMemory(cpu: "23%", memory: "71%") == "CPU 23%，内存 71%", "zh cpu and memory text")
     check(L10n.menuBarShows == "菜单栏显示", "zh menu title")
 

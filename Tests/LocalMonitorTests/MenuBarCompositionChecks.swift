@@ -12,8 +12,8 @@ func runMenuBarCompositionChecks(_ check: (Bool, String) -> Void) {
     // Families: every style belongs to exactly one, and a family is added with its first style.
     check(MenuBarMetric.allCases.allSatisfy { style in MenuBarMetric.Family.allCases.filter { $0.styles.contains(style) }.count == 1 },
           "every style draws exactly one metric")
-    check(MenuBarMetric.Family.cpu.styles == [.cpu, .cpuGraph, .cores] && MenuBarMetric.Family.memory.styles == [.memory, .cpuMemory],
-          "CPU in three styles, memory in two")
+    check(MenuBarMetric.Family.cpu.styles == [.cpu, .cpuGraph, .cores] && MenuBarMetric.Family.memory.styles == [.memory, .cpuMemory]
+            && MenuBarMetric.Family.gpu.styles == [.gpu], "CPU in three styles, memory in two, the GPU in one")
     check(MenuBarMetric.Family.allCases.allSatisfy { !$0.label.isEmpty }, "every metric has a name")
 
     // Validation: order kept, one style per metric (the first wins), unknown names dropped.
@@ -31,6 +31,8 @@ func runMenuBarCompositionChecks(_ check: (Bool, String) -> Void) {
             && HarnessOptions(arguments: ["app"]).menuBarItems == nil, "--menu-bar-items checked like a stored list")
 
     runMenuBarItemsSettingsChecks(check)
+    runMenuBarMenuChecks(check)
+    runGPUNumberChecks(check)
     runComposedFeedChecks(check)
     runComposedContentChecks(check)
     runComposedWidthChecks(check)
@@ -53,7 +55,7 @@ private func runMenuBarItemsSettingsChecks(_ check: (Bool, String) -> Void) {
     check(stored == ["cpuGraph", "memory"], "stored as a JSON array of raw values")
     check(MenuBarSettings(defaults: defaults, hasBattery: false).items == [.cpuGraph, .memory], "read back")
     settings.toggle(.network)
-    check(settings.items == [.cpuGraph, .memory, .network], "a metric is added at the right end in its first style")
+    check(settings.items == [.cpuGraph, .memory, .network], "a style is added at the right end")
     settings.choose(.cores)
     check(settings.items == [.cores, .memory, .network], "another style takes the same place")
     settings.move(.network, by: -1)
@@ -76,10 +78,90 @@ private func runMenuBarItemsSettingsChecks(_ check: (Bool, String) -> Void) {
     defaults.set(Data("[\"memory\",\"memory\",\"bogus\",\"battery\"]".utf8), forKey: MenuBarSettings.itemsKey)
     check(MenuBarSettings(defaults: defaults, hasBattery: true).items == [.memory, .battery], "a stored list is checked when read")
     let overridden = MenuBarSettings(defaults: defaults, hasBattery: true, itemsOverride: [.network, .cpu])
-    overridden.toggle(.icon)
+    overridden.toggle(.iconOnly)
     check(overridden.items == [.network, .cpu, .iconOnly]
             && MenuBarSettings(defaults: defaults, hasBattery: true).items == [.memory, .battery],
           "a harness composition is edited for the run, never stored")
+
+    // The pin key of a block in edit mode shows the block's style, and takes it away again.
+    check(BlockKind.cpu.menuBarStyle == .cpuGraph && BlockKind.cores.menuBarStyle == .cores
+            && BlockKind.systemNetwork.menuBarStyle == .network && BlockKind.gpu.menuBarStyle == .gpu
+            && BlockKind.treemap.menuBarStyle == nil && BlockKind.devices.menuBarStyle == nil, "which blocks can be pinned")
+    overridden.pin(.cores)
+    check(overridden.items == [.network, .cores, .iconOnly], "a pin takes the place of another style of its metric")
+    overridden.pin(.cores)
+    overridden.pin(.memory)
+    check(overridden.items == [.network, .iconOnly, .memory], "pressed again it takes it away; a new metric goes to the right")
+}
+
+/// Developer mode's ⋯ menu: the composition in place of the single styles, which never offer the GPU.
+@MainActor
+private func runMenuBarMenuChecks(_ check: (Bool, String) -> Void) {
+    let suite = "local-monitor-menu-bar-menu-\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { return check(false, "test defaults suite available") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    L10n.language = .english
+    let login = LaunchAtLogin(bundleIdentifier: nil)
+    let settings = MenuBarSettings(defaults: defaults, hasBattery: false, itemsOverride: [.cpuGraph, .network])
+    let off = CustomPanelState(defaults: defaults, options: HarnessOptions(arguments: ["app", "--developer-mode", "off"]))
+    let standard = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: settings, custom: off, hasBattery: false)
+    check(standard.items.contains { $0.title == L10n.menuBarShows } && !standard.items.contains { $0.title == L10n.menuBar }
+            && !standard.items.contains { $0.title == MenuBarMetric.gpu.label },
+          "developer mode off: the single styles, as before, without the GPU")
+    let on = CustomPanelState(defaults: defaults, options: HarnessOptions(arguments: ["app", "--developer-mode", "on"]))
+    func submenu() -> [NSMenuItem] {
+        let menu = MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: settings, custom: on, hasBattery: false)
+        check(!menu.items.contains { $0.title == L10n.menuBarShows }, "developer mode: no single styles")
+        return menu.items.first { $0.title == L10n.menuBar }?.submenu?.items ?? []
+    }
+    func perform(_ title: String, _ occurrence: Int = 0) {
+        let matches = submenu().filter { $0.title == title }
+        guard matches.indices.contains(occurrence) else { return check(false, "menu item \(title)") }
+        MoreMenu.shared.performMenuBarAction(matches[occurrence])
+    }
+    let items = submenu()
+    check(items.map { $0.title } == ["CPU", "CPU Usage", "CPU Graph", "CPU Cores", "Move Left", "Move Right",
+                                     "Network", "Move Left", "Move Right", "Memory", "GPU", "Icon", "", "Reset"],
+          "shown metrics first, left to right, with their styles and moves; then the others; Battery only with a battery")
+    check(items.filter { $0.state == .on }.map { $0.title } == ["CPU", "CPU Graph", "Network"], "checked: what is shown")
+    check(items.filter { !$0.isSeparatorItem && !$0.isEnabled }.map { $0.title } == ["Move Left", "Move Right"],
+          "no move past either end")
+    perform("GPU")
+    check(settings.items == [.cpuGraph, .network, .gpu], "a metric is added at the right")
+    perform("CPU Cores")
+    perform("Move Right", 0)
+    check(settings.items == [.network, .cores, .gpu], "a style is chosen and a metric moved")
+    perform("Network")
+    perform("GPU")
+    check(settings.items == [.cores], "metrics are removed")
+    check(submenu().first { $0.title == "CPU" }?.isEnabled == false && !submenu().contains { $0.title == "Move Left" },
+          "the last one cannot be removed and has nowhere to move")
+    perform("Reset")
+    check(settings.composed == nil && settings.items == [settings.metric], "reset: the single style again")
+    check(submenu().last?.isEnabled == false, "nothing to reset")
+}
+
+/// The GPU number: a glyph and the utilisation's whole percent, averaged like the CPU's.
+@MainActor
+private func runGPUNumberChecks(_ check: (Bool, String) -> Void) {
+    let absent = BatterySnapshot(isPresent: false, availability: .absent)
+    L10n.language = .english
+    let content = StatusItemPresentation.content(metric: .gpu, battery: absent, reading: MenuBarReading(gpuPercent: 7))
+    check(content.symbols == StatusItemPresentation.gpuSymbols && content.title == " \u{2007}7%" && content.graphic == nil
+            && content.toolTip == "Local Monitor · GPU usage 7%" && content.accessibilityValue == "GPU usage 7%",
+          "GPU: glyph, padded number, tooltip")
+    let waiting = StatusItemPresentation.content(metric: .gpu, battery: absent, reading: nil)
+    check(waiting.title == StatusItemPresentation.placeholderTitle && waiting.accessibilityValue == "GPU usage, measuring",
+          "GPU before its first reading")
+    L10n.language = .simplifiedChinese
+    check(L10n.statusItemGPUAccessibilityValue(percentage: "7%") == "GPU 使用率 7%"
+            && L10n.statusItemGPUToolTip(percentage: nil) == "本机监控 · GPU 使用率 · 测量中…", "zh GPU text")
+    L10n.language = .english
+    var feed = MenuBarFeed(metrics: [.gpu], generation: 1)
+    _ = feed.consume(makeSystemSnapshot(at: 0, usage: nil, gpu: 4), read: .first, divisor: 2)
+    _ = feed.consume(makeSystemSnapshot(at: 2, usage: nil, gpu: 10), read: .tick, divisor: 2)
+    let averaged = feed.consume(makeSystemSnapshot(at: 4, usage: nil, gpu: 31), read: .tick, divisor: 2)
+    check(averaged?.first?.gpuPercent == 21, "the GPU's utilisation is averaged over the ticks")
 }
 
 /// The feed delivers one reading per style, in order, under the single style's rules.
@@ -187,7 +269,7 @@ private func runComposedWidthChecks(_ check: (Bool, String) -> Void) {
         BatterySnapshot(isPresent: false, availability: .unknown, readErrors: [.registryUnavailable]),
     ]
     let compositions: [[MenuBarMetric]] = MenuBarMetric.Family.cpu.styles.flatMap { cpu in
-        MenuBarMetric.Family.memory.styles.map { memory in [cpu, memory, .network, .battery, .iconOnly] }
+        MenuBarMetric.Family.memory.styles.map { memory in [cpu, memory, .gpu, .network, .battery, .iconOnly] }
     }
     for language in AppLanguage.allCases {
         L10n.language = language
@@ -197,7 +279,8 @@ private func runComposedWidthChecks(_ check: (Bool, String) -> Void) {
             for (index, percent) in percents.enumerated() {
                 let values = MenuBarValues(cpu: percent, memory: percents[(index + 3) % percents.count],
                                            cores: cores.map { CPUCoreStats(index: $0.index, kind: $0.kind, usagePercent: percent) },
-                                           download: rates[index], upload: rates[(index + 5) % rates.count])
+                                           download: rates[index], upload: rates[(index + 5) % rates.count],
+                                           gpu: percents[(index + 7) % percents.count])
                 let readings = items.map { builder.reading(metric: $0, values) }
                 for battery in batteries {
                     let content = StatusItemPresentation.content(items: items, battery: battery, readings: readings)
@@ -265,5 +348,7 @@ private func runComposedModelChecks(_ check: (Bool, String) -> Void) {
     monitor.setMenuBarMetric(.memory)
     check(pumpMainRunLoop(timeout: 2) { monitor.menuBar.readings?.count == 1 && monitor.menuBar.reading?.memoryPercent == 75 },
           "back to one style: one reading")
+    monitor.setMenuBarItems([.gpu, .iconOnly])
+    check(pumpMainRunLoop(timeout: 2) { parts.get().last == .gpu }, "the GPU number reads the accelerator's statistics only")
     monitor.stopRecorder()
 }

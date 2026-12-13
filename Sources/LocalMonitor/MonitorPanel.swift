@@ -436,7 +436,8 @@ final class MoreMenu: NSObject {
     private weak var custom: CustomPanelState?
 
     /// The menu for the current state; exposed so the checks can read its items. A Mac without
-    /// a battery is not offered the Battery style (unless it is the one chosen).
+    /// a battery is not offered the Battery style (unless it is the one chosen). In developer
+    /// mode the menu bar's composition (`menuBarItem`) takes the place of the single styles.
     func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings? = nil,
                   custom: CustomPanelState? = nil, hasBattery: Bool = true) -> NSMenu {
         self.launchAtLogin = launchAtLogin
@@ -445,16 +446,21 @@ final class MoreMenu: NSObject {
         self.custom = custom
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let title = NSMenuItem(title: L10n.menuBarShows, action: nil, keyEquivalent: "")
-        title.isEnabled = false
-        menu.addItem(title)
-        for metric in MenuBarMetric.allCases where metric != .battery || hasBattery || menuBar.metric == .battery {
-            let item = NSMenuItem(title: metric.label, action: #selector(selectMetric(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = metric.rawValue
-            item.state = menuBar.metric == metric ? .on : .off
-            item.indentationLevel = 1
-            menu.addItem(item)
+        if custom?.developer.enabled == true {
+            menu.addItem(menuBarItem(menuBar, hasBattery: hasBattery))
+        } else {
+            let title = NSMenuItem(title: L10n.menuBarShows, action: nil, keyEquivalent: "")
+            title.isEnabled = false
+            menu.addItem(title)
+            // The GPU number is drawn only in developer mode's composition.
+            for metric in MenuBarMetric.allCases where metric != .gpu && (metric != .battery || hasBattery || menuBar.metric == .battery) {
+                let item = NSMenuItem(title: metric.label, action: #selector(selectMetric(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = metric.rawValue
+                item.state = menuBar.metric == metric ? .on : .off
+                item.indentationLevel = 1
+                menu.addItem(item)
+            }
         }
         menu.addItem(.separator())
         if let recorder {

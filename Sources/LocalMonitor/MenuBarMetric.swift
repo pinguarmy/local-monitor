@@ -4,7 +4,8 @@ import SystemCore
 
 /// What the menu bar item shows. Raw values are stored in UserDefaults and double as
 /// `--menu-bar-metric` arguments, so they must not be renamed; new styles get short ones.
-/// The order is the order of the ellipsis menu.
+/// The order is the order of the ellipsis menu, which does not offer the GPU number: that one
+/// is drawn only in developer mode's composition.
 enum MenuBarMetric: String, CaseIterable {
     case battery
     case cpu
@@ -14,19 +15,22 @@ enum MenuBarMetric: String, CaseIterable {
     case cpuMemory
     case network
     case iconOnly
+    case gpu
 
     var label: String { L10n.menuBarMetric(self) }
 
     /// What the style needs read while nothing else reads (the recorder off and the panel
     /// closed): CPU and memory for the numbers and the two lines, the per-core ticks for the
-    /// core bars (they also give the total), the interface counters for network; nothing for
-    /// battery and icon only. Each is a few kernel calls; the GPU registry, the disk drivers
-    /// and the volume list are left out.
+    /// core bars (they also give the total), the interface counters for network, the
+    /// accelerator's statistics for the GPU number; nothing for battery and icon only. Each is
+    /// a few kernel or registry calls; the disk drivers and the volume list are left out, and
+    /// the GPU too unless its number is shown.
     var parts: SystemReadParts {
         switch self {
         case .cpu, .memory, .cpuGraph, .cpuMemory: return [.cpu, .memory]
         case .cores: return .cpu
         case .network: return .network
+        case .gpu: return .gpu
         case .battery, .iconOnly: return []
         }
     }
@@ -38,7 +42,7 @@ enum MenuBarMetric: String, CaseIterable {
     var isGraphic: Bool {
         switch self {
         case .cpuGraph, .cores, .cpuMemory, .network: return true
-        case .battery, .cpu, .memory, .iconOnly: return false
+        case .battery, .cpu, .memory, .iconOnly, .gpu: return false
         }
     }
 
@@ -56,7 +60,7 @@ enum MenuBarMetric: String, CaseIterable {
     /// What a style measures. Developer mode's menu bar shows each at most once, in one of its
     /// styles: a composition is a list of styles of different families.
     enum Family: CaseIterable {
-        case cpu, memory, network, battery, icon
+        case cpu, memory, gpu, network, battery, icon
 
         /// The styles that draw it, the first the one it is added with.
         var styles: [MenuBarMetric] { MenuBarMetric.allCases.filter { $0.family == self } }
@@ -67,6 +71,7 @@ enum MenuBarMetric: String, CaseIterable {
         switch self {
         case .cpu, .cpuGraph, .cores: return .cpu
         case .memory, .cpuMemory: return .memory
+        case .gpu: return .gpu
         case .network: return .network
         case .battery: return .battery
         case .iconOnly: return .icon
@@ -103,6 +108,9 @@ enum MenuBarMetric: String, CaseIterable {
 final class MenuBarSettings: ObservableObject {
     static let defaultsKey = "MenuBarMetric"
     static let itemsKey = "MenuBarItems"
+    /// The app's settings, for the pin keys of edit mode (`BlockKind.menuBarStyle`); nil in
+    /// previews and checks that do not set it.
+    static weak var forPinKeys: MenuBarSettings?
 
     @Published private(set) var metric: MenuBarMetric
     /// Developer mode's styles, left to right; nil until the user composes one (or after
@@ -147,14 +155,20 @@ final class MenuBarSettings: ObservableObject {
         }
     }
 
-    /// Adds a family in its first style at the right end, or removes it; the last one stays.
-    func toggle(_ family: MenuBarMetric.Family) {
-        if items.contains(where: { $0.family == family }) {
+    /// Adds a style at the right end, or removes its metric when that is shown; the last one stays.
+    func toggle(_ style: MenuBarMetric) {
+        if items.contains(where: { $0.family == style.family }) {
             guard items.count > 1 else { return }
-            setItems(items.filter { $0.family != family })
+            setItems(items.filter { $0.family != style.family })
         } else {
-            setItems(items + family.styles.prefix(1))
+            setItems(items + [style])
         }
+    }
+
+    /// A block's pin key: shows its style, in place of another style of its metric or at the
+    /// right end; pressed again, takes it away.
+    func pin(_ style: MenuBarMetric) {
+        if items.contains(where: { $0.family == style.family && $0 != style }) { choose(style) } else { toggle(style) }
     }
 
     /// Draws a family already shown in another of its styles, in the same place.
@@ -177,5 +191,21 @@ final class MenuBarSettings: ObservableObject {
     /// Anything but a JSON array of strings is nothing stored; unknown names are dropped.
     static func decode(_ data: Data) -> [MenuBarMetric]? {
         (try? JSONDecoder().decode([String].self, from: data)).flatMap { MenuBarMetric.composition(names: $0) }
+    }
+}
+
+extension BlockKind {
+    /// The menu bar style a block's pin key shows (edit mode); nil for a block whose reading
+    /// the menu bar has no style for.
+    var menuBarStyle: MenuBarMetric? {
+        switch self {
+        case .cpu, .systemCPU: return .cpuGraph
+        case .cores: return .cores
+        case .memory, .systemMemory, .memoryUsed: return .memory
+        case .gpu, .systemGPUDisk: return .gpu
+        case .network, .systemNetwork: return .network
+        case .battery, .powerBattery: return .battery
+        default: return nil
+        }
     }
 }

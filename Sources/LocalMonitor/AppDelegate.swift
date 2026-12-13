@@ -229,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         applyRecorderSetting()
         setUpDeveloperMode()
+        MenuBarSettings.forPinKeys = menuBar
         monitor.setMenuBarItems(menuBarItems)
         updateStatus()
         renderMenuBarIfRequested()
@@ -357,7 +358,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateStatus() {
         guard let button = item?.button else { return }
         let items = menuBarItems
-        let content = StatusItemPresentation.content(items: items, battery: model.snapshot, readings: monitor.menuBar.readings)
+        // Readings of other styles (an update before the model has followed a change) are not these.
+        let readings = monitor.menuBarItems == items ? monitor.menuBar.readings : nil
+        let content = StatusItemPresentation.content(items: items, battery: model.snapshot, readings: readings)
         let changes = StatusItemPresentation.changes(from: appliedStatus, to: content)
         guard !changes.isEmpty else { return }
         appliedStatus = content

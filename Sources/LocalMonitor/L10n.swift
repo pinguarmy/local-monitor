@@ -133,6 +133,7 @@ enum L10n {
         case .cpuMemory: return tr(en: "CPU and Memory", zh: "CPU 与内存")
         case .network: return tr(en: "Network Rates", zh: "网络速率")
         case .iconOnly: return tr(en: "Icon Only", zh: "仅图标")
+        case .gpu: return tr(en: "GPU Usage", zh: "GPU 使用率")
         }
     }
 

@@ -347,6 +347,7 @@ struct MenuBarFeed {
     private var cpu = Mean()
     private var download = Mean()
     private var upload = Mean()
+    private var gpu = Mean()
     private var cores: [Int: Mean] = [:]
 
     struct Mean: Equatable {
@@ -372,6 +373,7 @@ struct MenuBarFeed {
         cpu.add(snapshot.cpu?.usagePercent)
         download.add(snapshot.network?.downloadBytesPerSecond)
         upload.add(snapshot.network?.uploadBytesPerSecond)
+        gpu.add(snapshot.gpu?.utilizationPercent)
         for core in snapshot.cpu?.cores ?? [] {
             cores[core.index, default: Mean()].add(core.usagePercent)
         }
@@ -392,11 +394,12 @@ struct MenuBarFeed {
             list.map { CPUCoreStats(index: $0.index, kind: $0.kind, usagePercent: cores[$0.index]?.value) }
         }
         let values = MenuBarValues(cpu: cpu.value, memory: snapshot.memory?.usedPercent, cores: averaged,
-                                   download: download.value, upload: upload.value)
+                                   download: download.value, upload: upload.value, gpu: gpu.value)
         let readings = metrics.map { builder.reading(metric: $0, values) }
         cpu = Mean()
         download = Mean()
         upload = Mean()
+        gpu = Mean()
         cores = [:]
         ticks = 0
         guard readings != delivered else { return nil }

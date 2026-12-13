@@ -444,9 +444,10 @@ private struct EditKey: View {
     }
 }
 
-/// Edit mode on a block: a dashed outline (accent on the focused block), the size badge that
-/// steps through the block's sizes, × to remove it, the corner grip that resizes to the
-/// nearest size it takes, a click to focus it and a drag to move it.
+/// Edit mode on a block: a dashed outline (accent on the focused block), ⌖ that shows its
+/// reading in the menu bar (`BlockKind.menuBarStyle`), the size badge that steps through the
+/// block's sizes, × to remove it, the corner grip that resizes to the nearest size it takes, a
+/// click to focus it and a drag to move it.
 @MainActor
 private struct BlockEditChrome: View {
     let item: LayoutItem
@@ -479,6 +480,11 @@ private struct BlockEditChrome: View {
                 // Only on the focused block and the one under the pointer, so the others read.
                 if keys {
                     HStack(spacing: 4) {
+                        if let style = item.kind.menuBarStyle, let menuBar = MenuBarSettings.forPinKeys {
+                            EditKey(text: "⌖") { menuBar.pin(style) }
+                                .accessibilityLabel(Text(verbatim: L10n.menuBarPin))
+                                .help(L10n.menuBarPin)
+                        }
                         if resizable {
                             EditKey(text: L10n.blockSize(item.size)) { layout.cycleSize(item.id, columns: columns) }
                                 .accessibilityLabel(Text(verbatim: L10n.nextSize))
