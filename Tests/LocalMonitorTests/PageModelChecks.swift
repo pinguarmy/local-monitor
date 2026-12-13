@@ -506,6 +506,29 @@ private func runMemoryPageChecks(_ check: (Bool, String) -> Void) {
                                compressionsPerSecond: 0, decompressionsPerSecond: 0, intervalSeconds: 2)
     check(MemoryPageModel.activity(quiet).isEmpty && MemoryPageModel.activity(nil).isEmpty, "a quiet system has no activity line")
     check(MemoryPageModel.make(snapshot: nil, history: SystemHistory(), processes: nil) == .empty, "nothing read: an empty page")
+
+    // The note under the table and the map: every process, the threads once read, the unreadable ones.
+    let processes = PreviewFixtures.processes
+    let total = processes.readableProcessCount + processes.unreadableProcessCount
+    check(MemoryPageModel.processNote(processes, threads: "3,207") == DSStrings.footprintNote + " " + L10n.processCountNote(
+            processes: total, threads: "3,207", unreadable: 328)
+            && MemoryPageModel.processNote(processes, threads: "3,207").hasSuffix("· 3,207 threads · 328 processes of other accounts cannot be read.")
+            && MemoryPageModel.processNote(nil, threads: "3,207") == DSStrings.footprintNote,
+          "note: the process and thread counts with the ones that cannot be read; none without a process read")
+
+    // The Uptime tile says since when the Mac is awake; the other tiles keep "Click to copy".
+    var readings = ActivityReadings()
+    readings.awakeSince = "07:21"
+    readings.awakeFor = "13 h 24 min"
+    let tiles = SystemPageModel.tiles(PreviewFixtures.system, temperatures: nil)
+    let helped = SystemPageModel.withAwakeHelp(tiles, readings: readings)
+    check(helped.first { $0.label == L10n.uptimeTile }?.help == L10n.awakeSinceHelp("07:21")
+            && helped.filter { $0.label != L10n.uptimeTile }.allSatisfy { $0.help == nil }
+            && SystemPageModel.withAwakeHelp(tiles, readings: ActivityReadings()) == tiles,
+          "uptime: awake since as the tile's tooltip; nothing without a reading")
+    readings.awakeSince = nil
+    check(SystemPageModel.withAwakeHelp(tiles, readings: readings).first { $0.label == L10n.uptimeTile }?.help == L10n.awakeForHelp("13 h 24 min"),
+          "uptime: awake for when the wake is more than a day ago")
 }
 
 // MARK: - Chrome

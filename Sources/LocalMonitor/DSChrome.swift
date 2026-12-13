@@ -434,6 +434,9 @@ struct DSTile: Equatable, Identifiable {
     /// Readings after the value on the same line, in the meta style (a block of a custom
     /// layout: "23 %  load 2.14"); it gives way first when the line is short.
     var detail: String? = nil
+    /// The tooltip, where the tile says more than its value (the Uptime tile: since when the
+    /// Mac is awake); nil for the row's own.
+    var help: String? = nil
 
     var id: String { label }
 }

@@ -16,7 +16,14 @@ func runActivitySamplingChecks(_ check: (Bool, String) -> Void) {
             && SamplingPolicy.activityInterval(panelVisible: true, demand: SamplingDemand(purgeable: true), isSleeping: true, lowPower: false) == nil
             && SamplingPolicy.activityInterval(panelVisible: true, demand: off, isSleeping: false, lowPower: false) == nil,
           "activity: nothing while hidden, asleep or not shown")
-    check(MonitorPage.allCases.allSatisfy { !SamplingDemand.page($0).readsActivity }, "activity: no standard tab reads them")
+    // System and Memory read the activity counters (the Uptime tile's tooltip, the thread count
+    // under the process table); no standard tab reads GPU time per app, capture or purgeable space.
+    check(MonitorPage.allCases.filter { SamplingDemand.page($0).readsActivity } == [.system, .memory]
+            && MonitorPage.allCases.allSatisfy { page in
+                let demand = SamplingDemand.page(page)
+                return !demand.gpuApps && !demand.capture && !demand.purgeable
+            },
+          "activity: the System and Memory tabs read the counters, no standard tab the others")
     check(SamplingDemand(activity: true).union(SamplingDemand(gpuApps: true)) == SamplingDemand(activity: true, gpuApps: true)
             && SamplingDemand(capture: true).union(off).capture && off.union(SamplingDemand(purgeable: true)).purgeable,
           "activity: a union keeps every flag")
@@ -76,8 +83,14 @@ func runActivitySamplingChecks(_ check: (Bool, String) -> Void) {
     check(calls.get().contains("reset"), "activity: the GPU window starts over the next time it shows")
 
     monitor.demandOverride = nil
+    monitor.select(.power)
     monitor.updateVisibility(true)
     pumpMainRunLoop(timeout: 0.3) { false }
-    check(reads() == atClose, "activity: the standard panel reads none of them")
+    check(reads() == atClose, "activity: the Power tab reads none of them")
+    let onPower = calls.get().count
+    monitor.select(.system)
+    pumpMainRunLoop(timeout: 0.3) { false }
+    let onSystem = calls.get().dropFirst(onPower)
+    check(!onSystem.isEmpty && onSystem.allSatisfy { $0 == "activity" }, "activity: the System tab reads the counters only")
     monitor.stop()
 }

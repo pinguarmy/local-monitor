@@ -437,6 +437,12 @@ enum DevicesPageModel {
                 values.append(DSMetaItem(key: device.isDefaultInput ? L10n.audioDefaultKey : nil,
                                          values: [DSMetaItem.Value(text: L10n.audioInput, strong: device.isDefaultInput)]))
             }
+            // Some app runs it: an input records (a headset may only be playing, which is in
+            // use too), an output plays.
+            if device.isRunning == true {
+                values.append(device.isInput ? .symbolReading("mic.fill", L10n.audioInUse)
+                                             : .symbolReading("speaker.wave.2.fill", L10n.audioPlaying))
+            }
             if let rate = device.sampleRateHertz.flatMap(PeripheralFormat.sampleRate) { values.append(.reading(nil, rate)) }
             return DevicesPage.Row(id: device.id, name: name, tag: tag, values: values,
                                    copyText: copyText(name: name, tag: tag, values: values))

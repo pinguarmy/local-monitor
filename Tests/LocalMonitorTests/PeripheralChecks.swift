@@ -119,6 +119,9 @@ private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
         check(page.audio.first?.tag == L10n.audioTransport(.builtIn), "audio: the transport after the name (\(tag))")
         let strong: Bool = page.audio.first?.values.first?.values.first?.strong ?? false
         check(strong, "audio: the default is the strong reading (\(tag))")
+        let inUse = page.audio.filter { row in row.values.contains { $0.symbol == "mic.fill" && $0.values.first?.text == L10n.audioInUse } }
+        check(inUse.map { $0.id } == ["audio-4"] && page.audio.allSatisfy { !$0.copyText.contains(L10n.audioPlaying) },
+              "audio: the running headset is in use, the idle devices are not marked (\(tag))")
         let gauges: [DSGaugeReading] = page.controllers.first?.gauges ?? []
         check(gauges == [DSGaugeReading(key: nil, percent: 72)], "controllers: battery gauge (\(tag))")
         check(page.controllers.first?.values.first?.symbol == "bolt.fill", "controllers: charging bolt (\(tag))")

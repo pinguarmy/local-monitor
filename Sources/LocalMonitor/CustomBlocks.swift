@@ -123,7 +123,8 @@ private struct SystemSectionBlock: View {
         let page = SystemPageView.page(store: store, processes: processes, extras: extras, state: pages.system,
                                        range: range.range, only: section)
         SystemSectionView(section: section, page: page, store: store, state: pages.system, hover: pages.hover,
-                          ui: context.ui, range: range, showMemory: context.showMemory, ruled: false)
+                          ui: context.ui, range: range, showMemory: context.showMemory, ruled: false,
+                          activity: context.monitor.activityStore)
     }
 }
 
@@ -143,7 +144,7 @@ private struct MemorySectionBlock: View {
                                         apps: apps, carried: store.carried, range: selected)
         MemorySectionView(section: section, page: page, apps: apps, content: state.table(from: processes),
                           isSampling: store.isSampling, processes: processes, state: state, hover: context.pages.hover,
-                          ui: context.ui, range: range, ruled: false)
+                          ui: context.ui, range: range, ruled: false, activity: context.monitor.activityStore)
     }
 }
 

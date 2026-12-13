@@ -33,6 +33,17 @@ struct MemoryPage: Equatable {
 }
 
 enum MemoryPageModel {
+    /// The note under the table or the map: the footprint sentence, then how many processes and
+    /// threads there are and how many processes could not be read ("607 processes · 3,210
+    /// threads · 286 processes of other accounts cannot be read."). Threads are the activity
+    /// reader's; without a process read, the footprint sentence alone.
+    static func processNote(_ processes: ProcessSnapshot?, threads: String?) -> String {
+        guard let processes, processes.readableProcessCount > 0 else { return DSStrings.footprintNote }
+        let count = L10n.processCountNote(processes: processes.readableProcessCount + processes.unreadableProcessCount,
+                                          threads: threads, unreadable: processes.unreadableProcessCount)
+        return DSStrings.footprintNote + L10n.sentenceGap + count
+    }
+
     /// Cells of the treemap before the rest is merged into one "other" cell.
     /// Apps the map names before its remainder tile: the table's first page, so switching
     /// between list and map keeps which apps are named and what the rest is called.

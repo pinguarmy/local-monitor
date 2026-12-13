@@ -37,12 +37,23 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
     check(english.processes == "617" && english.userProcesses == "399" && english.threads == "3,247", "activity: grouped counts")
     check(english.microphone == "In use or playing" && english.camera == "In use" && english.isCapturing,
           "activity: a headset may only be playing; the camera makes the block active")
+    check(!english.microphoneInUse && english.cameraInUse, "activity: only what surely records is in use")
+    let sleep: Date = activityBoot.addingTimeInterval(3_600)
+    check(english.awakeSince == MonitorFormat.shortClock(fixture.system.awakeSince ?? sleep)
+            && english.sleptAt == MonitorFormat.shortClock(sleep) && english.sleptFor == "1 h",
+          "activity: since when awake, and when the last sleep began and how long it lasted")
+    check(english.inputIdleParts == [DSReadingPart(text: "12"), DSReadingPart(text: " s", isUnit: true)]
+            && english.thermalPressureLevel == 3,
+          "activity: idle time as a tile reading, heavy pressure the third step of five")
     L10n.language = .simplifiedChinese
     let chinese = ActivityReadings.make(system: fixture.system, capture: capture, now: fixture.now)
     check(chinese.awakeFor == "25 分钟" && chinese.lastWake == "25 分钟前" && chinese.lastSleep == "1时25分前",
           "activity zh: durations and time ago")
     check(chinese.inputIdle == "12 秒" && chinese.thermalPressure == "严重" && chinese.microphone == "使用中或在播放",
           "activity zh: idle, pressure and the headset state")
+    check(L10n.processCountNote(processes: 607, threads: "3,210", unreadable: 286) == "607 个进程 · 3,210 个线程 · 其他账户的 286 个进程无法读取。"
+            && ActivityReadings.words(183_900) == "2 天 3 小时" && chinese.sleptFor == "1 小时",
+          "activity zh: the count note and spans in words")
 
     // Absent readings stay absent: no zero, no dash.
     let empty = ActivityReadings.make(system: nil, capture: nil, now: fixture.now)
@@ -63,6 +74,23 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
           "activity: seconds, minutes, hours and days")
     check(ActivityReadings.duration(-1) == nil && ActivityReadings.duration(.nan) == nil && ActivityReadings.duration(.infinity) == nil,
           "activity: no duration for a negative or non-finite span")
+    check(ActivityReadings.words(59.9) == "59 s" && ActivityReadings.words(60) == "1 min" && ActivityReadings.words(7_500) == "2 h 5 min"
+            && ActivityReadings.words(86_400) == "1 d" && ActivityReadings.words(183_900) == "2 d 3 h"
+            && ActivityReadings.words(-1) == nil && ActivityReadings.words(.infinity) == nil,
+          "activity: spans in words, days from a day on")
+    check(ActivityReadings.withinDay(fixture.now.addingTimeInterval(-3_600), now: fixture.now) != nil
+            && ActivityReadings.withinDay(fixture.now.addingTimeInterval(-90_000), now: fixture.now) == nil,
+          "activity: a time of day only within the last day")
+    let older = SystemActivity(timestamp: fixture.now, bootTime: activityBoot, lastSleep: sleep, lastWake: sleep.addingTimeInterval(20),
+                               awakeSince: sleep.addingTimeInterval(20))
+    let later = ActivityReadings.make(system: older, capture: nil, now: sleep.addingTimeInterval(200_000))
+    check(later.awakeSince == nil && later.sleptAt == nil && later.awakeFor == "2 d 7 h",
+          "activity: more than a day awake: no time of day, days in the span")
+    check(L10n.processCountNote(processes: 607, threads: "3,210", unreadable: 286)
+            == "607 processes · 3,210 threads · 286 processes of other accounts cannot be read."
+            && L10n.processCountNote(processes: 607, threads: nil, unreadable: 1) == "607 processes · 1 process of another account cannot be read."
+            && L10n.processCountNote(processes: 1_204, threads: "6,020", unreadable: 0) == "1,204 processes · 6,020 threads.",
+          "activity: the Memory tab's count note")
     let now = fixture.now
     check(ActivityReadings.ago(now.addingTimeInterval(-3), now: now) == L10n.justNow
             && ActivityReadings.ago(now.addingTimeInterval(2), now: now) == L10n.justNow
@@ -77,9 +105,16 @@ private func runActivityWordingChecks(_ check: (Bool, String) -> Void) {
         { L10n.activityLastWake }, { L10n.activityInputIdle }, { L10n.activityThermalPressure }, { L10n.activityProcesses },
         { L10n.activityUserProcesses }, { L10n.activityThreads }, { L10n.gpuAppsSection }, { L10n.purgeableKey }
     ]
+    // The words of the blocks and pages that show them (the meta key "last sleep" is the row
+    // label's word in Chinese, so these are a list of their own).
+    let shown: [() -> String] = [
+        { L10n.sinceTime("07:21") }, { L10n.lastSleepKey }, { L10n.noSleepSinceStartup }, { L10n.awakeBandHelp },
+        { L10n.awakeBandNeedsRecording }, { L10n.awakeSinceHelp("07:21") }, { L10n.awakeForHelp("2 d") }, { L10n.gpuAppsNone },
+        { L10n.audioInUse }, { L10n.audioPlaying }, { L10n.awakeBandAwake }, { L10n.awakeBandAsleep }
+    ]
     let states: [() -> String] = CaptureState.allCases.map { state in { L10n.captureState(state) } }
     let levels: [() -> String] = ThermalPressure.allCases.map { level in { L10n.thermalPressure(level) } }
-    for entries in [labels, states, levels] {
+    for entries in [labels, shown, states, levels] {
         L10n.language = .english
         let english = entries.map { $0() }
         L10n.language = .simplifiedChinese

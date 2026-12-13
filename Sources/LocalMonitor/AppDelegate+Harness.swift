@@ -228,13 +228,16 @@ extension AppDelegate {
     /// visits that tab long enough for its own reads (three battery samples, the accessory and
     /// device reads) before the preview is rendered, so live accessory rows and the battery
     /// power history can be seen; `accessoryRows` and `batteryHistory` count them.
+    /// `SAMPLING_ACTIVITY` says whether the visible content read the activity readings and that
+    /// none were read once the panel closed.
     private func runSamplingTest(_ options: HarnessOptions) {
         togglePanel()
         let initialBatteryReads = model.readCount
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
             // Developer mode: what the visible tab's blocks need, and only that (SAMPLING_CUSTOM).
             let sampled = customSamplingCheck()
-                ?? (monitor.systemReadCount >= 2 && monitor.system != nil && monitor.processReadCount >= 1)
+                ?? (monitor.systemReadCount >= 2 && monitor.system != nil && monitor.processReadCount >= 1
+                    && (monitor.activity.readCount >= 1) == monitor.demand.readsActivity)
             let visit = options.previewPage.flatMap { $0 == .power || $0 == .devices ? $0 : nil }
             if let visit { monitor.select(visit) }
             let dwell: TimeInterval = visit == .power ? 11 : visit == .devices ? 4 : 0
@@ -250,12 +253,19 @@ extension AppDelegate {
                 let batteryHistory = monitor.systemStore.history.batteryPower.values.compactMap { $0 }.count
                 let peripherals = monitor.peripheralStore.readings.snapshot
                 print("SAMPLING_PERIPHERALS visible=\(monitor.isWatchingPeripherals) reads=\(monitor.peripheralReadCount) usb=\(peripherals?.usb.map { String($0.count) } ?? "none") displays=\(peripherals?.displays.map { String($0.count) } ?? "none") audio=\(peripherals?.audio.map { String($0.count) } ?? "none") controllers=\(peripherals?.controllers.map { String($0.count) } ?? "none") tabCount=\(monitor.tabValues.values.deviceCount.map { String($0) } ?? "none")")
+                let activityReads = monitor.activity.readCount
+                let activityVisible = monitor.activity.isRunning
                 popover.performClose(nil)
                 monitor.stop()
                 // Nothing of the Devices tab may run once the panel is closed: no event source, no read.
                 let peripheralReadsAtClose = monitor.peripheralReadCount
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [self] in
                     print("SAMPLING_PERIPHERALS_HIDDEN watching=\(monitor.isWatchingPeripherals) reads=\(monitor.peripheralReadCount - peripheralReadsAtClose)")
+                }
+                // Nor the activity readings (sleep and wake, idle, counts, capture, GPU by app, purgeable).
+                let activityReadsAtClose = monitor.activity.readCount
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [self] in
+                    print("SAMPLING_ACTIVITY demand=\(monitor.demand.readsActivity) visibleTimer=\(activityVisible) visibleReads=\(activityReads) hiddenTimer=\(monitor.activity.isRunning) hiddenReads=\(monitor.activity.readCount - activityReadsAtClose)")
                 }
                 let checks = success
                 // Requested reads; one requested just before the close may still come back.
@@ -271,6 +281,7 @@ extension AppDelegate {
                         && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
                         && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
                         && monitor.extras.lastLinkReadAt == extrasRequested
+                        && !monitor.activity.isRunning && monitor.activity.readCount <= activityReadsAtClose + 1
                     let hiddenRecorderReads = monitor.recorder.hiddenReadCount - recorderReadsAtClose
                     let recorderOK = parts.isEmpty ? hiddenRecorderReads == 0
                         : hiddenRecorderReads >= 1 && monitor.recorder.lastHiddenParts == parts

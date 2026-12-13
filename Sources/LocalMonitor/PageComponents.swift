@@ -42,7 +42,7 @@ struct CopyTileRow: View, Equatable {
                                 .overlay(alignment: .leading) {
                                     if index > 0 { Rectangle().fill(palette.color(.rule)).frame(width: 1) }
                                 }
-                                .copyOnClick(tile.label + " " + tile.value.spoken, ui)
+                                .copyOnClick(tile.label + " " + tile.value.spoken, ui, help: tile.help ?? L10n.clickToCopy)
                         }
                     }
                 }

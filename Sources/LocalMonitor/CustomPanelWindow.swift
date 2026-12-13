@@ -136,10 +136,12 @@ extension AppDelegate {
         let processes = monitor.processReadCount >= 1
         let devices = monitor.isMonitoringDevices
         let battery = monitor.isBatteryTimerRunning
-        print("SAMPLING_CUSTOM demand=\(demand.summary) systemReads=\(monitor.systemReadCount) processReads=\(monitor.processReadCount) deviceSubscription=\(devices) deviceReads=\(monitor.deviceReadCount) peripheralsWatched=\(monitor.isWatchingPeripherals) batteryTimer=\(battery) accessoryTimer=\(monitor.isAccessoryTimerRunning)")
+        let activity = monitor.activity.readCount >= 1 && monitor.activity.isRunning
+        print("SAMPLING_CUSTOM demand=\(demand.summary) systemReads=\(monitor.systemReadCount) processReads=\(monitor.processReadCount) deviceSubscription=\(devices) deviceReads=\(monitor.deviceReadCount) peripheralsWatched=\(monitor.isWatchingPeripherals) batteryTimer=\(battery) accessoryTimer=\(monitor.isAccessoryTimerRunning) activityReads=\(monitor.activity.readCount)")
         let hasBattery = model.snapshot.availability != .absent
         return system == demand.system && processes == (demand.processes != nil)
             && devices == (demand.devices || demand.peripherals) && battery == (demand.power && hasBattery)
+            && activity == demand.readsActivity
     }
 
     /// The end of the `SAMPLING_TEST` line in developer mode: " demand=system+devices".
@@ -160,6 +162,10 @@ extension SamplingDemand {
         if devices { parts.append("devices") }
         if accessories { parts.append("accessories") }
         if peripherals { parts.append("peripherals") }
+        if activity { parts.append("activity") }
+        if gpuApps { parts.append("gpuApps") }
+        if capture { parts.append("capture") }
+        if purgeable { parts.append("purgeable") }
         return parts.isEmpty ? "none" : parts.joined(separator: "+")
     }
 }

@@ -426,6 +426,17 @@ enum SystemPageModel {
         return tiles
     }
 
+    /// The tiles with the Uptime tile's tooltip saying since when the Mac is awake ("Awake since
+    /// 07:21", or for how long when that is more than a day ago); as they are without a reading.
+    static func withAwakeHelp(_ tiles: [DSTile], readings: ActivityReadings) -> [DSTile] {
+        guard let help = readings.awakeSince.map(L10n.awakeSinceHelp) ?? readings.awakeFor.map(L10n.awakeForHelp) else { return tiles }
+        return tiles.map { tile in
+            var tile = tile
+            if tile.label == L10n.uptimeTile { tile.help = help }
+            return tile
+        }
+    }
+
     /// Time since boot including sleep, as `uptime` says it. `uptimeSeconds` stops while the
     /// Mac sleeps, so it stands in only when the continuous clock was not read.
     static func sinceBoot(_ snapshot: SystemSnapshot) -> Double {

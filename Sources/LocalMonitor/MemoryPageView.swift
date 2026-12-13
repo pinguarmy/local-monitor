@@ -18,6 +18,9 @@ struct MemoryPageView: View {
     let ui: PanelUIState
     /// The chart range, shared with the System tab.
     @ObservedObject var range: ChartRangeState = ChartRangeState()
+    /// The thread count of the note under the table or the map: read as the page is drawn with
+    /// each sample, not observed (the activity readings change on every read).
+    var activity: ActivityStore? = nil
 
     /// The treemap's size: what is left of the 550 pt viewport under the header, the "By
     /// kind" bar and the "By app" header, with room for a three-line caption in both
@@ -33,7 +36,7 @@ struct MemoryPageView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(MemorySection.allCases, id: \.self) { section in
                 MemorySectionView(section: section, page: page, apps: apps, content: content, isSampling: store.isSampling,
-                                  processes: processes, state: state, hover: hover, ui: ui, range: range)
+                                  processes: processes, state: state, hover: hover, ui: ui, range: range, activity: activity)
             }
         }
     }
@@ -64,6 +67,7 @@ struct MemorySectionView: View {
     let ui: PanelUIState
     let range: ChartRangeState
     var ruled = true
+    var activity: ActivityStore? = nil
 
     var body: some View {
         switch section {
@@ -95,7 +99,8 @@ struct MemorySectionView: View {
                             // The map is the By-app view itself: it sits under its header and
                             // toggle, in the same section, with no rule between them.
                             TreemapHost(items: MemoryPageModel.treemapItems(apps), state: state, highlight: state.highlight)
-                            DSCaption(text: content.footnote ?? DSStrings.footprintNote).padding(.top, 6)
+                            DSCaption(text: MemoryPageModel.processNote(processes.snapshot, threads: activity?.readings.threads))
+                                .padding(.top, 6)
                         }
                     }
                 }
@@ -103,7 +108,7 @@ struct MemorySectionView: View {
         case .table:
             if !content.isEmpty && state.mode == .list {
                 DSSection(showsRule: ruled) {
-                    ProcessTableView(content: content, apps: apps, state: state, ui: ui, processes: processes)
+                    ProcessTableView(content: content, apps: apps, state: state, ui: ui, processes: processes, activity: activity)
                 }
             }
         }
@@ -212,6 +217,7 @@ private struct ProcessTableView: View {
     let state: MemoryPageState
     let ui: PanelUIState
     let processes: ProcessStore
+    let activity: ActivityStore?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -223,8 +229,9 @@ private struct ProcessTableView: View {
                 DSRule().padding(.top, 3)
                 ProcessRowHost(row: other, state: state, highlight: state.highlight, ui: ui, processes: processes)
             }
-            if let footnote = content.footnote {
-                DSCaption(text: footnote).padding(.top, 5)
+            if content.footnote != nil {
+                DSCaption(text: MemoryPageModel.processNote(processes.snapshot, threads: activity?.readings.threads))
+                    .padding(.top, 5)
             }
         }
         .onHover { [state, apps] in state.tableHover($0, apps: apps) }

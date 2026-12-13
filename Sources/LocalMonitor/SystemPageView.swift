@@ -14,6 +14,8 @@ struct SystemPageView: View {
     let ui: PanelUIState
     /// The chart range, shared with the Memory tab.
     @ObservedObject var range: ChartRangeState = ChartRangeState()
+    /// Since when the Mac is awake, for the Uptime tile's tooltip; read, not observed.
+    var activity: ActivityStore? = nil
     let showMemory: () -> Void
 
     var body: some View {
@@ -21,7 +23,7 @@ struct SystemPageView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(SystemSection.allCases, id: \.self) { section in
                 SystemSectionView(section: section, page: page, store: store, state: state, hover: hover, ui: ui,
-                                  range: range, showMemory: showMemory)
+                                  range: range, showMemory: showMemory, activity: activity)
             }
         }
     }
@@ -58,6 +60,7 @@ struct SystemSectionView: View {
     let range: ChartRangeState
     let showMemory: () -> Void
     var ruled = true
+    var activity: ActivityStore? = nil
 
     var body: some View {
         switch section {
@@ -107,7 +110,10 @@ struct SystemSectionView: View {
             }
         case .machine:
             if !page.tiles.isEmpty {
-                DSSection(showsRule: ruled) { CopyTileRow(tiles: page.tiles, ui: ui).equatable() }
+                // Since when the Mac is awake, for the Uptime tile's tooltip: read as the tiles are
+                // drawn with each sample, not observed (the activity readings change on every read).
+                let tiles = activity.map { SystemPageModel.withAwakeHelp(page.tiles, readings: $0.readings) } ?? page.tiles
+                DSSection(showsRule: ruled) { CopyTileRow(tiles: tiles, ui: ui).equatable() }
             }
         }
     }

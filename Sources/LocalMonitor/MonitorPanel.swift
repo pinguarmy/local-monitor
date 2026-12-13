@@ -80,10 +80,11 @@ struct MonitorPanel: View {
         switch monitor.page {
         case .system:
             SystemPageView(store: monitor.systemStore, processes: monitor.processStore, extras: monitor.extrasStore,
-                           state: pages.system, hover: pages.hover, ui: ui, range: pages.range) { monitor.select(.memory) }
+                           state: pages.system, hover: pages.hover, ui: ui, range: pages.range,
+                           activity: monitor.activityStore) { monitor.select(.memory) }
         case .memory:
             MemoryPageView(store: monitor.systemStore, processes: monitor.processStore, state: pages.memory,
-                           hover: pages.hover, ui: ui, range: pages.range)
+                           hover: pages.hover, ui: ui, range: pages.range, activity: monitor.activityStore)
         case .power:
             PowerPageView(battery: battery, store: monitor.systemStore, extras: monitor.extrasStore, hover: pages.hover, ui: ui,
                           range: pages.range)

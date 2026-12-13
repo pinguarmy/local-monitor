@@ -48,8 +48,10 @@ extension PreviewFixtures {
                                                           inputChannels: 1, sampleRateHertz: 48_000, isDefaultInput: true)
         let display: AudioDeviceInfo = AudioDeviceInfo(id: "audio-3", name: "27-inch Display Audio", transport: .usb,
                                                        outputChannels: 2, sampleRateHertz: 48_000)
+        // On a call: running, so "in use".
         let earbuds: AudioDeviceInfo = AudioDeviceInfo(id: "audio-4", name: "Travel Earbuds", transport: .bluetooth,
-                                                       inputChannels: 1, outputChannels: 2, sampleRateHertz: 24_000)
+                                                       inputChannels: 1, outputChannels: 2, sampleRateHertz: 24_000,
+                                                       isRunning: true)
         return [speakers, microphone, display, earbuds]
     }
 

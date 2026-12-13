@@ -47,11 +47,12 @@ struct SamplingDemand: Equatable, Sendable {
 
     var isEmpty: Bool { self == .none }
 
-    /// What each standard tab reads today.
+    /// What each standard tab reads today. System and Memory read the activity counters too:
+    /// the Uptime tile says since when the Mac is awake, the process table's note counts threads.
     static func page(_ page: MonitorPage) -> SamplingDemand {
         switch page {
-        case .system: return SamplingDemand(system: true, processes: .tops, link: true, sensors: true)
-        case .memory: return SamplingDemand(system: true, processes: .list)
+        case .system: return SamplingDemand(system: true, processes: .tops, link: true, sensors: true, activity: true)
+        case .memory: return SamplingDemand(system: true, processes: .list, activity: true)
         case .power: return SamplingDemand(power: true)
         case .devices: return SamplingDemand(devices: true, accessories: true, peripherals: true)
         }

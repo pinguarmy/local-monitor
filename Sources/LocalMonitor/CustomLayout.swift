@@ -158,13 +158,17 @@ enum BlockKind: String, CaseIterable {
     }
 
     /// What the block needs read while it is visible. A block that reads processes, the
-    /// Wi-Fi link or the temperatures also asks for the system reads they ride on.
+    /// Wi-Fi link or the temperatures also asks for the system reads they ride on; purgeable
+    /// space is read only for the block that shows it.
     var demand: SamplingDemand {
         switch self {
         case .systemCPU, .systemMemory, .topCPU, .topMemory: return SamplingDemand(system: true, processes: .tops)
         case .systemNetwork: return SamplingDemand(system: true, link: true)
-        case .systemMachine, .machine: return SamplingDemand(system: true, sensors: true)
-        case .memoryApps, .memoryTable, .treemap, .processes: return SamplingDemand(system: true, processes: .list)
+        // The Uptime tile says since when the Mac is awake; the process table's note counts threads.
+        case .systemMachine: return SamplingDemand(system: true, sensors: true, activity: true)
+        case .machine: return SamplingDemand(system: true, sensors: true)
+        case .memoryApps, .memoryTable: return SamplingDemand(system: true, processes: .list, activity: true)
+        case .treemap, .processes: return SamplingDemand(system: true, processes: .list)
         case .systemGPUDisk, .memoryUsed, .cpu, .cores, .heat, .gpu, .memory, .composition, .network, .disk:
             return SamplingDemand(system: true)
         case .powerBattery, .powerFlow, .powerHistory, .powerHealth, .powerElectrical, .powerNotes, .battery,
