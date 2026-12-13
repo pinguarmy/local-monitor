@@ -43,6 +43,7 @@ struct PresentationRunner {
         runHarnessRuleChecks(check)
         runPanelReviewChecks(check)
         runExtraReadingChecks(check)
+        runActivityReadingChecks(check)
         runReviewFixChecks(check)
         runRecorderChecks(check)
         runDesignSystemChecks(check)
