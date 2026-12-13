@@ -39,6 +39,15 @@ struct BlockView: View {
     var body: some View {
         let monitor = context.monitor
         let pages = context.pages
+        // One view, whatever the block draws: the grid places and frames each block as a whole
+        // (a section such as the System tab's CPU is a history row and a section).
+        VStack(alignment: .leading, spacing: 0) {
+            content(monitor: monitor, pages: pages)
+        }
+    }
+
+    @ViewBuilder
+    private func content(monitor: MonitorModel, pages: PanelPageStates) -> some View {
         switch item.kind {
         case .systemCPU, .systemMemory, .systemNetwork, .systemGPUDisk, .systemMachine:
             SystemSectionBlock(section: Self.systemSection(item.kind), store: monitor.systemStore, processes: monitor.processStore,

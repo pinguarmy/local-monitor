@@ -51,12 +51,14 @@ struct CustomPanel: View {
         .transaction { $0.animation = nil }
     }
 
-    /// What the footer says: a note, edit mode, or what the visible tab's blocks read.
-    private var caption: String {
-        if let note = custom.note { return note }
-        if custom.editing { return L10n.editingLayout }
+    /// What the footer says: a note, edit mode, or what the visible tab's blocks read (shorter
+    /// forms for when the long one does not fit).
+    private var caption: [String] {
+        if let note = custom.note { return [note] }
+        if custom.editing { return [L10n.editingLayout] }
         let sources = layout.demand.sources.map { L10n.readSource($0) }
-        return sources.isEmpty ? L10n.readsNothing : L10n.reads(sources)
+        guard !sources.isEmpty else { return [L10n.readsNothing] }
+        return [L10n.reads(sources), sources.joined(separator: "·"), L10n.reads(count: sources.count)]
     }
 
     private func select(_ index: Int) {
@@ -268,25 +270,39 @@ struct BlockGridLayout: Layout {
         static let defaultValue = Part.block(-1)
     }
 
-    /// Every block's frame and the grid's height for `width`.
-    func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
+    /// Every block's frame, where the rule above it runs (nil: none) and the grid's height for
+    /// `width`. A section's row also holds the 1 pt rule above it, as on the standard tabs; a
+    /// compact block's rule runs in its top padding.
+    func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], rules: [CGFloat?], height: CGFloat) {
         let rows = placements.map { $0.row + $0.height }.max() ?? 0
-        var heights = [CGFloat](repeating: CustomGrid.rowHeight, count: rows)
+        var sections = [CGFloat?](repeating: nil, count: rows)
         for subview in subviews {
             guard case .block(let index) = subview[PartKey.self], placements.indices.contains(index),
                   placements[index].isSection else { continue }
-            heights[placements[index].row] = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            sections[placements[index].row] = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         }
         var tops = [CGFloat](repeating: 0, count: rows + 1)
-        for row in 0..<rows { tops[row + 1] = tops[row] + heights[row] }
-        let frames = placements.map { placement -> CGRect in
+        for row in 0..<rows {
+            let rule: CGFloat = tops[row] > 0 && (sections[row] ?? 0) > 0 ? 1 : 0
+            tops[row + 1] = tops[row] + (sections[row].map { $0 + rule } ?? CustomGrid.rowHeight)
+        }
+        var frames: [CGRect] = []
+        var rules: [CGFloat?] = []
+        for placement in placements {
             let y = tops[placement.row]
             let height = tops[placement.row + placement.height] - y
-            guard !placement.isSection else { return CGRect(x: 0, y: y, width: width, height: height) }
-            return CGRect(x: DSGrid.inset + CGFloat(placement.column) * CustomGrid.pitch, y: y,
-                          width: CGFloat(placement.width) * CustomGrid.pitch, height: height)
+            if placement.isSection {
+                let ruled = y > 0 && height > 0
+                let rule: CGFloat = ruled ? 1 : 0
+                frames.append(CGRect(x: 0, y: y + rule, width: width, height: height - rule))
+                rules.append(ruled ? y : nil)
+            } else {
+                frames.append(CGRect(x: DSGrid.inset + CGFloat(placement.column) * CustomGrid.pitch, y: y,
+                                     width: CGFloat(placement.width) * CustomGrid.pitch, height: height))
+                rules.append(y > 0 ? y : nil)
+            }
         }
-        return (frames, tops[rows])
+        return (frames, rules, tops[rows])
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -295,7 +311,7 @@ struct BlockGridLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let frames = frames(width: bounds.width, subviews: subviews).frames
+        let (frames, rules, _) = frames(width: bounds.width, subviews: subviews)
         for subview in subviews {
             var frame = CGRect.zero
             switch subview[PartKey.self] {
@@ -304,10 +320,10 @@ struct BlockGridLayout: Layout {
             case .top(let index) where frames.indices.contains(index):
                 let block = frames[index]
                 let placement = placements[index]
-                if block.minY > 0 && block.height > 0 {
+                if let y = rules[index], block.height > 0 {
                     let left = placement.column == 0 ? 0 : block.minX
                     let right = placement.column + placement.width >= columns ? bounds.width : block.maxX
-                    frame = CGRect(x: left, y: block.minY, width: right - left, height: 1)
+                    frame = CGRect(x: left, y: y, width: right - left, height: 1)
                 }
             case .left(let index) where frames.indices.contains(index):
                 let block = frames[index]
@@ -338,7 +354,10 @@ private struct BlockCell: View {
         let room = CGFloat(placement.width) * CustomGrid.pitch - lead - trail
         Group {
             if placement.isSection {
+                // A section is drawn as on the popover's tabs, also in a wider window.
                 BlockView(item: item, size: .section, room: room, context: context)
+                    .frame(width: CustomGrid.panelWidth(columns: min(columns, 4)), alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             } else {
                 BlockView(item: item, size: BlockSize(width: placement.width, height: placement.height), room: room,
                           context: context)
@@ -403,25 +422,30 @@ private struct BlockEditChrome: View {
     var body: some View {
         let layout = custom.layout
         let focused = custom.focused == item.id
+        let keys = focused || custom.hovered == item.id
         let resizable = CustomLayoutStore.sizes(item.kind, columns: columns).count > 1
         RoundedRectangle(cornerRadius: 3)
             .strokeBorder(palette.color(focused ? .accent : .ink3), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
             .padding(2)
             .contentShape(Rectangle())
+            .onHover { custom.hover(item.id, $0) }
             .onTapGesture { custom.focused = item.id }
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomGridView.space))
                 .onChanged { custom.drag(item.id, to: $0.location) }
                 .onEnded { _ in custom.endGesture() })
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 4) {
-                    if resizable {
-                        EditKey(text: L10n.blockSize(item.size)) { layout.cycleSize(item.id, columns: columns) }
-                            .accessibilityLabel(Text(verbatim: L10n.nextSize))
+                // Only on the focused block and the one under the pointer, so the others read.
+                if keys {
+                    HStack(spacing: 4) {
+                        if resizable {
+                            EditKey(text: L10n.blockSize(item.size)) { layout.cycleSize(item.id, columns: columns) }
+                                .accessibilityLabel(Text(verbatim: L10n.nextSize))
+                        }
+                        EditKey(text: "×") { layout.remove(item.id) }
+                            .accessibilityLabel(Text(verbatim: L10n.removeBlock))
                     }
-                    EditKey(text: "×") { layout.remove(item.id) }
-                        .accessibilityLabel(Text(verbatim: L10n.removeBlock))
+                    .padding(6)
                 }
-                .padding(6)
             }
             .overlay(alignment: .bottomTrailing) {
                 if resizable {

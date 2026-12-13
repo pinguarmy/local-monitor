@@ -218,8 +218,10 @@ final class CustomPanelState: ObservableObject {
     let layout: CustomLayoutStore
     @Published private(set) var editing = false
     @Published private(set) var showsLibrary = false
-    /// The block the keyboard acts on in edit mode.
+    /// The block the keyboard acts on in edit mode, and the one under the pointer: those two
+    /// show their size and remove keys.
     @Published var focused: UUID?
+    @Published private(set) var hovered: UUID?
     /// The tab whose name is being edited, and the text so far.
     @Published private(set) var renaming: Int?
     @Published var renameText = ""
@@ -239,6 +241,7 @@ final class CustomPanelState: ObservableObject {
         if let tab = options.customTab { layout.select(tab: tab) }
         editing = options.editMode || options.showsLibrary
         showsLibrary = options.showsLibrary
+        if editing { focused = layout.tab.items.first?.id }
         developer.changed = { [weak self] in self?.applyDemand() }
         layout.changed = { [weak self] in self?.applyDemand() }
     }
@@ -259,13 +262,25 @@ final class CustomPanelState: ObservableObject {
         if let focused, layout.item(focused) == nil { self.focused = nil }
     }
 
+    /// Edit mode starts on the visible tab's first block, so the keyboard has one to act on.
     func setEditing(_ editing: Bool) {
-        if !editing {
+        if editing {
+            if focused == nil { focused = layout.tab.items.first?.id }
+        } else {
             showsLibrary = false
             focused = nil
+            hovered = nil
             renaming = nil
         }
         if editing != self.editing { self.editing = editing }
+    }
+
+    func hover(_ id: UUID, _ inside: Bool) {
+        if inside {
+            if hovered != id { hovered = id }
+        } else if hovered == id {
+            hovered = nil
+        }
     }
 
     func showLibrary(_ shows: Bool) {

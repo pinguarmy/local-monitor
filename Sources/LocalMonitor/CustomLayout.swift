@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-// Developer mode's custom layout: tabs of blocks on a grid of 97 pt columns and 58 pt rows.
+// Developer mode's custom layout: tabs of blocks on a grid of 97 pt columns and 60 pt rows.
 // Pure values: the store (`CustomLayoutStore`) keeps one, the panel draws it, the checks drive
 // it directly. Persisted as versioned JSON; anything a reader does not know is dropped.
 

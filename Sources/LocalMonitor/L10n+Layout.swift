@@ -18,18 +18,22 @@ extension L10n {
     static var layoutCopied: String { tr(en: "layout copied", zh: "已拷贝布局") }
     static var layoutPasted: String { tr(en: "layout pasted", zh: "已粘贴布局") }
     static var notALayout: String { tr(en: "not a layout · nothing changed", zh: "不是布局 · 未作更改") }
-    /// "reads system · battery": what the visible tab's blocks read.
+    /// "reads system·battery": what the visible tab's blocks read.
     static func reads(_ sources: [String]) -> String {
-        tr(en: "reads ", zh: "读取 ") + sources.joined(separator: " · ")
+        tr(en: "reads ", zh: "读取 ") + sources.joined(separator: "·")
+    }
+    /// "reads 3 sources": the same where the names do not fit.
+    static func reads(count: Int) -> String {
+        tr(en: "reads \(count) sources", zh: "读取 \(count) 类数据")
     }
     static func readSource(_ source: SamplingDemand.Source) -> String {
         switch source {
         case .system: return tr(en: "system", zh: "系统")
-        case .processes: return tr(en: "processes", zh: "进程")
+        case .processes: return tr(en: "apps", zh: "进程")
         case .link: return "Wi-Fi"
-        case .sensors: return tr(en: "temperatures", zh: "温度")
+        case .sensors: return tr(en: "temps", zh: "温度")
         case .power: return tr(en: "battery", zh: "电池")
-        case .devices: return "iPhone/iPad"
+        case .devices: return "iPhone"
         case .accessories: return tr(en: "Bluetooth", zh: "蓝牙")
         case .peripherals: return tr(en: "peripherals", zh: "外设")
         }

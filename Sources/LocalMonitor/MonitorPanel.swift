@@ -254,8 +254,10 @@ struct PanelFooter: View {
     @ObservedObject var ui: PanelUIState
     let togglePin: () -> Void
     let quit: () -> Void
-    /// Developer mode's caption (what the visible tab reads) in place of "local · read-only".
-    var caption: String? = nil
+    /// Developer mode's caption in place of "local · read-only": what the visible tab reads,
+    /// in forms from the longest to the shortest; the first that fits shows, the first is the
+    /// tooltip.
+    var caption: [String]? = nil
     var custom: CustomPanelState? = nil
     @DSTheme() private var palette
 
@@ -268,11 +270,18 @@ struct PanelFooter: View {
             DSKeycapHint(key: "⌘Q", label: L10n.quit, action: quit)
                 .keyboardShortcut("q", modifiers: .command)
             Spacer(minLength: 4)
-            let text = ui.copied.map { L10n.copied($0) } ?? caption ?? L10n.panelBadge
-            DSType.text(text, .meta, .ink3, in: palette)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(caption ?? "")
+            if let caption, let first = caption.first, ui.copied == nil {
+                ViewThatFits(in: .horizontal) {
+                    ForEach(caption.indices, id: \.self) { index in
+                        DSType.text(caption[index], .meta, .ink3, in: palette).lineLimit(1)
+                    }
+                }
+                .help(first)
+            } else {
+                DSType.text(ui.copied.map { L10n.copied($0) } ?? L10n.panelBadge, .meta, .ink3, in: palette)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: monitor.recorderSettings, custom: custom)
         }
         .padding(.horizontal, DSGrid.inset)
