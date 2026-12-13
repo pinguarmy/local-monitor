@@ -119,6 +119,9 @@ public enum BatteryDecoder {
         }
         if maximum == nil { notes.append("Maximum capacity in mAh is unavailable; AppleRawMaxCapacity is preferred over percentage-valued MaxCapacity.") }
         if design == nil { notes.append("Design capacity in mAh is unavailable.") }
+        // Top level on older systems, inside BatteryData on newer ones; mAh either way.
+        let nominal = capacity(registry["NominalChargeCapacity"]) ?? capacity(batteryData["NominalChargeCapacity"])
+        if nominal == nil { notes.append("Nominal charge capacity in mAh is unavailable.") }
         var health: Double?
         if let maximum, let design, design > 0 {
             let estimate = Double(maximum) / Double(design) * 100
@@ -171,7 +174,7 @@ public enum BatteryDecoder {
             amperageMA: current, powerWatts: watts, limitations: notes,
             availability: availability, readErrors: readErrors, temperatureSource: temperatureSource,
             timeToEmptyMinutes: timeToEmpty, timeToFullChargeMinutes: timeToFull, adapterWatts: adapterWatts,
-            systemPower: systemPower
+            systemPower: systemPower, nominalChargeCapacityMAh: nominal
         )
     }
 

@@ -74,7 +74,8 @@ struct StandaloneRunner {
             ("telemetry needs a present battery", PowerTelemetryTests().testSnapshotCarriesTelemetryOnlyForAPresentBattery),
             ("skipped registry containers", PowerTelemetryTests().testContainerReadsAreSkippedOnlyWhenDecodeWouldNotUseThem),
             ("system power Codable", PowerTelemetryTests().testSystemPowerRoundTripsAndOldJSONStillDecodes),
-            ("time and adapter Codable", tests.testTimeAndAdapterFieldsRoundTripAndOldJSONStillDecodes)
+            ("time and adapter Codable", tests.testTimeAndAdapterFieldsRoundTripAndOldJSONStillDecodes),
+            ("nominal charge capacity", tests.testNominalChargeCapacityIsReadInMAhAndRoundTrips)
         ]
         for (name, test) in cases {
             let before = failureCount

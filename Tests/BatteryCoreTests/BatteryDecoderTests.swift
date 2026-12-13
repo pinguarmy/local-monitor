@@ -383,4 +383,32 @@ final class BatteryDecoderTests: XCTestCase {
         let decodedSample = decode([:], ["Is Charging": true, "Time to Full Charge": 75])
         XCTAssertEqual(try JSONDecoder().decode(BatterySnapshot.self, from: JSONEncoder().encode(decodedSample)), decodedSample)
     }
+
+    func testNominalChargeCapacityIsReadInMAhAndRoundTrips() throws {
+        // Newer systems publish it inside BatteryData only, next to the other capacities.
+        let nested = decode(["MaxCapacity": 100, "BatteryData": [
+            "FullChargeCapacity": 3841, "DesignCapacity": 4563, "NominalChargeCapacity": 3968]])
+        XCTAssertEqual(nested.nominalChargeCapacityMAh, 3968)
+        XCTAssertEqual(nested.maximumCapacityMAh, 3841)
+        XCTAssertEqual(nested.designCapacityMAh, 4563)
+        // Older systems publish it at the top level, which is preferred.
+        let top = decode(["DesignCapacity": 6249, "AppleRawMaxCapacity": 6307, "NominalChargeCapacity": 6459,
+                          "BatteryData": ["NominalChargeCapacity": 1]])
+        XCTAssertEqual(top.nominalChargeCapacityMAh, 6459)
+        // Out of range or not a number: absent, never a guess.
+        XCTAssertNil(decode(["NominalChargeCapacity": -5]).nominalChargeCapacityMAh)
+        XCTAssertNil(decode(["NominalChargeCapacity": "3968"]).nominalChargeCapacityMAh)
+        XCTAssertNil(decode(["NominalChargeCapacity": true]).nominalChargeCapacityMAh)
+        let missing = decode(["DesignCapacity": 6000])
+        XCTAssertNil(missing.nominalChargeCapacityMAh)
+        XCTAssertTrue(missing.limitations.contains { $0.contains("Nominal charge capacity") })
+        // Additive: old JSON decodes without it, and a snapshot with it round-trips.
+        let old = Data("{\"timestamp\":0,\"isPresent\":true,\"powerSource\":\"AC Power\",\"limitations\":[]}".utf8)
+        let decoded = try JSONDecoder().decode(BatterySnapshot.self, from: old)
+        XCTAssertNil(decoded.nominalChargeCapacityMAh)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self).contains("nominalChargeCapacityMAh"))
+        let data = try JSONEncoder().encode(nested)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("\"nominalChargeCapacityMAh\":3968"))
+        XCTAssertEqual(try JSONDecoder().decode(BatterySnapshot.self, from: data), nested)
+    }
 }

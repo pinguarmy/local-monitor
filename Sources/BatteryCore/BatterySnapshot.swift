@@ -27,6 +27,9 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
     public let condition: String?
     public let maximumCapacityMAh: Int?
     public let designCapacityMAh: Int?
+    /// The driver's nominal full-charge capacity in mAh (NominalChargeCapacity): what macOS's
+    /// "Maximum Capacity" follows, as a share of the design capacity. Nil where not published.
+    public let nominalChargeCapacityMAh: Int?
     public let healthPercent: Double?
     /// Reserved for a verified OS-reported percentage, never filled from the mAh estimate.
     public let reportedHealthPercent: Double?
@@ -59,7 +62,7 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
         readErrors: [BatteryReadError] = [], temperatureSource: String? = nil,
         reportedHealthPercent: Double? = nil, timeToEmptyMinutes: Int? = nil,
         timeToFullChargeMinutes: Int? = nil, adapterWatts: Int? = nil,
-        systemPower: SystemPowerTelemetry? = nil
+        systemPower: SystemPowerTelemetry? = nil, nominalChargeCapacityMAh: Int? = nil
     ) {
         self.timestamp = timestamp
         self.availability = availability ?? (isPresent ? .present : (readErrors.isEmpty ? .absent : .unknown))
@@ -72,6 +75,7 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
         self.condition = condition
         self.maximumCapacityMAh = maximumCapacityMAh
         self.designCapacityMAh = designCapacityMAh
+        self.nominalChargeCapacityMAh = nominalChargeCapacityMAh
         self.healthPercent = healthPercent
         self.reportedHealthPercent = reportedHealthPercent
         self.cycleCount = cycleCount
@@ -91,7 +95,7 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
         case timestamp, isPresent, availability, readErrors, percentage, powerSource, isCharging, isCharged
         case condition, maximumCapacityMAh, designCapacityMAh, healthPercent, reportedHealthPercent
         case cycleCount, temperatureCelsius, temperatureSource, voltageVolts, amperageMA, powerWatts, limitations
-        case timeToEmptyMinutes, timeToFullChargeMinutes, adapterWatts, systemPower
+        case timeToEmptyMinutes, timeToFullChargeMinutes, adapterWatts, systemPower, nominalChargeCapacityMAh
     }
 
     /// Old snapshots lack the new fields. Their false presence flag cannot establish absence reliably.
@@ -121,7 +125,8 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
             timeToEmptyMinutes: try values.decodeIfPresent(Int.self, forKey: .timeToEmptyMinutes),
             timeToFullChargeMinutes: try values.decodeIfPresent(Int.self, forKey: .timeToFullChargeMinutes),
             adapterWatts: try values.decodeIfPresent(Int.self, forKey: .adapterWatts),
-            systemPower: try values.decodeIfPresent(SystemPowerTelemetry.self, forKey: .systemPower)
+            systemPower: try values.decodeIfPresent(SystemPowerTelemetry.self, forKey: .systemPower),
+            nominalChargeCapacityMAh: try values.decodeIfPresent(Int.self, forKey: .nominalChargeCapacityMAh)
         )
     }
 }
