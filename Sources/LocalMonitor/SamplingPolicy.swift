@@ -3,13 +3,19 @@ import DeviceCore
 import SystemCore
 
 /// Every periodic read in the app, as pure rules. Panel reads run only while the panel is
-/// really visible on their tab (`PanelSuspension` says when it is not, whatever the popover
-/// thinks); the menu bar reads run only for a metric that needs them. Nil means no timer.
+/// really visible and its content needs them (`SamplingDemand`: the visible tab's, or the
+/// blocks' of a custom layout); `PanelSuspension` says when nothing is visible, whatever the
+/// popover thinks. The menu bar reads run only for a metric that needs them. Nil means no
+/// timer. The rules that take a page are the standard panel's: `SamplingDemand.page(_:)`.
 enum SamplingPolicy {
     /// The system reader feeds the System and Memory tabs: every 2 s while one of them is
     /// visible, 5 s in Low Power Mode. Otherwise: no timer.
     static func systemInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
-        guard panelVisible, page == .system || page == .memory, !isSleeping else { return nil }
+        systemInterval(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping, lowPower: lowPower)
+    }
+
+    static func systemInterval(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
+        guard panelVisible, demand.system, !isSleeping else { return nil }
         return lowPower ? 5 : 2
     }
 
@@ -26,12 +32,16 @@ enum SamplingPolicy {
     /// other 2 s tick (4 s), every tick at 5 s in Low Power Mode. On the System tab, whose
     /// two "Top" lines are all it feeds, every third tick. Nil: no process reads on this tab.
     static func processTickDivisor(page: MonitorPage, interval: TimeInterval = 2) -> Int? {
-        switch page {
-        case .memory:
+        processTickDivisor(SamplingDemand.page(page).processes, interval: interval)
+    }
+
+    static func processTickDivisor(_ processes: SamplingDemand.Processes?, interval: TimeInterval = 2) -> Int? {
+        switch processes {
+        case .list?:
             guard interval > 0 else { return 1 }
             return max(1, Int((memoryProcessSpacing / interval).rounded(.up)))
-        case .system: return 3
-        case .power, .devices: return nil
+        case .tops?: return 3
+        case nil: return nil
         }
     }
 
@@ -42,7 +52,11 @@ enum SamplingPolicy {
     /// Whether the tick with this number (1 for the first regular tick of a session) also reads
     /// the process list.
     static func readsProcesses(onTick tick: Int, page: MonitorPage, interval: TimeInterval = 2) -> Bool {
-        guard let divisor = processTickDivisor(page: page, interval: interval), tick > 0 else { return false }
+        readsProcesses(onTick: tick, processes: SamplingDemand.page(page).processes, interval: interval)
+    }
+
+    static func readsProcesses(onTick tick: Int, processes: SamplingDemand.Processes?, interval: TimeInterval = 2) -> Bool {
+        guard let divisor = processTickDivisor(processes, interval: interval), tick > 0 else { return false }
         return tick % divisor == 0
     }
 
@@ -106,7 +120,11 @@ enum SamplingPolicy {
     /// sampling session and for a switch to the System tab. A tick a little early (timer
     /// tolerance) still counts as due.
     static func readsSystemExtras(page: MonitorPage, sinceLastRead: TimeInterval?, lowPower: Bool, opening: Bool) -> Bool {
-        guard page == .system else { return false }
+        readsSystemExtras(demand: .page(page), sinceLastRead: sinceLastRead, lowPower: lowPower, opening: opening)
+    }
+
+    static func readsSystemExtras(demand: SamplingDemand, sinceLastRead: TimeInterval?, lowPower: Bool, opening: Bool) -> Bool {
+        guard demand.link || demand.sensors else { return false }
         guard let elapsed = sinceLastRead else { return true }
         let needed = opening ? systemExtrasMinimumSpacing : systemExtrasPeriod(lowPower: lowPower) * 0.9
         return elapsed >= needed
@@ -125,7 +143,12 @@ enum SamplingPolicy {
     /// Bluetooth accessory batteries: read when the Devices tab appears, then every 30 s while
     /// it stays visible (60 s in Low Power Mode). About 1 ms per read.
     static func accessoryInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
-        guard panelVisible, page == .devices, !isSleeping else { return nil }
+        accessoryInterval(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping, lowPower: lowPower)
+    }
+
+    /// The same timer re-reads the peripherals (`MonitorModel`), so either keeps it.
+    static func accessoryInterval(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
+        guard panelVisible, demand.accessories || demand.peripherals, !isSleeping else { return nil }
         return lowPower ? 60 : 30
     }
 
@@ -135,14 +158,29 @@ enum SamplingPolicy {
     /// panel open and manual refresh still update it in addition to this timer.
     static func batteryInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool,
                                 hasBattery: Bool) -> TimeInterval? {
-        guard panelVisible, page == .power, !isSleeping, hasBattery else { return nil }
+        batteryInterval(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping, lowPower: lowPower,
+                        hasBattery: hasBattery)
+    }
+
+    static func batteryInterval(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool, lowPower: Bool,
+                                hasBattery: Bool) -> TimeInterval? {
+        guard panelVisible, demand.power, !isSleeping, hasBattery else { return nil }
         return lowPower ? 10 : 5
     }
 
     /// The device subscription (`DeviceMonitor`) is held while the Devices tab is visible and
     /// the Mac is awake; it reports plugs and unplugs by itself.
     static func monitorsDevices(panelVisible: Bool, page: MonitorPage, isSleeping: Bool) -> Bool {
-        panelVisible && page == .devices && !isSleeping
+        monitorsDevices(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping)
+    }
+
+    static func monitorsDevices(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool) -> Bool {
+        panelVisible && demand.devices && !isSleeping
+    }
+
+    /// The peripheral event sources and reads (`PeripheralSampler`), on the same terms.
+    static func watchesPeripherals(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool) -> Bool {
+        panelVisible && demand.peripherals && !isSleeping
     }
 
     /// While the device subscription is held, a slow timer re-reads the cards for what has no
@@ -152,7 +190,13 @@ enum SamplingPolicy {
     /// notification cleanup, which needs an app restart.
     static func deviceRefreshInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool,
                                       lastIssue: DeviceReadIssue?) -> TimeInterval? {
-        guard monitorsDevices(panelVisible: panelVisible, page: page, isSleeping: isSleeping),
+        deviceRefreshInterval(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping, lowPower: lowPower,
+                              lastIssue: lastIssue)
+    }
+
+    static func deviceRefreshInterval(panelVisible: Bool, demand: SamplingDemand, isSleeping: Bool, lowPower: Bool,
+                                      lastIssue: DeviceReadIssue?) -> TimeInterval? {
+        guard monitorsDevices(panelVisible: panelVisible, demand: demand, isSleeping: isSleeping),
               lastIssue != .notificationCleanupFailed else { return nil }
         return lowPower ? 60 : 30
     }

@@ -259,10 +259,11 @@ final class ExtrasSampler {
 
     /// One Wi-Fi link and temperature read. `wifi` false clears the Wi-Fi value (the Network
     /// section does not show it then, and a value kept from before would reappear stale when
-    /// Wi-Fi is the named interface again). `isWanted` decides, when the result is back,
-    /// whether its tab is still shown; a result for a hidden tab is dropped.
-    func readLink(wifi: Bool, isWanted: @escaping @MainActor () -> Bool) {
-        guard let read = beginJoinedLink(wifi: wifi) else { return }
+    /// Wi-Fi is the named interface again); `temperatures` false leaves the sensors alone.
+    /// `isWanted` decides, when the result is back, whether its tab is still shown; a result
+    /// for a hidden tab is dropped.
+    func readLink(wifi: Bool, temperatures: Bool = true, isWanted: @escaping @MainActor () -> Bool) {
+        guard let read = beginJoinedLink(wifi: wifi, temperatures: temperatures) else { return }
         queue.async { [weak self] in
             let result = read.perform()
             Task { @MainActor [weak self] in
@@ -275,8 +276,8 @@ final class ExtrasSampler {
     /// sampling queue after that tick's system read) and hands back with `finishJoinedLink` in
     /// the same main-thread turn as the system snapshot. Nil when nothing is to be read or a
     /// read is still running.
-    func beginJoinedLink(wifi: Bool) -> JoinedLinkRead? {
-        let temperatures = !temperaturesUnsupported
+    func beginJoinedLink(wifi: Bool, temperatures wanted: Bool = true) -> JoinedLinkRead? {
+        let temperatures = wanted && !temperaturesUnsupported
         guard !linkInFlight, wifi || temperatures else { return nil }
         cancelTemperatureReset()
         linkInFlight = true

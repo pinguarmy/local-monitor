@@ -72,8 +72,9 @@ protocol DeviceSource: AnyObject, Sendable {
 extension DeviceMonitor: DeviceSource {}
 
 /// Panel lifecycle: which tab is shown and the reads that feed it. Every read runs only while
-/// the panel is really visible on a tab that shows it (`SamplingPolicy`; `updateVisibility`
-/// gets `sleeping: true` whenever `PanelSuspension` says nothing can be seen):
+/// the panel is really visible and its content shows it (`demand`, the visible tab's or the
+/// custom layout's; `SamplingPolicy`; `updateVisibility` gets `sleeping: true` whenever
+/// `PanelSuspension` says nothing can be seen). For the standard tabs:
 /// - System and Memory: the system reader every 2 s on its serial queue, and the process list
 ///   on the same ticks (every other one on Memory, every third on System), swept right after
 ///   the system read and published with it in one main-thread turn.
@@ -96,7 +97,9 @@ final class MonitorModel: ObservableObject {
     /// What the panel's visible content needs read. nil: the visible tab decides (the standard
     /// panel, `SamplingDemand.page`). A custom layout (developer mode) sets it to what the blocks
     /// on its visible tab need.
-    @Published var demandOverride: SamplingDemand?
+    @Published var demandOverride: SamplingDemand? {
+        didSet { if demandOverride != oldValue { configureSampling(pageChange: true) } }
+    }
     /// The demand in force: the override, or the visible tab's.
     var demand: SamplingDemand { demandOverride ?? .page(page) }
     /// Low Power Mode as of the last (re)configuration. Page-level state: it changes every
@@ -292,10 +295,10 @@ final class MonitorModel: ObservableObject {
     /// reads again, on every ⌘1 / ⌘2.
     private func configureSystemSampling(pageChange: Bool = false) {
         if recorderEnabled { return configureRecordedSampling(pageChange: pageChange) }
-        let next = SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page,
+        let next = SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand,
                                                  isSleeping: sleeping, lowPower: lowPower)
         if pageChange, let next, next == systemInterval, timer != nil {
-            if SamplingPolicy.processTickDivisor(page: page) != nil {
+            if demand.processes != nil {
                 if !processes.isActive { processes.read() }
             } else {
                 processes.stop()
@@ -323,7 +326,7 @@ final class MonitorModel: ObservableObject {
         // reads are scheduled when the session's first snapshot is back (`scheduleEarlyReads`).
         queue.async { [reader] in reader.resetBaselines() }
         refreshSystem()
-        if SamplingPolicy.processTickDivisor(page: page) != nil {
+        if demand.processes != nil {
             // The session's first process read: memory now, CPU from the settled early read on.
             processes.read()
         } else {
@@ -371,7 +374,7 @@ final class MonitorModel: ObservableObject {
         earlyTimers = delays.map { delay in
             let settled = delay == SamplingPolicy.settledReadDelay
             return oneShotRead(after: firstReadAt + delay - now) { model in
-                let withProcesses = settled && SamplingPolicy.processTickDivisor(page: model.page) != nil
+                let withProcesses = settled && model.demand.processes != nil
                 guard systemReads else {
                     if withProcesses { model.processes.read() }
                     return
@@ -390,16 +393,17 @@ final class MonitorModel: ObservableObject {
     /// tab) is joined the same way.
     private func timerTick() {
         tickCount += 1
-        let withProcesses = SamplingPolicy.readsProcesses(onTick: tickCount, page: page, interval: systemInterval ?? 2)
+        let withProcesses = SamplingPolicy.readsProcesses(onTick: tickCount, processes: demand.processes,
+                                                          interval: systemInterval ?? 2)
         let link = systemExtrasDue(opening: false)
         let joined = inFlight ? JoinedReads() : refreshSystem(withProcesses: withProcesses, link: link, kind: .tick)
         if withProcesses && !joined.contains(.processes) { processes.read() }
         if let wifi = link, !joined.contains(.link) { readLink(wifi: wifi) }
     }
 
-    /// The Wi-Fi link and the temperatures, on the System tab only (`SamplingPolicy
-    /// .readsSystemExtras`). The Wi-Fi link only when the interface the Network section names
-    /// is Wi-Fi in the latest snapshot.
+    /// The Wi-Fi link and the temperatures, while the content shows them (the System tab:
+    /// `SamplingPolicy.readsSystemExtras`). The Wi-Fi link only when the interface the Network
+    /// section names is Wi-Fi in the latest snapshot.
     private func readSystemExtrasIfDue(opening: Bool) {
         if let wifi = systemExtrasDue(opening: opening) { readLink(wifi: wifi) }
     }
@@ -410,25 +414,25 @@ final class MonitorModel: ObservableObject {
     private func systemExtrasDue(opening: Bool) -> Bool? {
         guard panelVisible, !sleeping, systemInterval != nil else { return nil }
         let primary = systemStore.snapshot?.network.flatMap(SystemPageModel.primaryInterface)
-        let wifi = SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)
+        let wifi = demand.link && SamplingPolicy.readsWiFi(primaryInterface: primary?.kind)
         let since = extras.lastLinkReadAt.map { ProcessInfo.processInfo.systemUptime - $0 }
         let opening = opening || (wifi && !extras.lastLinkHadWiFi)
-        guard SamplingPolicy.readsSystemExtras(page: page, sinceLastRead: since, lowPower: lowPower, opening: opening) else {
+        guard SamplingPolicy.readsSystemExtras(demand: demand, sinceLastRead: since, lowPower: lowPower, opening: opening) else {
             return nil
         }
         return wifi
     }
 
     private func readLink(wifi: Bool) {
-        extras.readLink(wifi: wifi) { [weak self] in self?.wantsLink ?? false }
+        extras.readLink(wifi: wifi, temperatures: demand.sensors) { [weak self] in self?.wantsLink ?? false }
     }
 
     /// Whether a link result that is back now is still shown.
-    private var wantsLink: Bool { page == .system && systemInterval != nil }
+    private var wantsLink: Bool { (demand.link || demand.sensors) && systemInterval != nil }
 
-    /// The sensor connection is let go a while after the System tab stops being sampled.
+    /// The sensor connection is let go a while after the temperatures stop being sampled.
     private func configureTemperatureReset() {
-        if page == .system && systemInterval != nil {
+        if demand.sensors && systemInterval != nil {
             extras.cancelTemperatureReset()
         } else {
             extras.scheduleTemperatureReset()
@@ -451,7 +455,7 @@ final class MonitorModel: ObservableObject {
     /// from the recorder's latest read.
     @discardableResult
     func refreshSystem(withProcesses: Bool = false, link: Bool? = nil, kind: RecorderRead = .extra) -> JoinedReads {
-        guard panelVisible, page == .system || page == .memory, !sleeping else { return [] }
+        guard panelVisible, demand.system, !sleeping else { return [] }
         guard !inFlight else {
             refreshPending = true
             return []
@@ -476,7 +480,7 @@ final class MonitorModel: ObservableObject {
         inFlight = true
         let requestGeneration = generation
         let join = withProcesses ? processes.beginJoinedRead() : nil
-        let linkJoin = link.flatMap { extras.beginJoinedLink(wifi: $0) }
+        let linkJoin = link.flatMap { extras.beginJoinedLink(wifi: $0, temperatures: demand.sensors) }
         queue.async { [reader, weak self] in
             let sample: SystemSnapshot
             let recorded: RecordedHistory?
@@ -538,19 +542,18 @@ final class MonitorModel: ObservableObject {
         static let link = JoinedReads(rawValue: 1 << 1)
     }
 
-    /// ⌘R: re-reads what the visible tab shows.
+    /// ⌘R: re-reads what the visible content shows.
     func refreshVisiblePage() {
-        switch page {
-        case .system, .memory:
-            let withProcesses = SamplingPolicy.processTickDivisor(page: page) != nil && systemInterval != nil
+        let demand = demand
+        if demand.system {
+            let withProcesses = demand.processes != nil && systemInterval != nil
             let joined = refreshSystem(withProcesses: withProcesses)
             if withProcesses && !joined.contains(.processes) { processes.read() }
-        case .power: battery?.refresh()
-        case .devices:
-            refreshDevices()
-            if accessoryTimer != nil { readAccessories() }
-            peripherals.read()
         }
+        if demand.power { battery?.refresh() }
+        if demand.devices { refreshDevices() }
+        if demand.accessories && accessoryTimer != nil { readAccessories() }
+        if demand.peripherals { peripherals.read() }
     }
 
     // MARK: Battery
@@ -559,7 +562,7 @@ final class MonitorModel: ObservableObject {
     /// snapshot it publishes is recorded in the power history (`batteryPublished`).
     private func configureBatteryTimer() {
         let hasBattery = battery.map { $0.snapshot.availability != .absent } ?? false
-        let interval = SamplingPolicy.batteryInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping,
+        let interval = SamplingPolicy.batteryInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping,
                                                       lowPower: lowPower, hasBattery: hasBattery)
         if let batteryTimer, batteryTimer.timeInterval == interval { return }
         batteryTimer?.invalidate()
@@ -590,21 +593,22 @@ final class MonitorModel: ObservableObject {
     // MARK: Accessories
 
     /// Accessory batteries while the Devices tab is visible: one read when it appears, then
-    /// every `SamplingPolicy.accessoryInterval`.
+    /// every `SamplingPolicy.accessoryInterval`. The same timer re-reads the peripherals.
     private func configureAccessories() {
-        let interval = SamplingPolicy.accessoryInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping,
+        let interval = SamplingPolicy.accessoryInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping,
                                                         lowPower: lowPower)
         if let accessoryTimer, accessoryTimer.timeInterval == interval { return }
         let appeared = accessoryTimer == nil
         accessoryTimer?.invalidate()
         accessoryTimer = nil
         guard let interval else { return }
-        if appeared { readAccessories() }
+        if appeared && demand.accessories { readAccessories() }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.readAccessories()
-                self?.peripherals.read()
-                self?.readLightLoad()
+                guard let self else { return }
+                if self.demand.accessories { self.readAccessories() }
+                if self.demand.peripherals { self.peripherals.read() }
+                self.readLightLoad()
             }
         }
         timer.tolerance = SamplingPolicy.tolerance(interval: interval)
@@ -613,7 +617,7 @@ final class MonitorModel: ObservableObject {
     }
 
     private func readAccessories() {
-        extras.readAccessories(isWanted: { [weak self] in self?.accessoryTimer != nil },
+        extras.readAccessories(isWanted: { [weak self] in self?.accessoryTimer != nil && self?.demand.accessories == true },
                                published: { [weak self] in self?.peripheralsPublished() })
     }
 
@@ -635,7 +639,7 @@ final class MonitorModel: ObservableObject {
     /// The peripheral event sources and reads: exactly while the Devices tab is visible and
     /// the Mac is awake, like the device subscription.
     private func configurePeripherals() {
-        peripherals.setActive(SamplingPolicy.monitorsDevices(panelVisible: panelVisible, page: page, isSleeping: sleeping))
+        peripherals.setActive(SamplingPolicy.watchesPeripherals(panelVisible: panelVisible, demand: demand, isSleeping: sleeping))
     }
 
     /// The Bluetooth switch on the Devices tab.
@@ -662,7 +666,7 @@ final class MonitorModel: ObservableObject {
     /// Holds the device subscription exactly while the Devices tab is visible and the Mac is
     /// awake, with the slow battery refresh next to it.
     private func configureDevices() {
-        let monitor = SamplingPolicy.monitorsDevices(panelVisible: panelVisible, page: page, isSleeping: sleeping)
+        let monitor = SamplingPolicy.monitorsDevices(panelVisible: panelVisible, demand: demand, isSleeping: sleeping)
         if monitor && !devicesMonitored, let source = devicesSource {
             devicesMonitored = true
             deviceGeneration += 1
@@ -684,7 +688,7 @@ final class MonitorModel: ObservableObject {
 
     private func configureDeviceTimer() {
         let interval = devicesMonitored
-            ? SamplingPolicy.deviceRefreshInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping,
+            ? SamplingPolicy.deviceRefreshInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping,
                                                    lowPower: lowPower, lastIssue: devices?.issue)
             : nil
         if let deviceTimer, deviceTimer.timeInterval == interval { return }
@@ -765,9 +769,11 @@ final class MonitorModel: ObservableObject {
     /// The strip's CPU % and memory % on the Power and Devices tabs: a light load read when
     /// the tab appears, one a second later (a CPU percentage needs two reads), then on the
     /// ticks the tab already has (battery every 5 s, accessories every 30 s). Only a Power tab
-    /// without a battery gets a timer of its own, at the battery cadence.
+    /// without a battery gets a timer of its own, at the battery cadence. The strip is the
+    /// standard panel's: a custom layout (`demandOverride`) has no such read.
     private func configureLightLoad() {
-        let active = panelVisible && !sleeping && systemInterval == nil && (page == .power || page == .devices)
+        let active = demandOverride == nil && panelVisible && !sleeping && systemInterval == nil
+            && (page == .power || page == .devices)
         let ownInterval = active && page == .power && batteryTimer == nil ? (lowPower ? 10.0 : 5.0) : nil
         if stripTimer?.timeInterval != ownInterval {
             stripTimer?.invalidate()
@@ -874,9 +880,9 @@ final class MonitorModel: ObservableObject {
         let interval = SamplingPolicy.recorderInterval(enabled: true, isSuspended: recorderSuspended || sleeping,
                                                         lowPower: lowPower)
         let panel = interval == nil ? nil
-            : SamplingPolicy.systemInterval(panelVisible: panelVisible, page: page, isSleeping: sleeping, lowPower: lowPower)
+            : SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping, lowPower: lowPower)
         if pageChange, let panel, panel == systemInterval {
-            if SamplingPolicy.processTickDivisor(page: page) != nil {
+            if demand.processes != nil {
                 if !processes.isActive { processes.read() }
             } else {
                 processes.stop()
@@ -901,7 +907,7 @@ final class MonitorModel: ObservableObject {
         guard opens else { return }
         systemStore.showRecorded(recorder.currentHistory())
         refreshSystem()
-        if SamplingPolicy.processTickDivisor(page: page) != nil {
+        if demand.processes != nil {
             processes.read()
         } else {
             processes.stop()
