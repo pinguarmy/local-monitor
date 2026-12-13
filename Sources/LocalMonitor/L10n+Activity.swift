@@ -11,8 +11,6 @@ extension L10n {
     static var activityMicrophone: String { tr(en: "Microphone", zh: "麦克风") }
     static var activityCamera: String { tr(en: "Camera", zh: "摄像头") }
     static var activityAwakeFor: String { tr(en: "Awake for", zh: "已唤醒") }
-    static var activityLastSleep: String { tr(en: "Last sleep", zh: "上次睡眠") }
-    static var activityLastWake: String { tr(en: "Last wake", zh: "上次唤醒") }
     /// Time since the last keyboard, mouse or trackpad input.
     static var activityInputIdle: String { tr(en: "Idle", zh: "闲置") }
     static var activityThermalPressure: String { tr(en: "Thermal pressure", zh: "热压力") }

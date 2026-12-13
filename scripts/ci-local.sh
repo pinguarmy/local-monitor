@@ -84,6 +84,15 @@ full_checks() {
   for metric in battery cpu cpuGraph cores memory cpuMemory network iconOnly; do
     "$app" --smoke-test --language en --menu-bar-metric "$metric"
   done
+
+  step "developer mode: the default layout, edit mode and a composed menu bar"
+  local composed=cpuGraph,gpu,memory,network,battery
+  "$app" --smoke-test --language en --developer-mode on --preview-fixture --render-preview "$previews/developer-en.png"
+  "$app" --smoke-test --language zh-Hans --developer-mode on --edit-mode --library --preview-fixture \
+    --render-preview "$previews/developer-edit-zh-Hans.png"
+  "$app" --sampling-test --language en --developer-mode on --menu-bar-items "$composed"
+  mkdir -p "$previews/menu-bar"
+  "$app" --language en --developer-mode on --menu-bar-items "$composed" --render-menu-bar "$previews/menu-bar"
   printf '\nPreviews: %s\n' "$ROOT/$previews"
 }
 

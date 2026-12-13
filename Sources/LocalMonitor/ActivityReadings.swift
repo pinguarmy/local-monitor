@@ -29,17 +29,15 @@ struct ActivityReadings: Equatable {
     /// When the current awake period began, "07:21", if within the last 24 hours (a time of
     /// day further back would read as today's).
     var awakeSince: String?
-    /// When the Mac last went to sleep and last woke, as time ago: "1h 25m ago", "just now".
+    /// When the Mac last went to sleep, as time ago in words: "1 h 25 min ago", "just now".
     /// Nil when it has not slept since it started.
     var lastSleep: String?
-    var lastWake: String?
     /// The last sleep in the last 24 hours: when it began ("23:41") and how long it lasted
     /// ("7 h 40 min"; nil under a minute).
     var sleptAt: String?
     var sleptFor: String?
-    /// Time since the last keyboard, mouse or trackpad input: "12 s", "5 min", "2h 05m"; the
-    /// same as a tile reading (digits and units apart).
-    var inputIdle: String?
+    /// Time since the last keyboard, mouse or trackpad input as a tile reading, digits and units
+    /// apart: "12 s", "5 min", "2h 05m".
     var inputIdleParts: [DSReadingPart]?
     /// "Nominal", "Moderate", "Heavy", "Critical" or "Overheated", and its step on a ladder of
     /// five (1 nominal … 5 overheated).
@@ -62,12 +60,10 @@ struct ActivityReadings: Equatable {
         readings.awakeFor = system.awakeSince.flatMap { words(now.timeIntervalSince($0)) }
         readings.awakeSince = system.awakeSince.flatMap { withinDay($0, now: now) }
         readings.lastSleep = system.lastSleep.flatMap { ago($0, now: now) }
-        readings.lastWake = system.lastWake.flatMap { ago($0, now: now) }
         if let sleep = system.lastSleep, let wake = system.lastWake, wake >= sleep {
             readings.sleptAt = withinDay(sleep, now: now)
             readings.sleptFor = readings.sleptAt == nil ? nil : MonitorFormat.duration(minutes: Int(wake.timeIntervalSince(sleep) / 60))
         }
-        readings.inputIdle = system.inputIdleSeconds.flatMap(duration)
         readings.inputIdleParts = system.inputIdleSeconds.flatMap(durationParts)
         readings.thermalPressure = system.thermalPressure.map(L10n.thermalPressure)
         readings.thermalPressureLevel = system.thermalPressure.flatMap { ThermalPressure.allCases.firstIndex(of: $0) }.map { $0 + 1 }
@@ -77,13 +73,9 @@ struct ActivityReadings: Equatable {
         return readings
     }
 
-    /// "12 s" under a minute, "25 min" under an hour, then the Uptime tile's "4h 12m" or
-    /// "2d 03h 05m". Nil for a negative or non-finite span.
-    static func duration(_ seconds: TimeInterval) -> String? {
-        durationParts(seconds).map { $0.map { $0.text }.joined() }
-    }
-
-    /// `duration` as a tile reading: the digits and the units apart.
+    /// A span as a tile reading, the digits and the units apart: "12 s" under a minute, "25 min"
+    /// under an hour, then the Uptime tile's "4h 12m" or "2d 03h 05m". Nil for a negative or
+    /// non-finite span.
     static func durationParts(_ seconds: TimeInterval) -> [DSReadingPart]? {
         guard seconds.isFinite, seconds >= 0 else { return nil }
         if seconds < 60 { return parts(L10n.durationSeconds(Int(seconds))) }
@@ -123,13 +115,13 @@ struct ActivityReadings: Equatable {
         return MonitorFormat.diskGigabytes(important - volume.availableBytes) + " GB"
     }
 
-    /// "25 min ago"; "just now" under ten seconds. Nil for a time in the future (a clock that
-    /// was set back) beyond a few seconds of slack.
+    /// "25 min ago", in the words of a meta line; "just now" under ten seconds. Nil for a time
+    /// in the future (a clock that was set back) beyond a few seconds of slack.
     static func ago(_ date: Date, now: Date) -> String? {
         let seconds = now.timeIntervalSince(date)
         guard seconds > -5 else { return nil }
         if seconds < 10 { return L10n.justNow }
-        return duration(seconds).map(L10n.timeAgoText)
+        return words(seconds).map(L10n.timeAgoText)
     }
 }
 

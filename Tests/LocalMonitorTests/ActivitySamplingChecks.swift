@@ -69,7 +69,7 @@ func runActivitySamplingChecks(_ check: (Bool, String) -> Void) {
     check(pumpMainRunLoop { monitor.activityStore.gpuApps?.first?.percent == "12.3%" },
           "activity: the GPU list from its second read, a quarter second after the first")
     let readings = monitor.activityStore.readings
-    check(readings.processes == "617" && readings.threads == "3,247" && readings.inputIdle != nil && readings.isCapturing
+    check(readings.processes == "617" && readings.threads == "3,247" && readings.inputIdleParts != nil && readings.isCapturing
             && readings.camera != nil, "activity: counts, idle time and capture, mapped for display")
     check(monitor.activityStore.purgeable["/"] == "40.8 GB", "activity: the startup volume's purgeable space")
     check(!onMain.get(), "activity: nothing is read on the main thread")

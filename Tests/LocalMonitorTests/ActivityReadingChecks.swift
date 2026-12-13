@@ -31,9 +31,9 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
     let capture = CaptureActivity(microphone: .inUseOrPlaying, camera: .inUse)
     L10n.language = .english
     let english = ActivityReadings.make(system: fixture.system, capture: capture, now: fixture.now)
-    check(english.awakeFor == "25 min" && english.lastWake == "25 min ago" && english.lastSleep == "1h 25m ago",
-          "activity: awake for and the last wake and sleep as time ago")
-    check(english.inputIdle == "12 s" && english.thermalPressure == "Heavy", "activity: idle seconds and the pressure level")
+    check(english.awakeFor == "25 min" && english.lastSleep == "1 h 25 min ago",
+          "activity: awake for, and the last sleep as time ago, in words")
+    check(english.thermalPressure == "Heavy", "activity: the pressure level")
     check(english.processes == "617" && english.userProcesses == "399" && english.threads == "3,247", "activity: grouped counts")
     check(english.microphone == "In use or playing" && english.camera == "In use" && english.isCapturing,
           "activity: a headset may only be playing; the camera makes the block active")
@@ -47,9 +47,10 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
           "activity: idle time as a tile reading, heavy pressure the third step of five")
     L10n.language = .simplifiedChinese
     let chinese = ActivityReadings.make(system: fixture.system, capture: capture, now: fixture.now)
-    check(chinese.awakeFor == "25 分钟" && chinese.lastWake == "25 分钟前" && chinese.lastSleep == "1时25分前",
-          "activity zh: durations and time ago")
-    check(chinese.inputIdle == "12 秒" && chinese.thermalPressure == "严重" && chinese.microphone == "使用中或在播放",
+    check(chinese.awakeFor == "25 分钟" && chinese.lastSleep == "1 小时 25 分钟前",
+          "activity zh: durations and time ago, in words")
+    check(chinese.inputIdleParts?.map { $0.text }.joined() == "12 秒" && chinese.thermalPressure == "严重"
+            && chinese.microphone == "使用中或在播放",
           "activity zh: idle, pressure and the headset state")
     check(L10n.processCountNote(processes: 607, threads: "3,210", unreadable: 286) == "607 个进程 · 3,210 个线程 · 其他账户的 286 个进程无法读取。"
             && ActivityReadings.words(183_900) == "2 天 3 小时" && chinese.sleptFor == "1 小时",
@@ -60,19 +61,20 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
     check(empty == ActivityReadings(), "activity: nothing read → every value absent")
     let bare = ActivityReadings.make(system: SystemActivity(timestamp: fixture.now), capture: CaptureActivity(microphone: nil, camera: .notInUse),
                                      now: fixture.now)
-    check(bare.awakeFor == nil && bare.lastSleep == nil && bare.inputIdle == nil && bare.threads == nil && bare.microphone == nil,
+    check(bare.awakeFor == nil && bare.lastSleep == nil && bare.inputIdleParts == nil && bare.threads == nil && bare.microphone == nil,
           "activity: values the reader did not get are absent")
     check(bare.camera == L10n.captureState(.notInUse) && !bare.isCapturing, "activity: an idle camera is said, not active")
     let headsetOnly = ActivityReadings.make(system: nil, capture: CaptureActivity(microphone: .inUseOrPlaying, camera: .notInUse),
                                             now: fixture.now)
     check(!headsetOnly.isCapturing, "activity: a headset that may only be playing does not make the block active")
 
-    // Durations: the Uptime tile's format from an hour on; nothing for a span that makes no sense.
+    // Durations as a tile reading: the Uptime tile's format from an hour on; nothing for a span
+    // that makes no sense.
     L10n.language = .english
-    check(ActivityReadings.duration(59.9) == "59 s" && ActivityReadings.duration(60) == "1 min"
-            && ActivityReadings.duration(7_500) == "2h 05m" && ActivityReadings.duration(183_900) == "2d 03h 05m",
+    func duration(_ seconds: TimeInterval) -> String? { ActivityReadings.durationParts(seconds)?.map { $0.text }.joined() }
+    check(duration(59.9) == "59 s" && duration(60) == "1 min" && duration(7_500) == "2h 05m" && duration(183_900) == "2d 03h 05m",
           "activity: seconds, minutes, hours and days")
-    check(ActivityReadings.duration(-1) == nil && ActivityReadings.duration(.nan) == nil && ActivityReadings.duration(.infinity) == nil,
+    check(duration(-1) == nil && duration(.nan) == nil && duration(.infinity) == nil,
           "activity: no duration for a negative or non-finite span")
     check(ActivityReadings.words(59.9) == "59 s" && ActivityReadings.words(60) == "1 min" && ActivityReadings.words(7_500) == "2 h 5 min"
             && ActivityReadings.words(86_400) == "1 d" && ActivityReadings.words(183_900) == "2 d 3 h"
@@ -101,8 +103,8 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
 @MainActor
 private func runActivityWordingChecks(_ check: (Bool, String) -> Void) {
     let labels: [() -> String] = [
-        { L10n.activityMicrophone }, { L10n.activityCamera }, { L10n.activityAwakeFor }, { L10n.activityLastSleep },
-        { L10n.activityLastWake }, { L10n.activityInputIdle }, { L10n.activityThermalPressure }, { L10n.activityProcesses },
+        { L10n.activityMicrophone }, { L10n.activityCamera }, { L10n.activityAwakeFor },
+        { L10n.activityInputIdle }, { L10n.activityThermalPressure }, { L10n.activityProcesses },
         { L10n.activityUserProcesses }, { L10n.activityThreads }, { L10n.gpuAppsSection }, { L10n.purgeableKey }
     ]
     // The words of the blocks and pages that show them (the meta key "last sleep" is the row

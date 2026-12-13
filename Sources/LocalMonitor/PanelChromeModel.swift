@@ -21,9 +21,9 @@ struct PanelTabValues: Equatable {
     }
 }
 
-/// CPU and memory for the tab strip while neither System nor Memory is sampled: the light
-/// load read `MonitorModel` takes on the Power and Devices tabs (`SystemLoadReader`, about
-/// 30 µs), so the strip stays a four-number summary on every tab (FINAL-SPEC O4).
+/// CPU and memory for the tab strip while neither System nor Memory is shown: the recorder's
+/// latest reading (it reads while the panel is open, whichever tab is shown), so the strip
+/// stays a four-number summary on every tab (FINAL-SPEC O4).
 struct LightLoad: Equatable {
     var cpuPercent: Double?
     var memoryPercent: Double?
@@ -36,7 +36,7 @@ enum PanelChromeModel {
     /// whether the count is from this panel session). A store keeps its last snapshot after its
     /// tab stops being sampled; that value is not current, so it is not shown (FINAL-SPEC O7)
     /// instead of an hours-old CPU % next to a live battery value. While the system is not
-    /// sampled, CPU % and memory % come from `light`, the light read of the tab shown.
+    /// sampled, CPU % and memory % come from `light`, the recorder's latest reading.
     /// The Devices count is the connected external devices: iPhones and iPads plus
     /// `peripheralCount` (`DevicesPageModel.peripheralRowCount`); with none there is no number.
     static func tabValues(system: SystemSnapshot?, carried: DeltaValues, battery: BatterySnapshot?,

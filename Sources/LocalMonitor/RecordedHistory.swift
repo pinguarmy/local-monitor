@@ -420,15 +420,6 @@ enum ChartRange: Int, CaseIterable {
         }
     }
 
-    /// Seconds per bucket of a coarse range; nil for the ranges drawn from single samples.
-    var bucketSeconds: TimeInterval? {
-        switch self {
-        case .twoMinutes, .tenMinutes: return nil
-        case .oneHour: return RecordedHistory.tenSecondStep
-        case .oneDay: return RecordedHistory.minuteStep
-        }
-    }
-
     /// Samples across a chart of this range: the range over the sampling interval (60 for
     /// 2 minutes at 2 s), at most what the fine tier holds; the bucket count of a coarse range.
     func capacity(interval: TimeInterval, fineCapacity: Int = RecordedHistory.fineCapacity) -> Int {

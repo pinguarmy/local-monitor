@@ -56,7 +56,7 @@ A full Xcode environment also supports `swift build` and `swift test`. `LOCAL_MO
 
 ## Checks
 
-GitHub Actions builds and tests every push and pull request on macOS: the standalone tests (natively and as x86_64 under Rosetta 2), `swift test`, the universal app, its launch, sampling and menu bar runs, and preview renders of every tab, uploaded as an artifact. `scripts/ci-local.sh` runs the same checks on your own machine: `static` runs anywhere, Linux included (privacy guard, script syntax, test registration), `full` runs the Mac checks and writes previews to `.build/previews`, and `package` runs `swift test` where Xcode is installed.
+GitHub Actions builds and tests every push and pull request on macOS: the standalone tests (natively and as x86_64 under Rosetta 2), `swift test`, the universal app, its launch, sampling and menu bar runs, Developer Mode's layout and composed menu bar, and preview renders of every tab, uploaded as an artifact. `scripts/ci-local.sh` runs the same checks on your own machine: `static` runs anywhere, Linux included (privacy guard, script syntax, test registration), `full` runs the Mac checks and writes previews to `.build/previews`, and `package` runs `swift test` where Xcode is installed.
 
 ## Command line
 

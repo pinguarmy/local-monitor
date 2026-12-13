@@ -232,7 +232,6 @@ struct DSProcessRowView: View, Equatable {
     var hovered = false
     @DSTheme() private var palette
 
-    private var isChild: Bool { row.kind == .group || row.kind == .groupMore }
     /// A hovered or expanded app row sits on the hover wash.
     private var isRaised: Bool { hovered || (row.kind == .app && row.isExpanded) }
     /// The row's palette: on the wash, ink3 runs are drawn in ink2 (`DSPalette.raised`).
