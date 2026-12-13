@@ -134,6 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private(set) var statusGlyphName: String?
     /// What the button currently shows; nil until the first update.
     private var appliedStatus: StatusItemContent?
+    /// Updates that touched the button. Each costs about 30 ms of CPU on an M2 (the redraw and
+    /// the menu bar's copies of the item), so `--bench` reports how many fell in its window.
+    private(set) var statusUpdateCount = 0
     private let statusImages = StatusItemImageCache()
     let hoverObserver = StatusItemHoverObserver()
     /// The panel's view hierarchy has been built and laid out once (by `prewarmPanel` or a show).
@@ -336,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let changes = StatusItemPresentation.changes(from: appliedStatus, to: content)
         guard !changes.isEmpty else { return }
         appliedStatus = content
+        statusUpdateCount += 1
         if changes.contains(.image) {
             if let graphic = content.graphic {
                 // A new image only when the quantised content changed (`changes` compared it).

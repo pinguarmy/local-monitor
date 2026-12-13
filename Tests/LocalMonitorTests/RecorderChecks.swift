@@ -18,6 +18,7 @@ func runRecorderChecks(_ check: (Bool, String) -> Void) {
     runMenuBarFeedChecks(check)
     runRecorderEngineChecks(check)
     runFedLoadSamplerChecks(check)
+    runFedQuietChecks(check)
     runRecordedModelChecks(check)
     runRecorderSettingsChecks(check)
     L10n.language = .english
@@ -387,6 +388,45 @@ private func runFedLoadSamplerChecks(_ check: (Bool, String) -> Void) {
     check(pumpMainRunLoop(timeout: 2) { ownReads.get() >= 1 }, "its own reads resume")
     sampler.stop()
     recorder.apply(.stopped)
+}
+
+/// A number style whose number stays the same costs the main thread nothing while the recorder
+/// feeds it: every tick is read and recorded, but only a reading that draws something new
+/// reaches the main actor and the status item. Memory is the style this matters for: it is
+/// fed from the same samples as CPU, whose value moves on almost every tick.
+@MainActor
+private func runFedQuietChecks(_ check: (Bool, String) -> Void) {
+    for metric in [MenuBarMetric.memory, .cpu] {
+        let reads = Locked(0)
+        let queue = DispatchQueue(label: "local.monitor.tests.fed-quiet", qos: .utility)
+        let recorder = SystemRecorder(queue: queue, read: { _ in
+            let count: Int = reads.update { $0 += 1; return $0 }
+            // CPU moves by 7 points a read; memory stays at 6 of 8 bytes (75 %).
+            return makeSystemSnapshot(at: Double(count), usage: Double(count * 7 % 90), memoryUsed: 6)
+        }, resetBaselines: {})
+        let sampler = LoadSampler()
+        sampler.setRecorder(recorder)
+        sampler.update(metric: metric)
+        let published = Locked(0)
+        let observer: AnyCancellable = sampler.$reading.dropFirst().sink { _ in published.update { $0 += 1 } }
+        // A 2 s cadence: the menu bar takes every other tick. The first read of the session is
+        // the recorder's own; the ticks are driven here, so the check does not wait for them.
+        recorder.apply(RecorderPlan(interval: 2))
+        let started: Bool = pumpMainRunLoop(timeout: 3) { published.get() == 1 }
+        for _ in 0..<12 { _ = queue.sync { recorder.readForPanel(.tick) } }
+        pumpMainRunLoop(timeout: 0.3) { false }
+        recorder.apply(.stopped)
+        observer.cancel()
+        sampler.stop()
+        let tag = metric.rawValue
+        check(started && reads.get() >= 13 && sampler.readCount == 0, "the recorder read every tick for the menu bar (\(tag))")
+        if metric == .memory {
+            check(published.get() == 1 && sampler.reading?.memoryPercent == 75,
+                  "memory: an unchanged number reaches the main thread once, however much the CPU moves")
+        } else {
+            check(published.get() >= 6, "cpu: a moving number is delivered again and again (the check above can fail)")
+        }
+    }
 }
 
 // MARK: - Model with the recorder on
