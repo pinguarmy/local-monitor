@@ -27,7 +27,8 @@ import SystemCore
 /// Layout writes it), --custom-tab N (1 is the first), --edit-mode, --library, --window-columns N
 /// (developer mode for this run only, never persisted; see CustomLayoutStore.swift). With
 /// developer mode on, `--sampling-test` also prints SAMPLING_CUSTOM and ends its SAMPLING_TEST
-/// line with `demand=`.
+/// line with `demand=`. `--edit-gesture-test [directory]` edits a layout with real events
+/// sent to the panel's window only, prints EDIT_GESTURE_TEST lines (CustomGestureTest.swift).
 struct HarnessOptions {
     let arguments: [String]
 
@@ -133,6 +134,10 @@ extension AppDelegate {
                 }
                 finishSmoke(success: success)
             }
+            return
+        }
+        if options.editGestureTest {
+            runEditGestureTest(options)
             return
         }
         if options.samplingTest {
