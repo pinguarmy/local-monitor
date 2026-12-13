@@ -1,0 +1,397 @@
+import AppKit
+import Combine
+
+// Developer mode's state: the switch, the stored layout with its edits and undo, and the
+// session-only state of edit mode. Views hold no @State (it does not compile in the direct
+// build); everything lives in these app-owned objects, as the rest of the panel's state does.
+
+/// "Developer Mode" in the ⋯ menu: off unless the user turned it on. Only an explicit choice is
+/// written to UserDefaults (key `DeveloperMode`); `--developer-mode on|off` applies to one run.
+@MainActor
+final class DeveloperModeSettings: ObservableObject {
+    static let defaultsKey = "DeveloperMode"
+
+    @Published private(set) var enabled: Bool
+    /// Called after a change (the panel's demand follows it).
+    var changed: () -> Void = {}
+    private let defaults: UserDefaults
+    private let persists: Bool
+
+    init(defaults: UserDefaults = .standard, override: Bool? = nil) {
+        self.defaults = defaults
+        persists = override == nil
+        enabled = override ?? defaults.bool(forKey: Self.defaultsKey)
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        guard enabled != self.enabled else { return }
+        self.enabled = enabled
+        if persists { defaults.set(enabled, forKey: Self.defaultsKey) }
+        changed()
+    }
+}
+
+/// The custom layout, stored as JSON in UserDefaults (key `CustomLayout`) after every edit,
+/// with the selected tab (for the session) and an undo history in memory.
+@MainActor
+final class CustomLayoutStore: ObservableObject {
+    static let defaultsKey = "CustomLayout"
+    /// Snapshots kept for ⌘Z.
+    static let undoLimit = 50
+
+    @Published private(set) var layout: CustomLayout
+    @Published private(set) var selectedTab = 0
+    private(set) var undoStack: [CustomLayout] = []
+    private(set) var redoStack: [CustomLayout] = []
+    /// Called after the layout or the selected tab changed.
+    var changed: () -> Void = {}
+    private let defaults: UserDefaults
+    private let persists: Bool
+
+    /// `override` (a harness layout) is shown and edited but never stored.
+    init(defaults: UserDefaults = .standard, override: CustomLayout? = nil) {
+        self.defaults = defaults
+        persists = override == nil
+        layout = override ?? defaults.data(forKey: Self.defaultsKey).flatMap(CustomLayout.decode) ?? .standard
+    }
+
+    private var tabIndex: Int { min(max(0, selectedTab), layout.tabs.count - 1) }
+    var tab: LayoutTab { layout.tabs[tabIndex] }
+    /// What the selected tab's blocks need read.
+    var demand: SamplingDemand { tab.demand }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    func select(tab index: Int) {
+        guard layout.tabs.indices.contains(index), index != selectedTab else { return }
+        selectedTab = index
+        changed()
+    }
+
+    /// Keeps the layout as it is now for ⌘Z: before an edit, or once before the many small
+    /// edits of a drag. A new edit clears what ⇧⌘Z could redo.
+    func checkpoint() {
+        undoStack.append(layout)
+        if undoStack.count > Self.undoLimit { undoStack.removeFirst(undoStack.count - Self.undoLimit) }
+        redoStack = []
+    }
+
+    /// Applies a change; nothing happens when it changes nothing. `undoable` false for the
+    /// moves of a drag, whose checkpoint was taken when it began.
+    func edit(undoable: Bool = true, _ change: (inout CustomLayout) -> Void) {
+        var next = layout
+        change(&next)
+        guard next != layout else { return }
+        if undoable { checkpoint() }
+        apply(next)
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(layout)
+        apply(previous)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(layout)
+        apply(next)
+    }
+
+    private func apply(_ next: CustomLayout) {
+        layout = next
+        if selectedTab >= next.tabs.count { selectedTab = next.tabs.count - 1 }
+        if persists { defaults.set(next.json, forKey: Self.defaultsKey) }
+        changed()
+    }
+
+    // MARK: Blocks of the selected tab
+
+    func item(_ id: UUID) -> LayoutItem? { tab.items.first { $0.id == id } }
+    func index(of id: UUID) -> Int? { tab.items.firstIndex { $0.id == id } }
+
+    /// Adds a block in its default size, at the end or before `index`.
+    @discardableResult
+    func add(_ kind: BlockKind, at index: Int? = nil) -> UUID? {
+        guard tab.items.count < CustomLayout.maxItems else { return nil }
+        let item = LayoutItem(kind)
+        let tab = tabIndex
+        edit { layout in
+            let count = layout.tabs[tab].items.count
+            layout.tabs[tab].items.insert(item, at: min(max(0, index ?? count), count))
+        }
+        return item.id
+    }
+
+    func remove(_ id: UUID) {
+        let tab = tabIndex
+        edit { $0.tabs[tab].items.removeAll { $0.id == id } }
+    }
+
+    func move(_ id: UUID, to index: Int, undoable: Bool = true) {
+        let tab = tabIndex
+        edit(undoable: undoable) { layout in
+            guard let from = layout.tabs[tab].items.firstIndex(where: { $0.id == id }) else { return }
+            let item = layout.tabs[tab].items.remove(at: from)
+            layout.tabs[tab].items.insert(item, at: min(max(0, index), layout.tabs[tab].items.count))
+        }
+    }
+
+    /// Moves a block one place earlier (-1) or later (1).
+    func move(_ id: UUID, by step: Int) {
+        guard let index = index(of: id) else { return }
+        move(id, to: index + step)
+    }
+
+    func resize(_ id: UUID, to size: BlockSize, undoable: Bool = true) {
+        let tab = tabIndex
+        edit(undoable: undoable) { layout in
+            guard let index = layout.tabs[tab].items.firstIndex(where: { $0.id == id }),
+                  layout.tabs[tab].items[index].kind.sizes.contains(size) else { return }
+            layout.tabs[tab].items[index].size = size
+        }
+    }
+
+    /// The next (or previous) size the block takes on a grid `columns` wide.
+    func cycleSize(_ id: UUID, by step: Int = 1, columns: Int) {
+        guard let item = item(id) else { return }
+        let sizes = Self.sizes(item.kind, columns: columns)
+        guard sizes.count > 1 else { return }
+        let current = sizes.firstIndex(of: item.size) ?? 0
+        resize(id, to: sizes[(current + step + sizes.count) % sizes.count])
+    }
+
+    /// The sizes of a kind that fit a grid `columns` wide.
+    static func sizes(_ kind: BlockKind, columns: Int) -> [BlockSize] {
+        kind.sizes.filter { $0.isSection || $0.width <= columns }
+    }
+
+    func setRange(_ id: UUID, _ range: ChartRange) {
+        let tab = tabIndex
+        edit { layout in
+            guard let index = layout.tabs[tab].items.firstIndex(where: { $0.id == id }) else { return }
+            layout.tabs[tab].items[index].range = range
+        }
+    }
+
+    // MARK: Tabs
+
+    func addTab() {
+        guard layout.tabs.count < CustomLayout.maxTabs else { return }
+        edit { $0.tabs.append(LayoutTab()) }
+        select(tab: layout.tabs.count - 1)
+    }
+
+    /// An empty name gives a standard tab its own name back.
+    func renameTab(_ index: Int, to name: String) {
+        guard layout.tabs.indices.contains(index) else { return }
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(CustomLayout.maxNameLength))
+        let name = trimmed == layout.tabs[index].page?.label ? "" : trimmed
+        edit { $0.tabs[index].name = name }
+    }
+
+    /// Deletes a tab; the last one stays.
+    func deleteTab(_ index: Int) {
+        guard layout.tabs.count > 1, layout.tabs.indices.contains(index) else { return }
+        if index < selectedTab { selectedTab -= 1 }
+        edit { $0.tabs.remove(at: index) }
+    }
+
+    // MARK: Whole layout
+
+    func reset() { edit { $0 = .standard } }
+
+    /// Replaces the layout with one read from `text`; false (and no change) when it is not one.
+    func paste(_ text: String) -> Bool {
+        guard let layout = CustomLayout.decode(Data(text.utf8)) else { return false }
+        edit { $0 = layout }
+        return true
+    }
+}
+
+/// Developer mode as the panel sees it: the switch, the layout and edit mode. Owned by
+/// `PanelPageStates`; the app attaches its `MonitorModel`, whose reads then follow the
+/// visible tab's blocks (`demandOverride`) while developer mode is on.
+@MainActor
+final class CustomPanelState: ObservableObject {
+    let developer: DeveloperModeSettings
+    let layout: CustomLayoutStore
+    @Published private(set) var editing = false
+    @Published private(set) var showsLibrary = false
+    /// The block the keyboard acts on in edit mode.
+    @Published var focused: UUID?
+    /// The tab whose name is being edited, and the text so far.
+    @Published private(set) var renaming: Int?
+    @Published var renameText = ""
+    /// A note in the footer for a moment ("layout copied").
+    @Published private(set) var note: String?
+    /// Opens and closes the panel's window (set by the app; nil in previews and checks).
+    var openWindow: (() -> Void)?
+    var closeWindow: (() -> Void)?
+    /// Where the visible tab's blocks are in the grid, while editing (drags find their target).
+    var frames: [UUID: CGRect] = [:]
+    private weak var monitor: MonitorModel?
+    private var noteReset: DispatchWorkItem?
+
+    init(defaults: UserDefaults = .standard, options: HarnessOptions = HarnessOptions()) {
+        developer = DeveloperModeSettings(defaults: defaults, override: options.developerMode)
+        layout = CustomLayoutStore(defaults: defaults, override: options.layoutOverride)
+        if let tab = options.customTab { layout.select(tab: tab) }
+        editing = options.editMode || options.showsLibrary
+        showsLibrary = options.showsLibrary
+        developer.changed = { [weak self] in self?.applyDemand() }
+        layout.changed = { [weak self] in self?.applyDemand() }
+    }
+
+    /// From now on the model reads what the visible tab's blocks need while developer mode is
+    /// on, and what its own tab needs while it is off.
+    func attach(_ monitor: MonitorModel) {
+        self.monitor = monitor
+        applyDemand()
+    }
+
+    private func applyDemand() {
+        monitor?.demandOverride = developer.enabled ? layout.demand : nil
+        if !developer.enabled {
+            setEditing(false)
+            closeWindow?()
+        }
+        if let focused, layout.item(focused) == nil { self.focused = nil }
+    }
+
+    func setEditing(_ editing: Bool) {
+        if !editing {
+            showsLibrary = false
+            focused = nil
+            renaming = nil
+        }
+        if editing != self.editing { self.editing = editing }
+    }
+
+    func showLibrary(_ shows: Bool) {
+        if shows { setEditing(true) }
+        if shows != showsLibrary { showsLibrary = shows }
+    }
+
+    func beginRename(_ index: Int) {
+        guard layout.layout.tabs.indices.contains(index) else { return }
+        renameText = layout.layout.tabs[index].title
+        renaming = index
+    }
+
+    func endRename(commit: Bool) {
+        if commit, let index = renaming { layout.renameTab(index, to: renameText) }
+        renaming = nil
+    }
+
+    func show(note: String) {
+        self.note = note
+        noteReset?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.note = nil }
+        }
+        noteReset = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    // MARK: Edit gestures
+
+    private var gesture: (id: UUID, start: BlockSize, target: UUID?, changed: Bool)?
+
+    /// Adds a block from the library and focuses it.
+    func add(_ kind: BlockKind) {
+        if let id = layout.add(kind) { focused = id }
+    }
+
+    /// A block dropped from the library at `location` in the grid: before the block under it
+    /// (after it past that block's middle), or at the end.
+    func drop(_ kind: BlockKind, at location: CGPoint) {
+        var index: Int?
+        if let entry = frames.first(where: { $0.value.contains(location) }), let target = layout.index(of: entry.key) {
+            let frame = entry.value
+            let wide = frame.width >= CustomGrid.pitch * 3.5
+            let after = wide ? location.y > frame.midY : location.x > frame.midX
+            index = target + (after ? 1 : 0)
+        }
+        setEditing(true)
+        if let id = layout.add(kind, at: index) { focused = id }
+    }
+
+    /// A block dragged over another takes its place; the others reflow as it goes. One undo
+    /// step for the whole drag.
+    func drag(_ id: UUID, to location: CGPoint) {
+        if gesture?.id != id { gesture = (id, layout.item(id)?.size ?? .section, nil, false) }
+        focused = id
+        guard let target = frames.first(where: { $0.key != id && $0.value.contains(location) })?.key,
+              target != gesture?.target, let index = layout.index(of: target) else { return }
+        gesture?.target = target
+        changing()
+        layout.move(id, to: index, undoable: false)
+    }
+
+    /// The corner grip: the size the drag points at, snapped to the nearest the block takes.
+    func resize(_ id: UUID, translation: CGSize, columns: Int) {
+        guard let item = layout.item(id) else { return }
+        if gesture?.id != id { gesture = (id, item.size, nil, false) }
+        guard let start = gesture?.start else { return }
+        let width = CGFloat(start.width) + translation.width / CustomGrid.pitch
+        let height = CGFloat(start.height) + translation.height / CustomGrid.rowHeight
+        func distance(_ size: BlockSize) -> CGFloat {
+            let dx = CGFloat(size.width) - width
+            let dy = CGFloat(size.height) - height
+            return dx * dx + dy * dy
+        }
+        guard let best = CustomLayoutStore.sizes(item.kind, columns: columns).min(by: { distance($0) < distance($1) }),
+              best != item.size else { return }
+        changing()
+        layout.resize(id, to: best, undoable: false)
+    }
+
+    func endGesture() { gesture = nil }
+
+    /// The first change of a gesture keeps the layout for ⌘Z.
+    private func changing() {
+        guard gesture?.changed == false else { return }
+        gesture?.changed = true
+        layout.checkpoint()
+    }
+
+    func copyLayout(to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(String(decoding: layout.layout.json, as: UTF8.self), forType: .string)
+        show(note: L10n.layoutCopied)
+    }
+
+    /// Takes the layout on the pasteboard; anything else leaves the layout as it was.
+    func pasteLayout(from pasteboard: NSPasteboard = .general) {
+        show(note: layout.paste(pasteboard.string(forType: .string) ?? "") ? L10n.layoutPasted : L10n.notALayout)
+    }
+}
+
+/// The developer-mode flags of a harness run (renders, sampling test, bench); none is stored.
+extension HarnessOptions {
+    /// `--developer-mode on|off`.
+    var developerMode: Bool? {
+        switch value(after: "--developer-mode") {
+        case "on": return true
+        case "off": return false
+        default: return nil
+        }
+    }
+
+    /// `--layout-file <path>` (JSON, as Copy Layout writes it) or `--layout-preset default`.
+    var layoutOverride: CustomLayout? {
+        if let path = value(after: "--layout-file") {
+            return (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap(CustomLayout.decode)
+        }
+        return value(after: "--layout-preset") == "default" ? .standard : nil
+    }
+
+    /// `--custom-tab N`: the Nth tab, 1 for the first (as ⌘1).
+    var customTab: Int? { value(after: "--custom-tab").flatMap { Int($0) }.map { $0 - 1 } }
+    var editMode: Bool { arguments.contains("--edit-mode") }
+    /// `--library`: edit mode with the block library open.
+    var showsLibrary: Bool { arguments.contains("--library") }
+    /// `--window-columns N`: renders the panel as its window, N columns wide (4 to 12).
+    var windowColumns: Int? { value(after: "--window-columns").flatMap { Int($0) }.map { min(12, max(4, $0)) } }
+}

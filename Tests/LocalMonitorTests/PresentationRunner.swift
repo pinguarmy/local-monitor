@@ -18,6 +18,7 @@ struct PresentationRunner {
         runBatteryPresentationChecks(check)
         runSamplingPolicyChecks(check)
         runSamplingDemandChecks(check)
+        runCustomLayoutChecks(check)
         runModelChecks(check)
         runLocalizationChecks(check)
         runPageModelChecks(check)

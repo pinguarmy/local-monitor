@@ -21,7 +21,12 @@ import DeviceCore
 /// everything as before the recorder existed),
 /// --chart-range 2m|10m|1h|24h (the chart range of the rendered preview),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
-/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER).
+/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
+/// --developer-mode on|off, --layout-preset default, --layout-file <path> (a layout as Copy
+/// Layout writes it), --custom-tab N (1 is the first), --edit-mode, --library, --window-columns N
+/// (developer mode for this run only, never persisted; see CustomLayoutStore.swift). With
+/// developer mode on, `--sampling-test` also prints SAMPLING_CUSTOM and ends its SAMPLING_TEST
+/// line with `demand=`.
 struct HarnessOptions {
     let arguments: [String]
 
@@ -220,7 +225,9 @@ extension AppDelegate {
         togglePanel()
         let initialBatteryReads = model.readCount
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [self] in
-            let sampled = monitor.systemReadCount >= 2 && monitor.system != nil && monitor.processReadCount >= 1
+            // Developer mode: what the visible tab's blocks need, and only that (SAMPLING_CUSTOM).
+            let sampled = customSamplingCheck()
+                ?? (monitor.systemReadCount >= 2 && monitor.system != nil && monitor.processReadCount >= 1)
             let visit = options.previewPage.flatMap { $0 == .power || $0 == .devices ? $0 : nil }
             if let visit { monitor.select(visit) }
             let dwell: TimeInterval = visit == .power ? 11 : visit == .devices ? 4 : 0
@@ -259,7 +266,7 @@ extension AppDelegate {
                     let hiddenRecorderReads = recording ? monitor.recorder.hiddenReadCount - recorderReadsAtClose : 0
                     let recorderOK = recording ? hiddenRecorderReads >= 1 : hiddenRecorderReads == 0
                     // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
-                    print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory) recorder=\(recording ? "on" : "off") hiddenRecorderReads=\(hiddenRecorderReads)")
+                    print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory) recorder=\(recording ? "on" : "off") hiddenRecorderReads=\(hiddenRecorderReads)\(customDemandSuffix)")
                     finishSmoke(success: checks && stopped && recorderOK)
                 }
             }
@@ -320,7 +327,8 @@ extension AppDelegate {
         let view = NSHostingView(rootView: MonitorPanel(battery: previewBattery, monitor: previewMonitor,
                                                         launchAtLogin: launchAtLogin, menuBar: menuBar, ui: PanelUIState(),
                                                         pages: pages, togglePin: {}, quit: {},
-                                                        fullHeight: harness.previewFullHeight)
+                                                        fullHeight: harness.previewFullHeight,
+                                                        windowColumns: harness.windowColumns)
             .environment(\.colorScheme, dark ? .dark : .light)
             .background(Color(nsColor: .windowBackgroundColor)))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

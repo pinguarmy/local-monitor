@@ -29,8 +29,24 @@ struct MonitorPanel: View {
     /// Renders the page at its natural height instead of in the 550 pt scroll view (harness
     /// previews of a long page; never in the popover).
     var fullHeight = false
+    /// Renders developer mode's panel as its window, this many columns wide (harness previews).
+    var windowColumns: Int? = nil
 
     var body: some View {
+        // Developer mode off: exactly the standard panel. On: the custom layout's panel.
+        PanelModeSwitch(developer: pages.custom.developer, standard: standard, custom: custom)
+    }
+
+    private var custom: some View {
+        let columns = windowColumns ?? 4
+        return CustomPanel(battery: battery, monitor: monitor, launchAtLogin: launchAtLogin, menuBar: menuBar, ui: ui,
+                           pages: pages, custom: pages.custom, layout: pages.custom.layout, togglePin: togglePin, quit: quit,
+                           columns: columns, inWindow: windowColumns != nil, fullHeight: fullHeight)
+            .frame(width: CustomGrid.panelWidth(columns: columns),
+                   height: fullHeight ? nil : (windowColumns == nil ? Self.size.height : CustomPanelWindow.defaultHeight))
+    }
+
+    private var standard: some View {
         VStack(alignment: .leading, spacing: 0) {
             PanelHeader(page: monitor.page, lowPower: monitor.lowPower, system: monitor.systemStore, battery: battery,
                         devices: monitor.deviceStore, extras: monitor.extrasStore, ui: ui)
@@ -48,7 +64,7 @@ struct MonitorPanel: View {
                 .frame(height: Self.viewportHeight)
             }
             PanelFooter(page: monitor.page, monitor: monitor, battery: battery, launchAtLogin: launchAtLogin,
-                        menuBar: menuBar, ui: ui, togglePin: togglePin, quit: quit)
+                        menuBar: menuBar, ui: ui, togglePin: togglePin, quit: quit, custom: pages.custom)
                 .frame(height: Self.footerHeight)
         }
         .frame(width: Self.size.width, height: fullHeight ? nil : Self.size.height)
@@ -87,6 +103,18 @@ struct MonitorPanel: View {
     }
 }
 
+/// Shows the standard panel or developer mode's, following the switch.
+@MainActor
+private struct PanelModeSwitch<Standard: View, Custom: View>: View {
+    @ObservedObject var developer: DeveloperModeSettings
+    let standard: Standard
+    let custom: Custom
+
+    var body: some View {
+        if developer.enabled { custom } else { standard }
+    }
+}
+
 /// The per-tab UI state objects, owned by `AppDelegate` for the life of the app.
 @MainActor
 final class PanelPageStates {
@@ -95,6 +123,8 @@ final class PanelPageStates {
     let hover = ChartHoverState()
     /// The chart range of the System and Memory tabs.
     let range = ChartRangeState()
+    /// Developer mode and its custom layout.
+    let custom = CustomPanelState()
 
     /// The pointer is no longer over what it was over: the panel closed or the tab changed.
     /// Hover read-outs and the hovered table row are cleared (the views get no "ended" event
@@ -107,7 +137,7 @@ final class PanelPageStates {
 
 /// "Local Monitor", the machine chip (click copies a summary) and the live state.
 @MainActor
-private struct PanelHeader: View {
+struct PanelHeader: View {
     let page: MonitorPage
     let lowPower: Bool
     let system: SystemStore
@@ -115,6 +145,10 @@ private struct PanelHeader: View {
     let devices: DeviceStore
     @ObservedObject var extras: ExtrasStore
     let ui: PanelUIState
+    /// Developer mode: the live state of what the blocks read, and the button that opens the
+    /// panel's window.
+    var demand: SamplingDemand? = nil
+    var openWindow: (() -> Void)? = nil
     @DSTheme() private var palette
 
     var body: some View {
@@ -131,7 +165,19 @@ private struct PanelHeader: View {
                     .help(L10n.copyMachineSummary)
             }
             Spacer(minLength: 4)
-            LiveStateView(page: page, lowPower: lowPower, sampling: system.sampling, battery: battery, devices: devices)
+            LiveStateView(page: page, lowPower: lowPower, sampling: system.sampling, battery: battery, devices: devices,
+                          demand: demand)
+            if let openWindow {
+                Button(action: openWindow) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(palette.color(.ink2))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: L10n.openInWindow))
+                .help(L10n.openInWindow)
+            }
         }
         .padding(.horizontal, DSGrid.inset)
         .padding(.top, 4)
@@ -148,10 +194,17 @@ private struct LiveStateView: View {
     @ObservedObject var sampling: SamplingFlag
     let battery: BatteryModel
     @ObservedObject var devices: DeviceStore
+    var demand: SamplingDemand? = nil
     @DSTheme() private var palette
 
     var body: some View {
         let interval: TimeInterval? = {
+            if let demand {
+                if demand.system && !sampling.isOn { return nil }
+                return PanelChromeModel.liveInterval(demand: demand, lowPower: lowPower,
+                                                     hasBattery: battery.snapshot.availability != .absent,
+                                                     deviceIssue: devices.snapshot?.issue)
+            }
             switch page {
             case .system, .memory:
                 return sampling.isOn
@@ -192,7 +245,7 @@ private struct PanelTabs: View {
 /// Key hints (⌘R Refresh, ⌘P Pin, ⌘Q Quit), the "local · read-only" caption (or what was
 /// just copied) and the ellipsis menu.
 @MainActor
-private struct PanelFooter: View {
+struct PanelFooter: View {
     let page: MonitorPage
     let monitor: MonitorModel
     let battery: BatteryModel
@@ -201,6 +254,9 @@ private struct PanelFooter: View {
     @ObservedObject var ui: PanelUIState
     let togglePin: () -> Void
     let quit: () -> Void
+    /// Developer mode's caption (what the visible tab reads) in place of "local · read-only".
+    var caption: String? = nil
+    var custom: CustomPanelState? = nil
     @DSTheme() private var palette
 
     var body: some View {
@@ -212,10 +268,12 @@ private struct PanelFooter: View {
             DSKeycapHint(key: "⌘Q", label: L10n.quit, action: quit)
                 .keyboardShortcut("q", modifiers: .command)
             Spacer(minLength: 4)
-            DSType.text(ui.copied.map { L10n.copied($0) } ?? L10n.panelBadge, .meta, .ink3, in: palette)
+            let text = ui.copied.map { L10n.copied($0) } ?? caption ?? L10n.panelBadge
+            DSType.text(text, .meta, .ink3, in: palette)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: monitor.recorderSettings)
+                .help(caption ?? "")
+            MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: monitor.recorderSettings, custom: custom)
         }
         .padding(.horizontal, DSGrid.inset)
         .frame(maxHeight: .infinity)
@@ -230,11 +288,12 @@ private struct MoreMenuButton: View {
     let launchAtLogin: LaunchAtLogin
     let menuBar: MenuBarSettings
     let recorder: RecorderSettings?
+    var custom: CustomPanelState? = nil
     @DSTheme() private var palette
 
     var body: some View {
         Button {
-            MoreMenu.shared.popUp(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder)
+            MoreMenu.shared.popUp(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder, custom: custom)
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15))
@@ -254,12 +313,15 @@ final class MoreMenu: NSObject {
     private weak var launchAtLogin: LaunchAtLogin?
     private weak var menuBar: MenuBarSettings?
     private weak var recorder: RecorderSettings?
+    private weak var custom: CustomPanelState?
 
     /// The menu for the current state; exposed so the checks can read its items.
-    func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings? = nil) -> NSMenu {
+    func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings? = nil,
+                  custom: CustomPanelState? = nil) -> NSMenu {
         self.launchAtLogin = launchAtLogin
         self.menuBar = menuBar
         self.recorder = recorder
+        self.custom = custom
         let menu = NSMenu()
         menu.autoenablesItems = false
         let title = NSMenuItem(title: L10n.menuBarShows, action: nil, keyEquivalent: "")
@@ -292,6 +354,7 @@ final class MoreMenu: NSObject {
             item.state = devices.hidesNames ? .on : .off
             menu.addItem(item)
         }
+        if let custom { addDeveloperItems(to: menu, custom: custom) }
         if let version = AppInfo.version {
             let item = NSMenuItem(title: L10n.version(version), action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -300,9 +363,50 @@ final class MoreMenu: NSObject {
         return menu
     }
 
-    func popUp(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings?) {
-        makeMenu(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder)
+    func popUp(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings?,
+               custom: CustomPanelState? = nil) {
+        makeMenu(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder, custom: custom)
             .popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    /// Developer Mode, and while it is on what it offers: Edit Layout (⌘E), Open in Window,
+    /// Copy Layout, Paste Layout, Reset Layout.
+    private func addDeveloperItems(to menu: NSMenu, custom: CustomPanelState) {
+        menu.addItem(.separator())
+        let toggle = NSMenuItem(title: L10n.developerMode, action: #selector(toggleDeveloperMode), keyEquivalent: "")
+        toggle.target = self
+        toggle.state = custom.developer.enabled ? .on : .off
+        menu.addItem(toggle)
+        guard custom.developer.enabled else { return }
+        let items: [(String, Selector, String)] = [
+            (L10n.editLayout, #selector(toggleEditing), "e"),
+            (L10n.openInWindow, #selector(openWindow), ""),
+            (L10n.copyLayout, #selector(copyLayout), ""),
+            (L10n.pasteLayout, #selector(pasteLayout), ""),
+            (L10n.resetLayout, #selector(resetLayout), ""),
+        ]
+        for (title, action, key) in items {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.indentationLevel = 1
+            if action == #selector(toggleEditing) { item.state = custom.editing ? .on : .off }
+            if action == #selector(openWindow) { item.isEnabled = custom.openWindow != nil }
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func toggleDeveloperMode() {
+        guard let custom else { return }
+        custom.developer.setEnabled(!custom.developer.enabled)
+    }
+
+    @objc private func toggleEditing() { custom.map { $0.setEditing(!$0.editing) } }
+    @objc private func openWindow() { custom?.openWindow?() }
+    @objc private func copyLayout() { custom?.copyLayout() }
+    @objc private func pasteLayout() { custom?.pasteLayout() }
+
+    @objc private func resetLayout() {
+        custom?.layout.reset()
     }
 
     @objc private func toggleRecording() {

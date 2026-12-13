@@ -142,6 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// The panel's view hierarchy has been built and laid out once (by `prewarmPanel` or a show).
     private(set) var panelIsWarm = false
     let popover = NSPopover()
+    /// Developer mode's window (`CustomPanelWindow`); its NSWindow is made when first shown.
+    lazy var customWindow = CustomPanelWindow { [unowned self] in self.makeCustomWindowContent() }
     /// The image currently on the button for a graphic style, so an equal graphic is not drawn twice.
     private var appliedGraphic: MenuBarGraphic?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -213,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             DispatchQueue.main.async { [weak self] in self?.applyRecorderSetting() }
         }
         applyRecorderSetting()
+        setUpDeveloperMode()
         loadSampler.update(metric: menuBar.metric)
         updateStatus()
         startHarnessIfRequested()
@@ -239,7 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         stopObservingOcclusion()
-        monitor.stop()
+        // Developer mode's window may still show the panel; otherwise everything stops.
+        if customWindow.isVisible { applyVisibility() } else { monitor.stop() }
         pages.memory.releaseOrder()
         pages.pointerLeft()
     }
@@ -278,14 +282,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         applyVisibility()
     }
 
-    /// Sampling follows what can really be seen: the panel only while it is shown, its window
-    /// is not entirely hidden and nothing suspends the session; the menu bar item only while
-    /// nothing does.
-    private func applyVisibility() {
+    /// Sampling follows what can really be seen: the panel only while it is shown (in the
+    /// popover, or in developer mode's window), its window is not entirely hidden and nothing
+    /// suspends the session; the menu bar item only while nothing does.
+    func applyVisibility() {
         let suspended = suspension.isSuspended
         monitor.setRecorderSuspended(suspended)
-        monitor.updateVisibility(PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended),
-                                 sleeping: suspended)
+        let seen = PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended)
+            || PanelVisibility.samples(shown: customWindow.isVisible, occluded: false, suspended: suspended)
+        monitor.updateVisibility(seen, sleeping: suspended)
         loadSampler.setSleeping(suspended)
     }
 
