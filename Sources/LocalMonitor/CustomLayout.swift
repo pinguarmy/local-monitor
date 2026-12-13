@@ -264,6 +264,14 @@ struct LayoutTab: Identifiable {
 
     var title: String { name.isEmpty ? (page?.label ?? L10n.newTab) : name }
 
+    /// A standard tab's live value ("Power 82%"), with the room the standard strip keeps for it,
+    /// while this tab is made from that tab and keeps its name: the Default layout's strip reads
+    /// as the standard one. A renamed or new tab shows none.
+    func stripValue(_ values: PanelTabValues) -> (value: String?, field: Int?) {
+        guard name.isEmpty, let page else { return (nil, nil) }
+        return (values.value(for: page), PanelChromeModel.valueField(page))
+    }
+
     var demand: SamplingDemand { SamplingDemand.union(items.map { $0.kind.demand }) }
 }
 

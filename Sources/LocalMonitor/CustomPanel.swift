@@ -31,7 +31,7 @@ struct CustomPanel: View {
                         devices: monitor.deviceStore, extras: monitor.extrasStore, ui: ui, demand: layout.demand,
                         openWindow: inWindow ? nil : custom.openWindow)
                 .frame(height: MonitorPanel.headerHeight)
-            CustomTabStrip(custom: custom, layout: layout, select: select)
+            CustomTabStrip(custom: custom, layout: layout, values: monitor.tabValues, select: select)
                 .frame(height: MonitorPanel.tabHeight)
             if fullHeight {
                 CustomGridView(tab: layout.tab, columns: columns, context: context, custom: custom)
@@ -89,6 +89,8 @@ struct CustomPanel: View {
 private struct CustomTabStrip: View {
     @ObservedObject var custom: CustomPanelState
     @ObservedObject var layout: CustomLayoutStore
+    /// The standard tabs' values, for the tabs made from them (`LayoutTab.stripValue`).
+    @ObservedObject var values: TabValuesStore
     let select: (Int) -> Void
     @DSTheme() private var palette
 
@@ -124,7 +126,8 @@ private struct CustomTabStrip: View {
                 .frame(height: 30)
                 .overlay(alignment: .bottom) { Rectangle().fill(palette.color(.accent)).frame(height: 2) }
         } else {
-            let label = DSTabCell(label: tab.title, selected: selected)
+            let shown = tab.stripValue(values.values)
+            let label = DSTabCell(label: tab.title, value: shown.value, selected: selected, valueField: shown.field)
                 .overlay(alignment: .topTrailing) {
                     if custom.editing && deletable {
                         EditKey(text: "×") { layout.deleteTab(index) }

@@ -71,9 +71,12 @@ enum PanelChromeModel {
     /// while it has none, so no label moves when a value appears.
     static func tabs(_ values: PanelTabValues) -> [DSTabItem] {
         MonitorPage.allCases.map { page in
-            DSTabItem(id: page.index, label: page.label, value: values.value(for: page), valueField: page == .devices ? 2 : 4)
+            DSTabItem(id: page.index, label: page.label, value: values.value(for: page), valueField: valueField(page))
         }
     }
+
+    /// The characters a tab keeps for its value: a percentage's four, the device count's two.
+    static func valueField(_ page: MonitorPage) -> Int { page == .devices ? 2 : 4 }
 
     /// "4P+4E" (or "8 cores" without a P/E split).
     static func coreSummary(_ facts: MachineFacts) -> String? {

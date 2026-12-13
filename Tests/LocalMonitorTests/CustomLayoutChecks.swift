@@ -109,6 +109,16 @@ private func runGridPackerChecks(_ check: (Bool, String) -> Void) {
 private func runLayoutCodingChecks(_ check: (Bool, String) -> Void) {
     let standard = CustomLayout.standard
     check(CustomLayout.decode(standard.json) == standard, "codable: the Default layout round-trips")
+    // The Default layout's strip reads as the standard one: each tab its value and that room;
+    // a renamed tab or a new one shows none.
+    let values = PanelTabValues(cpuPercent: 23, memoryPercent: 71, batteryPercent: 82, deviceCount: 11)
+    check(standard.tabs.map { $0.stripValue(values).value } == PanelChromeModel.tabs(values).map { $0.value }
+            && standard.tabs.map { $0.stripValue(values).field } == PanelChromeModel.tabs(values).map { $0.valueField },
+          "strip: the Default layout's tabs show the standard tabs' values")
+    var renamed = standard.tabs[2]
+    renamed.name = "Battery"
+    check(renamed.stripValue(values).value == nil && renamed.stripValue(values).field == nil
+            && LayoutTab().stripValue(values).value == nil, "strip: a renamed or new tab shows no value")
     var custom = CustomLayout(tabs: [LayoutTab(name: "Mine", items: [LayoutItem(.cpu, size: size(8, 2), range: .oneHour),
                                                                      LayoutItem(.gpu, size: size(2, 2)),
                                                                      LayoutItem(.systemNetwork)])])
