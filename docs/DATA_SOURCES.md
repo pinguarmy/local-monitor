@@ -36,6 +36,10 @@ USB devices come from the IOUSBHostDevice entries of the IORegistry: product and
 
 Device names are shown as the device reports them; Hide Device Names replaces each with its kind in the panel and in copies, and the CLI's `--hide-names` does the same.
 
+## Activity (command line)
+
+`--activity`: the last sleep and wake and the boot time come from the kernel (`kern.sleeptime`, `kern.waketime`, `kern.boottime`); awake since is the last wake, or boot if the Mac has not slept. Input idle is `HIDIdleTime` from the HID system's registry entry, in seconds. Thermal pressure is the system's notification state (nominal, moderate, heavy, trapping, sleeping). Processes are all processes counted; threads are the system-wide count from the processor-set statistics. A microphone is in use when an input device is running somewhere (CoreAudio), a camera when a CoreMediaIO device is; a running headset is reported as in use or playing, since it may only be playing. `--gpu-apps`: the GPU driver's per-client GPU time, summed per app over one second and shown as a share of that second; overlapping work can push the sum above the GPU's utilization.
+
 ## References
 
 These references document APIs, protocols and units; they are not bundled dependencies.

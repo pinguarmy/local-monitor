@@ -15,6 +15,7 @@ Local Monitor reads system counters and battery information locally. It does not
 - iPhones and iPads connected by USB or visible over Wi-Fi through an existing pairing: their name, model code, OS version and battery status.
 - USB devices (product and vendor name, kind, link speed, bus power), displays (name, resolution, refresh rate), audio devices (name, direction, transport, sample rate, which is the default) and game controllers (name, battery).
 - Only if you turn on “Show all Bluetooth devices”, and only after you allow it in the macOS prompt: the names and kinds of connected Bluetooth devices.
+- In the command-line tool's `--activity` and `--gpu-apps` sections, only when you name them: the times of the last sleep and wake, the seconds since the last keyboard or pointer input (one number, no events), the thermal pressure level, process and thread counts, whether any app uses a microphone or camera (no device is opened and no app is named), and the current user's apps by GPU time (other users' processes are only counted).
 
 Device names are the ones you or the manufacturer gave the device, and often include a person's first name. Hide Device Names in the ⋯ menu replaces them with the device's kind in the panel and in everything copied; the CLI has `--hide-names`.
 

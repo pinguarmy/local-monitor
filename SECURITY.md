@@ -23,6 +23,8 @@ Two other experimental readers use undocumented functions, each resolved at run 
 
 These readers run only while the tab that shows them is visible (temperatures on System every 10 seconds, accessories on Devices every 30 seconds).
 
+The command-line `--gpu-apps` section reads the GPU driver's per-client time counters, undocumented registry properties that can disappear in any macOS release (the section then says it is unsupported). `--activity` asks CoreMediaIO whether a camera is running: the first query in a process loads Apple's camera plug-ins into it, and no camera is opened. Whether a microphone is in use comes from CoreAudio's device state, which makes the audio daemon run a permission preflight that never prompts.
+
 The list of all connected Bluetooth devices uses the public IOBluetooth framework, only after you turn on “Show all Bluetooth devices” and allow the macOS Bluetooth permission. It reads the names and device classes of paired devices that are connected; it does not connect to devices, query their services or read their addresses.
 
 ## Signing
