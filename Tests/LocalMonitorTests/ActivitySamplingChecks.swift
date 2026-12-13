@@ -16,14 +16,14 @@ func runActivitySamplingChecks(_ check: (Bool, String) -> Void) {
             && SamplingPolicy.activityInterval(panelVisible: true, demand: SamplingDemand(purgeable: true), isSleeping: true, lowPower: false) == nil
             && SamplingPolicy.activityInterval(panelVisible: true, demand: off, isSleeping: false, lowPower: false) == nil,
           "activity: nothing while hidden, asleep or not shown")
-    // System and Memory read the activity counters (the Uptime tile's tooltip, the thread count
-    // under the process table); no standard tab reads GPU time per app, capture or purgeable space.
-    check(MonitorPage.allCases.filter { SamplingDemand.page($0).readsActivity } == [.system, .memory]
+    // Memory reads the activity counters (the thread count under the process table); no
+    // standard tab reads GPU time per app, capture or purgeable space.
+    check(MonitorPage.allCases.filter { SamplingDemand.page($0).readsActivity } == [.memory]
             && MonitorPage.allCases.allSatisfy { page in
                 let demand = SamplingDemand.page(page)
                 return !demand.gpuApps && !demand.capture && !demand.purgeable
             },
-          "activity: the System and Memory tabs read the counters, no standard tab the others")
+          "activity: the Memory tab reads the counters, no standard tab the others")
     check(SamplingDemand(activity: true).union(SamplingDemand(gpuApps: true)) == SamplingDemand(activity: true, gpuApps: true)
             && SamplingDemand(capture: true).union(off).capture && off.union(SamplingDemand(purgeable: true)).purgeable,
           "activity: a union keeps every flag")
@@ -87,10 +87,13 @@ func runActivitySamplingChecks(_ check: (Bool, String) -> Void) {
     monitor.updateVisibility(true)
     pumpMainRunLoop(timeout: 0.3) { false }
     check(reads() == atClose, "activity: the Power tab reads none of them")
-    let onPower = calls.get().count
     monitor.select(.system)
     pumpMainRunLoop(timeout: 0.3) { false }
-    let onSystem = calls.get().dropFirst(onPower)
-    check(!onSystem.isEmpty && onSystem.allSatisfy { $0 == "activity" }, "activity: the System tab reads the counters only")
+    check(reads() == atClose, "activity: nor the System tab (its Uptime tooltip reads the wake time itself)")
+    let before = calls.get().count
+    monitor.select(.memory)
+    pumpMainRunLoop(timeout: 0.3) { false }
+    let onMemory = calls.get().dropFirst(before)
+    check(!onMemory.isEmpty && onMemory.allSatisfy { $0 == "activity" }, "activity: the Memory tab reads the counters only")
     monitor.stop()
 }

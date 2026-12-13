@@ -428,8 +428,10 @@ enum SystemPageModel {
 
     /// The tiles with the Uptime tile's tooltip saying since when the Mac is awake ("Awake since
     /// 07:21", or for how long when that is more than a day ago); as they are without a reading.
-    static func withAwakeHelp(_ tiles: [DSTile], readings: ActivityReadings) -> [DSTile] {
-        guard let help = readings.awakeSince.map(L10n.awakeSinceHelp) ?? readings.awakeFor.map(L10n.awakeForHelp) else { return tiles }
+    static func withAwakeHelp(_ tiles: [DSTile], awakeSince: Date?, now: Date) -> [DSTile] {
+        guard let awakeSince else { return tiles }
+        guard let help = ActivityReadings.withinDay(awakeSince, now: now).map(L10n.awakeSinceHelp)
+                ?? ActivityReadings.words(now.timeIntervalSince(awakeSince)).map(L10n.awakeForHelp) else { return tiles }
         return tiles.map { tile in
             var tile = tile
             if tile.label == L10n.uptimeTile { tile.help = help }

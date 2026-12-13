@@ -177,9 +177,8 @@ enum BlockKind: String, CaseIterable {
         switch self {
         case .systemCPU, .systemMemory, .topCPU, .topMemory: return SamplingDemand(system: true, processes: .tops)
         case .systemNetwork: return SamplingDemand(system: true, link: true)
-        // The Uptime tile says since when the Mac is awake; the process table's note counts threads.
-        case .systemMachine: return SamplingDemand(system: true, sensors: true, activity: true)
-        case .machine: return SamplingDemand(system: true, sensors: true)
+        case .systemMachine, .machine: return SamplingDemand(system: true, sensors: true)
+        // The note under the process list counts processes and threads.
         case .memoryApps, .memoryTable: return SamplingDemand(system: true, processes: .list, activity: true)
         case .treemap, .processes: return SamplingDemand(system: true, processes: .list)
         case .systemGPUDisk, .memoryUsed, .cpu, .cores, .heat, .gpu, .memory, .composition, .network, .disk:

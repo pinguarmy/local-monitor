@@ -517,17 +517,17 @@ private func runMemoryPageChecks(_ check: (Bool, String) -> Void) {
           "note: the process and thread counts with the ones that cannot be read; none without a process read")
 
     // The Uptime tile says since when the Mac is awake; the other tiles keep "Click to copy".
-    var readings = ActivityReadings()
-    readings.awakeSince = "07:21"
-    readings.awakeFor = "13 h 24 min"
+    let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    let wake = now.addingTimeInterval(-(13 * 3_600 + 24 * 60))
     let tiles = SystemPageModel.tiles(PreviewFixtures.system, temperatures: nil)
-    let helped = SystemPageModel.withAwakeHelp(tiles, readings: readings)
-    check(helped.first { $0.label == L10n.uptimeTile }?.help == L10n.awakeSinceHelp("07:21")
+    let helped = SystemPageModel.withAwakeHelp(tiles, awakeSince: wake, now: now)
+    check(helped.first { $0.label == L10n.uptimeTile }?.help == L10n.awakeSinceHelp(MonitorFormat.shortClock(wake))
             && helped.filter { $0.label != L10n.uptimeTile }.allSatisfy { $0.help == nil }
-            && SystemPageModel.withAwakeHelp(tiles, readings: ActivityReadings()) == tiles,
+            && SystemPageModel.withAwakeHelp(tiles, awakeSince: nil, now: now) == tiles,
           "uptime: awake since as the tile's tooltip; nothing without a reading")
-    readings.awakeSince = nil
-    check(SystemPageModel.withAwakeHelp(tiles, readings: readings).first { $0.label == L10n.uptimeTile }?.help == L10n.awakeForHelp("13 h 24 min"),
+    let longAgo = now.addingTimeInterval(-(2 * 86_400 + 3 * 3_600))
+    check(SystemPageModel.withAwakeHelp(tiles, awakeSince: longAgo, now: now).first { $0.label == L10n.uptimeTile }?.help
+            == L10n.awakeForHelp(ActivityReadings.words(2 * 86_400 + 3 * 3_600) ?? ""),
           "uptime: awake for when the wake is more than a day ago")
 }
 

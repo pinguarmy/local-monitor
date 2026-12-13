@@ -27,5 +27,7 @@ func runSamplingDemandChecks(_ check: (Bool, String) -> Void) {
     check(mixed.system && mixed.devices && !mixed.power && mixed.processes == .tops,
           "demand: a device block on a system tab adds the device reads and nothing else")
     check(SamplingDemand.page(.system).union(.page(.memory)).processes == .list, "demand: the faster process cadence wins")
+    check(!SamplingDemand.page(.system).activity && SamplingDemand.page(.memory).activity,
+          "demand: only the Memory tab reads the activity counters, for the note that counts threads")
     check(SamplingDemand.union([SamplingDemand]()) == .none && SamplingDemand.none.isEmpty, "demand: an empty tab reads nothing")
 }

@@ -307,7 +307,7 @@ private func runPanelLayoutChecks(_ check: (Bool, String) -> Void) {
         PreviewFixtures.seedActivity(monitor.activityStore)
         let system = pageHeight(SystemPageView(store: monitor.systemStore, processes: monitor.processStore,
                                                extras: monitor.extrasStore, state: pages.system, hover: pages.hover,
-                                               ui: PanelUIState(), activity: monitor.activityStore, showMemory: {}))
+                                               ui: PanelUIState(), showMemory: {}))
         check(system > 300 && system <= MonitorPanel.viewportHeight,
               "System with temperature tiles fits the viewport (\(language.rawValue): \(Int(system)) pt)")
         pages.memory.setMode(.map)

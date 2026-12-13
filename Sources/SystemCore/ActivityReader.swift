@@ -125,15 +125,26 @@ public final class SystemActivityReader {
 
     public func read() -> SystemActivity {
         let now = Date()
+        let times = Self.sleepWake(now: now)
+        let processes = processCounts()
+        return SystemActivity(timestamp: now, bootTime: times.boot, lastSleep: times.lastSleep, lastWake: times.lastWake,
+                              awakeSince: times.awakeSince, inputIdleSeconds: inputIdleSeconds(), thermalPressure: thermalPressure(),
+                              processCount: processes.all, userProcessCount: processes.user, threadCount: threadCount())
+    }
+
+    /// `SystemActivity.awakeSince` alone: three sysctls, a few microseconds, on any thread. For a
+    /// caller that shows nothing else of the reading.
+    public static func awakeSince(now: Date = Date()) -> Date? {
+        sleepWake(now: now).awakeSince
+    }
+
+    private static func sleepWake(now: Date) -> (boot: Date?, lastSleep: Date?, lastWake: Date?, awakeSince: Date?) {
         func date(_ name: String) -> Date? {
             Sysctl.timeValue(name).flatMap { HostFacts.bootDate(seconds: Int64($0.tv_sec), microseconds: Int64($0.tv_usec), now: now) }
         }
         let boot = date("kern.boottime")
         let times = ActivityMetrics.sleepWake(boot: boot, sleep: date("kern.sleeptime"), wake: date("kern.waketime"))
-        let processes = processCounts()
-        return SystemActivity(timestamp: now, bootTime: boot, lastSleep: times.lastSleep, lastWake: times.lastWake,
-                              awakeSince: times.awakeSince, inputIdleSeconds: inputIdleSeconds(), thermalPressure: thermalPressure(),
-                              processCount: processes.all, userProcessCount: processes.user, threadCount: threadCount())
+        return (boot, times.lastSleep, times.lastWake, times.awakeSince)
     }
 
     private func inputIdleSeconds() -> Double? {

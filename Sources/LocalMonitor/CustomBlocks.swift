@@ -132,8 +132,7 @@ private struct SystemSectionBlock: View {
         let page = SystemPageView.page(store: store, processes: processes, extras: extras, state: pages.system,
                                        range: range.range, only: section)
         SystemSectionView(section: section, page: page, store: store, state: pages.system, hover: pages.hover,
-                          ui: context.ui, range: range, showMemory: context.showMemory, ruled: false,
-                          activity: context.monitor.activityStore)
+                          ui: context.ui, range: range, showMemory: context.showMemory, ruled: false)
     }
 }
 
