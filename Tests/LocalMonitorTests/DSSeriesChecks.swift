@@ -225,7 +225,10 @@ private func runDSScopeChecks(_ check: (Bool, String) -> Void) {
     check(Mirror.size == CGSize(width: 276, height: 46) && Mirror.plotWidth + 28 == Mirror.size.width, "ds mirror chart 276 x 46, 28 pt gutter")
     check(DSRateReadout.size.width + 8 + Mirror.size.width == DSGrid.column && DSRateReadout.size.height == Mirror.size.height, "ds read-out and mirror chart fill the column")
     check(near(Mirror.center - Mirror.top, Mirror.bottom - Mirror.center), "ds mirror halves are equally tall")
-    check(Mirror.ceiling([]) == nil && Mirror.ceiling([5 * mb]) == nil && Mirror.ceiling([nil, 5 * mb]) == nil, "ds a mirror half needs two samples")
+    check(Mirror.ceiling([]) == nil && Mirror.ceiling([nil, nil]) == nil, "ds a mirror half without a sample has no scale")
+    check(Mirror.ceiling([5 * mb]) == 5 * mb && Mirror.ceiling([nil, 310 * kb]) == 500 * kb
+            && Mirror.hasEndDot([nil, 310 * kb]) && !Mirror.hasEndDot([310 * kb, nil]) && !Mirror.hasEndDot([]),
+          "ds one reading is drawn: its scale and its now dot")
     check(Mirror.ceiling([100, 310 * kb]) == 500 * kb && Mirror.ceiling([0, 0]) == 10 * kb, "ds mirror half scales to its own peak")
     check(near(Mirror.yDownload(0, ceiling: mb), 23.5) && near(Mirror.yDownload(mb, ceiling: mb), 2.5) && near(Mirror.yDownload(2 * mb, ceiling: mb), 2.5), "ds download goes up")
     check(near(Mirror.yUpload(0, ceiling: mb), 23.5) && near(Mirror.yUpload(mb, ceiling: mb), 44.5) && near(Mirror.yUpload(mb / 2, ceiling: mb), 34), "ds upload goes down")
@@ -241,7 +244,8 @@ private func runDSScopeChecks(_ check: (Bool, String) -> Void) {
     typealias Signed = DSSignedGeometry
     check(Signed.size == CGSize(width: 388, height: 52) && Signed.plotWidth + 24 == Signed.size.width, "ds signed history 388 x 52, 24 pt gutter")
     check(near(Signed.zero - Signed.top, Signed.bottom - Signed.zero), "ds signed scale is symmetric")
-    check(Signed.ceiling([]) == nil && Signed.ceiling([5]) == nil, "ds signed history needs two samples for a scale")
+    check(Signed.ceiling([]) == nil && Signed.ceiling([nil]) == nil && Signed.ceiling([5]) == 10,
+          "ds signed history has a scale from its first reading")
     check(Signed.ceiling([-7, 18.6]) == 20 && Signed.ceiling([-7, 28]) == 30 && Signed.ceiling([-45, 3, nil]) == 60, "ds signed ceiling follows the largest magnitude")
     check(near(Signed.y(0, ceiling: 30), 26.5) && near(Signed.y(30, ceiling: 30), 3.5) && near(Signed.y(-30, ceiling: 30), 49.5), "ds charging is up, discharging down")
     check(near(Signed.y(60, ceiling: 30), 3.5) && near(Signed.y(-60, ceiling: 30), 49.5) && near(Signed.y(5, ceiling: 0), 26.5), "ds signed values clamp")
@@ -249,7 +253,8 @@ private func runDSScopeChecks(_ check: (Bool, String) -> Void) {
     check(Signed.spoken([3, -7.25], window: "last 2 minutes") == "last 2 minutes: now discharging at 7.2 watts, scale plus or minus 10 watts"
           || Signed.spoken([3, -7.25], window: "last 2 minutes") == "last 2 minutes: now discharging at 7.3 watts, scale plus or minus 10 watts", "ds signed sentence while discharging")
     check(Signed.spoken([3, 0], window: "last 2 minutes") == "last 2 minutes: now no flow, scale plus or minus 10 watts", "ds signed sentence at zero")
-    check(Signed.spoken([3], window: "last 2 minutes") == "last 2 minutes: no readings yet", "ds signed sentence without a scale")
+    check(Signed.spoken([3], window: "last 2 minutes") == "last 2 minutes: now charging at 3.0 watts, scale plus or minus 10 watts"
+            && Signed.spoken([nil], window: "last 2 minutes") == "last 2 minutes: no readings yet", "ds signed sentence from one reading")
     L10n.language = .simplifiedChinese
     check(Signed.spoken([-7, 18.6], window: DSStrings.lastTwoMinutes) == "最近 2 分钟：当前 充电 18.6 瓦，刻度 ±20 瓦", "ds zh signed sentence")
     check(Mirror.spoken(download: [4.02 * mb, 2.41 * mb], upload: []) == "下载 当前 2.41 MB/s，峰值 4.02 MB/s。", "ds zh mirror sentence")

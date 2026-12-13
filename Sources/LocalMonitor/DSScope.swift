@@ -85,8 +85,8 @@ struct DSScopeGeometry: Equatable {
 }
 
 /// An area line on a fixed scale with a dotted grid at 50 and 100 %, y labels in a right
-/// gutter and time labels below. Until two samples exist only the grid and labels are drawn.
-/// With an unusable scale (no total) nothing is drawn.
+/// gutter and time labels below. With a single reading only its "now" dot is drawn on the
+/// grid. With an unusable scale (no total) nothing is drawn.
 struct DSScopeTrace: View, Equatable {
     /// Oldest first; nil where a reading is missing. Only the newest `capacity` are used.
     let samples: [Double?]
@@ -143,9 +143,9 @@ struct DSScopeTrace: View, Equatable {
             layer.dsDotted(y: middle, from: 0, to: lineEnd, color: gridColor)
             layer.dsLine(from: CGPoint(x: 0, y: geometry.baseline), to: CGPoint(x: lineEnd, y: geometry.baseline),
                          color: colors.color(.axis))
-            guard hasTrace else { return }
-            layer.dsTraceLine(lines, ink: accent, lineWidth: 1.5)
-            // The dot marks "now": a window whose newest reading is missing has none.
+            if hasTrace { layer.dsTraceLine(lines, ink: accent, lineWidth: 1.5) }
+            // The dot marks "now", from the first reading on: a window whose newest reading is
+            // missing has none.
             if newest != nil, let point = lines.last?.last {
                 layer.dsEndDot(at: point, color: accent.color)
             }
@@ -235,18 +235,18 @@ enum DSMirrorGeometry {
         return center + CGFloat(min(1, max(0, value / ceiling))) * (bottom - center)
     }
 
-    /// The ceiling of one half, or nil while that half has fewer than two samples and is
-    /// therefore not drawn. Each half scales to its own window peak: these are two small
-    /// charts sharing a time axis, not one chart with two axes.
+    /// The ceiling of one half, or nil while that half has no sample and is therefore not
+    /// drawn. Each half scales to its own window peak: these are two small charts sharing a
+    /// time axis, not one chart with two axes, so each gutter label says its direction
+    /// ("↓5M", "↑500K").
     static func ceiling(_ samples: [Double?]) -> Double? {
-        guard DSSeries.presentCount(samples) >= 2 else { return nil }
+        guard DSSeries.presentCount(samples) >= 1 else { return nil }
         return DSNiceScale.rateCeiling(peak: DSSeries.peak(samples))
     }
 
-    /// Whether a half marks its newest sample: the half is drawn (two samples or more) and
-    /// its newest rate was read.
+    /// Whether a half marks its newest sample: its newest rate was read (from the first one on).
     static func hasEndDot(_ samples: [Double?]) -> Bool {
-        guard DSSeries.presentCount(samples) >= 2, let newest = samples.last else { return false }
+        guard let newest = samples.last else { return false }
         return newest != nil
     }
 
@@ -265,8 +265,8 @@ enum DSMirrorGeometry {
 
 /// Network throughput as a mirror chart: download above the baseline in the accent, upload
 /// below it in ink2, each half scaled to a nice ceiling over its own window peak and labelled
-/// in the gutter. 276 × 46 pt. Rates are bytes per second, oldest first. A half with fewer
-/// than two samples is not drawn; with no rates at all only the baseline remains.
+/// in the gutter with its direction. 276 × 46 pt. Rates are bytes per second, oldest first. A
+/// half with a single reading is its "now" dot; with no rates at all only the baseline remains.
 struct DSMirrorChart: View, Equatable {
     let download: [Double?]
     let upload: [Double?]
@@ -321,10 +321,10 @@ struct DSMirrorChart: View, Equatable {
             }
         }
         if let ceiling = downCeiling, let text = DSFormat.compactBytes(ceiling) {
-            context.dsGutterLabel(text, right: width, centerY: G.top + 4.5, limits: 4.5...(G.center - 5), color: labelColor)
+            context.dsGutterLabel("↓" + text, right: width, centerY: G.top + 4.5, limits: 4.5...(G.center - 5), color: labelColor)
         }
         if let ceiling = upCeiling, let text = DSFormat.compactBytes(ceiling) {
-            context.dsGutterLabel(text, right: width, centerY: G.bottom - 4.5,
+            context.dsGutterLabel("↑" + text, right: width, centerY: G.bottom - 4.5,
                                   limits: (G.center + 5)...(G.size.height - 4.5), color: labelColor)
         }
     }
@@ -399,10 +399,10 @@ enum DSSignedGeometry {
         DSSeriesLayout(capacity: capacity, width: width - (size.width - plotWidth))
     }
 
-    /// The symmetric ceiling for a window, or nil while it has fewer than two samples: without
-    /// data there is no scale to draw, only the zero line.
+    /// The symmetric ceiling for a window, or nil while it has no sample: without data there
+    /// is no scale to draw, only the zero line.
     static func ceiling(_ samples: [Double?]) -> Double? {
-        guard DSSeries.presentCount(samples) >= 2 else { return nil }
+        guard DSSeries.presentCount(samples) >= 1 else { return nil }
         let magnitude = samples.compactMap { $0.map { abs($0) } }.max()
         return DSNiceScale.wattCeiling(magnitude: magnitude)
     }
@@ -435,7 +435,8 @@ enum DSSignedGeometry {
 /// Battery power over time: charging above the zero line in the accent, discharging below it
 /// in ink2, on a symmetric scale of ± a nice ceiling (10 / 20 / 30 / 60 / 100 W) labelled in
 /// the gutter. 388 × 52 pt. Watts, positive while charging, oldest first. The line breaks at a
-/// missing sample and where the sign changes. Fewer than two samples: the zero line only.
+/// missing sample and where the sign changes. A single reading is its "now" dot; none, the
+/// zero line only.
 struct DSSignedHistory: View, Equatable {
     let samples: [Double?]
     var capacity: Int = 60
