@@ -15,7 +15,7 @@ enum ChartTime {
         return age.isFinite && age >= 0 ? age : nil
     }
 
-    /// The section header's read-out of a hovered sample in the DS grammar: "−0:42" from the
+    /// The section header's read-out of a hovered sample in the DS grammar: "−42 s" from the
     /// timestamps, then the values (`DSChartHover.readoutItems` without its own time). On a
     /// range drawn from buckets the time is the bucket's start as a time of day ("14:32:10"
     /// for the 10-second buckets of the hour, "14:32" for the minutes of the day).
@@ -28,7 +28,7 @@ enum ChartTime {
         return items
     }
 
-    /// The time of the hovered sample or bucket: its age ("−0:42") on the 2- and 10-minute
+    /// The time of the hovered sample or bucket: its age ("−42 s") on the 2- and 10-minute
     /// ranges, the bucket's time of day on the others. Nil without such a sample.
     static func timeText(samplesAgo: Int, times: [Date], range: ChartRange) -> String? {
         switch range {

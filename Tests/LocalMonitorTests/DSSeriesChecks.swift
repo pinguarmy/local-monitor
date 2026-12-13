@@ -124,26 +124,36 @@ func runDSSeriesChecks(_ check: (Bool, String) -> Void) {
     check(near(DSCrosshairMark.lineX(index: 0, count: 60, layout: layout), 0.5) && near(DSCrosshairMark.lineX(index: 59, count: 60, layout: layout), 275.5),
           "ds crosshair line covers whole pixels and stays inside the plot")
     check(near(DSCrosshairMark.lineX(index: 0, count: 34, layout: layout), DSSeriesLayout.crisp(layout.step * 26)), "ds crosshair line follows the right alignment")
-    check(Hover.timeText(samplesAgo: 21, interval: 2) == "\u{2212}0:42" && Hover.timeText(samplesAgo: 0, interval: 2) == "\u{2212}0:00", "ds hover time text")
-    check(Hover.timeText(samplesAgo: 59, interval: 2) == "\u{2212}1:58" && Hover.timeText(samplesAgo: 12, interval: 5) == "\u{2212}1:00", "ds hover time minutes")
+    // Ages in words, never as a clock: seconds, minutes and seconds, hours and minutes.
+    check(Hover.timeText(samplesAgo: 21, interval: 2) == "\u{2212}42 s" && Hover.timeText(samplesAgo: 0, interval: 2) == "now",
+          "ds hover time text")
+    check(Hover.timeText(samplesAgo: 59, interval: 2) == "\u{2212}1 min 58 s" && Hover.timeText(samplesAgo: 12, interval: 5) == "\u{2212}1 min"
+            && Hover.timeText(samplesAgo: 125, interval: 2) == "\u{2212}4 min 10 s", "ds hover time minutes")
+    check(Hover.timeText(samplesAgo: 1, interval: 11_000) == "\u{2212}3 h 3 min" && Hover.timeText(samplesAgo: 2, interval: 3_600) == "\u{2212}2 h",
+          "ds hover time of a long span in hours")
+    L10n.language = .simplifiedChinese
+    check(Hover.timeText(samplesAgo: 21, interval: 2) == "\u{2212}42 秒" && Hover.timeText(samplesAgo: 125, interval: 2) == "\u{2212}4 分 10 秒"
+            && Hover.timeText(samplesAgo: 1, interval: 11_000) == "\u{2212}3 小时 3 分" && Hover.timeText(samplesAgo: 0, interval: 2) == "现在",
+          "ds hover time in Chinese")
+    L10n.language = .english
     var cpu = [Double?](repeating: 20, count: 60)
     cpu[38] = 61
     let reading = Hover.reading(index: 38, series: [cpu])
     check(reading == DSChartReading(index: 38, samplesAgo: 21, values: [61]), "ds hover reading of sample 38")
-    check(Hover.readout(reading, interval: 2, unit: .percent) == "\u{2212}0:42 · 61%", "ds hover read-out for the header")
+    check(Hover.readout(reading, interval: 2, unit: .percent) == "\u{2212}42 s · 61%", "ds hover read-out for the header")
     let both = DSChartReading(index: 38, samplesAgo: 21, values: [2.41 * mb, 184 * kb])
-    check(Hover.readout(both, interval: 2, unit: .rate, prefixes: ["↓", "↑"]) == "\u{2212}0:42 · ↓ 2.41 MB/s · ↑ 184 KB/s", "ds hover read-out with two series")
+    check(Hover.readout(both, interval: 2, unit: .rate, prefixes: ["↓", "↑"]) == "\u{2212}42 s · ↓ 2.41 MB/s · ↑ 184 KB/s", "ds hover read-out with two series")
     let one = DSChartReading(index: 38, samplesAgo: 21, values: [2.41 * mb, nil])
-    check(Hover.readout(one, interval: 2, unit: .rate, prefixes: ["↓", "↑"]) == "\u{2212}0:42 · ↓ 2.41 MB/s", "ds hover read-out leaves a gap out")
+    check(Hover.readout(one, interval: 2, unit: .rate, prefixes: ["↓", "↑"]) == "\u{2212}42 s · ↓ 2.41 MB/s", "ds hover read-out leaves a gap out")
     check(Hover.reading(index: 9, series: [[1, 2]]).values == [nil], "ds hover reading outside the window has no value")
     check(Hover.timeText(samplesAgo: 1, interval: .infinity) == "" && Hover.timeText(samplesAgo: 1, interval: .nan) == ""
           && Hover.timeText(samplesAgo: Int.max, interval: 1e300).hasPrefix("\u{2212}"), "ds hover time survives a non-finite or huge interval")
     check(Hover.readout(reading, interval: .infinity, unit: .percent) == "61%", "ds a read-out without a time leaves it out")
     // The header grammar: time as a key, one strong value (the first series), marks as keys.
     check(Hover.readoutItems(both, interval: 2, unit: .rate, prefixes: ["↓", "↑"])
-          == [.note("\u{2212}0:42"), .reading("↓", "2.41 MB/s", strong: true), .reading("↑", "184 KB/s")],
+          == [.note("\u{2212}42 s"), .reading("↓", "2.41 MB/s", strong: true), .reading("↑", "184 KB/s")],
           "ds hover read-out items: time key, strong download, plain upload")
-    check(Hover.readoutItems(reading, interval: 2, unit: .percent) == [.note("\u{2212}0:42"), .reading(nil, "61%", strong: true)],
+    check(Hover.readoutItems(reading, interval: 2, unit: .percent) == [.note("\u{2212}42 s"), .reading(nil, "61%", strong: true)],
           "ds hover read-out items for one series")
     check(Hover.readoutItems(one, interval: 2, unit: .rate, prefixes: ["↓", "↑"]).count == 2, "ds hover read-out items leave a gap out")
     // The hovered position is fixed to the pointer: when a sample arrives, the reading at the

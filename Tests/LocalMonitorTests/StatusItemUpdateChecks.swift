@@ -127,7 +127,8 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
     check(images.symbol("no.such.symbol.local-monitor") == nil && images.lookupCount == 2, "a missing symbol stays missing")
     let plain = images.image(for: batteryIdle)
     let bolt = images.image(for: batteryCharging)
-    check(plain?.name == "battery.75" && bolt?.name == "battery.75", "battery glyph name with and without the bolt")
+    check(plain?.name == BatteryPresentation.pluggedInSymbol && bolt?.name == "battery.75",
+          "plugged in but not charging shows the plug; charging the battery glyph with the bolt")
     check(plain != nil && bolt != nil && plain?.image !== bolt?.image, "charging uses a composed image")
     check(bolt?.image.isTemplate == true && bolt?.image.size == NSSize(width: 32, height: 14), "composed image is a 32x14 template")
     check(images.image(for: batteryCharging)?.image === bolt?.image && images.image(for: batteryIdle)?.image === plain?.image,

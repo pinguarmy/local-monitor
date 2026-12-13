@@ -86,6 +86,20 @@ func runBatteryPresentationChecks(_ check: (Bool, String) -> Void) {
     check(BatteryPresentation.statusItemTitle(absent) == "", "absent has no title")
     check(BatteryPresentation.statusItemTitle(unreadable) == " —", "read failure title stays distinguishable")
     check(BatteryPresentation.statusItemTitle(sample(80)) == " 80%", "present title")
+    // Plugged in and not charging (held at 80 %, or charged): the plug, so it never looks like
+    // running on battery; it resolves through the same fallback, and the level glyph follows it.
+    let plug = BatteryPresentation.pluggedInSymbol
+    check(NSImage(systemSymbolName: plug, accessibilityDescription: nil) != nil, "plugged-in glyph resolves: \(plug)")
+    check(BatteryPresentation.statusItemSymbols(sample(80)) == [plug, "battery.75", "battery.0"]
+            && images.firstAvailable(BatteryPresentation.statusItemSymbols(sample(80)))?.name == plug,
+          "plugged in, not charging: the plug first, then the battery")
+    check(BatteryPresentation.statusItemSymbols(BatterySnapshot(isPresent: true, percentage: 100, powerSource: "AC Power",
+                                                                isCharging: false, isCharged: true)).first == plug,
+          "plugged in and charged: the plug")
+    check(BatteryPresentation.statusItemSymbols(sample(80, charging: true)) == ["battery.75", "battery.0"]
+            && BatteryPresentation.statusItemSymbols(BatterySnapshot(isPresent: true, percentage: 80,
+                                                                     powerSource: "Battery Power")) == ["battery.75", "battery.0"],
+          "charging (with its bolt) and on battery: the battery glyph")
 
     for language in AppLanguage.allCases {
         L10n.language = language
@@ -114,7 +128,7 @@ func runBatteryPresentationChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .english
     check(BatteryPresentation.status(sample(80)) == "Plugged in · not charging", "en AC not charging")
     check(BatteryPresentation.status(sample(80, charging: true)) == "Charging", "en charging")
-    check(BatteryPresentation.status(BatterySnapshot(isPresent: true, isCharged: true)) == "Fully charged", "en full")
+    check(BatteryPresentation.status(BatterySnapshot(isPresent: true, isCharged: true)) == "Charged", "en full")
     check(BatteryPresentation.status(BatterySnapshot(isPresent: true, powerSource: "Battery Power")) == "On battery", "en battery power")
     check(BatteryPresentation.status(BatterySnapshot(isPresent: true)) == "Power source unknown", "en power unknown")
     check(BatteryPresentation.status(absent) == "No internal battery", "en absent")

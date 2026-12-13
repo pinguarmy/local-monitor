@@ -82,17 +82,17 @@ enum MemoryPageModel {
                 meta.append(DSMetaItem(key: L10n.swapKey, values: [.init(text: usedText + " GB", strong: true)]))
             }
         }
-        // The compression ratio leads the activity line: the header line has room for two items.
-        // The compression rate joins it ("compression 2.1×  40/s") rather than standing apart.
+        // The compression ratio leads the activity line, and the rate of compressions follows it
+        // named for what it counts ("compression 2.1× · 40 pages/s") instead of as its own group.
+        let activity = activity ?? memory.activity
         var activityItems: [DSMetaItem] = []
-        var rates = Self.activity(activity ?? memory.activity)
+        var rates = Self.activity(activity)
         if let ratio = memory.compressionRatio, ratio.isFinite, ratio >= 1 {
-            var item = DSMetaItem.reading(L10n.compressionKey, String(format: "%.1f×", ratio))
-            if let index = rates.firstIndex(where: { $0.key == L10n.compressKey }) {
-                item.values += rates[index].values
-                rates.remove(at: index)
+            activityItems.append(.reading(L10n.compressionKey, String(format: "%.1f×", ratio)))
+            if let pages = activity.flatMap({ rateNumber($0.compressionsPerSecond) }) {
+                activityItems.append(.reading(nil, L10n.pagesPerSecond(pages)))
+                rates.removeAll { $0.key == L10n.compressKey }
             }
-            activityItems.append(item)
         }
         activityItems += rates
         return MemoryPage.Header(value: DSFormat.gigabytes(used), sub: sub, meta: meta,
@@ -105,10 +105,7 @@ enum MemoryPageModel {
     /// it is not zero. In Chinese the groups have no key: "换入 0.4/s 换出 1.2/s · 页入 12/s".
     static func activity(_ activity: MemoryActivity?) -> [DSMetaItem] {
         guard let activity else { return [] }
-        func rate(_ value: Double) -> String? {
-            guard value.isFinite, value >= 0.05 else { return nil }
-            return (value >= 10 ? String(format: "%.0f", value) : String(format: "%.1f", value)) + "/s"
-        }
+        func rate(_ value: Double) -> String? { rateNumber(value).map { $0 + "/s" } }
         var items: [DSMetaItem] = []
         let swap = [(L10n.swapInKey, rate(activity.swapInsPerSecond)), (L10n.swapOutKey, rate(activity.swapOutsPerSecond))]
             .compactMap { pair in pair.1.map { pair.0 + " " + $0 } }
@@ -120,6 +117,13 @@ enum MemoryPageModel {
             items.append(DSMetaItem(key: L10n.compressKey, values: [.init(text: compress)]))
         }
         return items
+    }
+
+    /// "0.4", "12", "1,240": an activity rate per second without its unit; nil when it rounds
+    /// to zero.
+    static func rateNumber(_ value: Double) -> String? {
+        guard value.isFinite, value >= 0.05 else { return nil }
+        return value >= 10 ? MonitorFormat.grouped(Int(min(value, 1e15).rounded())) : String(format: "%.1f", value)
     }
 
     /// Whether a process group of the reader is an app ("app:<bundle id>") rather than an
@@ -202,8 +206,8 @@ enum MemoryPageModel {
     ///   real Mac "Other" holds a few hundred groups and outweighs any app several times over,
     ///   which would shrink every app bar to a sliver. A bucket beyond that scale is drawn as
     ///   a broken bar (`DSProcessRow.barOverflows`), never as long as the largest app's.
-    /// - The bucket is "Others" as soon as it holds an executable group, which on a
-    ///   real Mac it always does; "Other apps" only when it holds apps alone.
+    /// - The bucket is "Others" (and so is what VoiceOver reads for it on the attribution
+    ///   bar): on a real Mac it always holds helpers and tools as well as apps.
     static func table(apps: [DSProcessApp], state: DSProcessListState, unreadableCount: Int) -> DSProcessTableContent {
         var content = DSProcessList.content(apps: apps, state: state, unreadableCount: unreadableCount)
         func fraction(_ bytes: Double?, _ scale: Double) -> Double? {
@@ -220,10 +224,7 @@ enum MemoryPageModel {
                 content.other?.barOverflows = (other.memoryBytes ?? 0) > scale
             }
         }
-        if content.other != nil {
-            let listed = Set(content.rows.filter { $0.kind == .app }.map { $0.id })
-            content.other?.name = bucketName(apps.filter { !listed.contains($0.id) })
-        }
+        if content.other != nil { content.other?.name = L10n.otherProcesses }
         return content
     }
 
@@ -265,14 +266,8 @@ enum MemoryPageModel {
         let remainder = sorted.dropFirst(treemapLimit)
         let rest = remainder.compactMap { $0.memoryBytes }.reduce(0, +)
         if rest > 0 {
-            items.append(DSTreemapItem(id: DSProcessList.otherID, name: bucketName(remainder), bytes: rest, isOther: true))
+            items.append(DSTreemapItem(id: DSProcessList.otherID, name: L10n.otherProcesses, bytes: rest, isOther: true))
         }
         return items
-    }
-
-    /// The remainder's name, the same in the table and the map: "Others" as soon as it holds
-    /// an executable group, "Other apps" when it holds apps alone.
-    static func bucketName<Apps: Sequence>(_ remainder: Apps) -> String where Apps.Element == DSProcessApp {
-        remainder.contains { !isApp($0.id) } ? L10n.otherProcesses : DSStrings.otherApps
     }
 }

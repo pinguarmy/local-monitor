@@ -39,7 +39,7 @@ private func runActivityValueChecks(_ check: (Bool, String) -> Void) {
           "activity: a headset may only be playing; the camera makes the block active")
     L10n.language = .simplifiedChinese
     let chinese = ActivityReadings.make(system: fixture.system, capture: capture, now: fixture.now)
-    check(chinese.awakeFor == "25 分钟" && chinese.lastWake == "25 分钟前" && chinese.lastSleep == "1h 25m前",
+    check(chinese.awakeFor == "25 分钟" && chinese.lastWake == "25 分钟前" && chinese.lastSleep == "1时25分前",
           "activity zh: durations and time ago")
     check(chinese.inputIdle == "12 秒" && chinese.thermalPressure == "严重" && chinese.microphone == "使用中或在播放",
           "activity zh: idle, pressure and the headset state")

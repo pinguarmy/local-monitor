@@ -14,6 +14,26 @@ extension DSStrings {
     static var axisNow: String { tr(en: "now", zh: "现在") }
     static var lastTwoMinutes: String { tr(en: "last 2 minutes", zh: "最近 2 分钟") }
 
+    /// How long ago a chart sample was taken, in words: "−42 s", "−4 min 10 s", "−3 h 5 min"
+    /// ("−42 秒", "−4 分 10 秒", "−3 小时 5 分"); "now" for the newest moment.
+    static func ago(seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        let (hours, minutes, rest) = (seconds / 3600, seconds % 3600 / 60, seconds % 60)
+        let span: String
+        if hours > 0 {
+            span = minutes == 0 ? tr(en: "\(hours) h", zh: "\(hours) 小时")
+                : tr(en: "\(hours) h \(minutes) min", zh: "\(hours) 小时 \(minutes) 分")
+        } else if minutes > 0 {
+            span = rest == 0 ? tr(en: "\(minutes) min", zh: "\(minutes) 分")
+                : tr(en: "\(minutes) min \(rest) s", zh: "\(minutes) 分 \(rest) 秒")
+        } else if rest > 0 {
+            span = tr(en: "\(rest) s", zh: "\(rest) 秒")
+        } else {
+            return axisNow
+        }
+        return minus + span
+    }
+
     // MARK: Series sentences
 
     static var noReadingsYet: String { tr(en: "no readings yet", zh: "尚无读数") }
@@ -61,7 +81,8 @@ extension DSStrings {
 
     // MARK: Power flow
 
-    static var powerFlow: String { tr(en: "Power flow", zh: "功率流向") }
+    /// The same words as the section header above the schematic (`L10n.powerFlowSection`).
+    static var powerFlow: String { tr(en: "Power flow", zh: "电源流向") }
     static var nodeAdapter: String { tr(en: "Adapter", zh: "适配器") }
     static var nodeSystem: String { tr(en: "System", zh: "系统") }
     static var nodeBattery: String { tr(en: "Battery", zh: "电池") }

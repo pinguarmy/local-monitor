@@ -99,8 +99,8 @@ extension L10n {
         case .other: return tr(en: "USB device", zh: "USB 设备")
         }
     }
-    /// The key before a device's bus current ("bus 100 / 900 mA").
-    static var busCurrentKey: String { tr(en: "bus", zh: "总线") }
+    /// The key before a device's bus current ("bus 100 / 900 mA", "用电 100 / 900 mA").
+    static var busCurrentKey: String { tr(en: "bus", zh: "用电") }
     /// The key before a port's current limit when the draw is not published ("max 900 mA").
     static var busLimitKey: String { tr(en: "max", zh: "上限") }
 
@@ -142,6 +142,7 @@ extension L10n {
     // MARK: Controllers
 
     static var gameControllerKind: String { tr(en: "Game controller", zh: "游戏手柄") }
-    static var controllerCharging: String { tr(en: "charging", zh: "充电中") }
-    static var controllerFull: String { tr(en: "full", zh: "已充满") }
+    /// The words of the Mac and of iPhone and iPad (`L10n.batteryCharging`, `chargingState`).
+    static var controllerCharging: String { tr(en: "Charging", zh: "正在充电") }
+    static var controllerFull: String { tr(en: "Charged", zh: "已充满") }
 }

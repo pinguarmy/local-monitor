@@ -312,13 +312,13 @@ enum DSChartHover {
         return DSChartReading(index: found.index, samplesAgo: found.samplesAgo, values: found.values, slot: slot)
     }
 
-    /// "−0:42": how long before now a sample was taken. `interval` is seconds per sample;
-    /// an interval that is not finite gives "" (no time is shown).
+    /// "−42 s", "−4 min 10 s": how long before now a sample was taken, in words
+    /// (`DSStrings.ago`), so it never reads as a time of day. `interval` is seconds per
+    /// sample; an interval that is not finite gives "" (no time is shown).
     static func timeText(samplesAgo: Int, interval: Double) -> String {
         guard interval.isFinite else { return "" }
         let total = min(1e12, Double(max(0, samplesAgo)) * max(0, interval))
-        let seconds = Int(total.rounded())
-        return "\(DSStrings.minus)\(seconds / 60):" + String(format: "%02ld", seconds % 60)
+        return DSStrings.ago(seconds: Int(total.rounded()))
     }
 
     /// The read-out as items of the header's meta line, in its grammar: the time offset as a
@@ -337,7 +337,7 @@ enum DSChartHover {
         return items
     }
 
-    /// "−0:42 · 61%": what a section header shows while the pointer is on a chart. A series
+    /// "−42 s · 61%": what a section header shows while the pointer is on a chart. A series
     /// with a gap at that sample is left out; with `prefixes` each value gets its mark
     /// ("↓ 2.41 MB/s · ↑ 184 KB/s").
     static func readout(_ reading: DSChartReading, interval: Double, unit: DSSeriesUnit, prefixes: [String] = []) -> String {

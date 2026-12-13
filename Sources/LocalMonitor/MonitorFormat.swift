@@ -1,8 +1,9 @@
 import Foundation
 
 /// Number formatting of the page models, on top of `DSFormat` (which formats what the
-/// components draw). Digits and units read the same in both languages; a value that is not a
-/// finite number has no text, so the caller leaves its element out.
+/// components draw). Digits and units read the same in both languages, except the units of a
+/// duration, which are words (`L10n`); a value that is not a finite number has no text, so the
+/// caller leaves its element out.
 enum MonitorFormat {
     static func integerPercent(_ value: Int) -> String {
         "\(value)%"
@@ -63,11 +64,11 @@ enum MonitorFormat {
     }
 
     /// Volume sizes in decimal gigabytes (10^9 bytes), the unit Finder and `df -H` use:
-    /// "245", "9.5". The used part counts what `df` counts, so it can read a little above
-    /// Finder's, which also subtracts purgeable space.
+    /// "245", "9.5", "2,000". The used part counts what `df` counts, so it can read a little
+    /// above Finder's, which also subtracts purgeable space.
     static func diskGigabytes(_ bytes: UInt64) -> String {
         let value = Double(bytes) / 1_000_000_000
-        return value >= 99.5 ? String(format: "%.0f", value) : String(format: "%.1f", value)
+        return value >= 99.5 ? grouped(Int(value.rounded())) : String(format: "%.1f", value)
     }
 
     /// "1.21 GB": a byte count with its unit (three significant digits from gigabytes up).
@@ -100,13 +101,18 @@ enum MonitorFormat {
         FormatterCache.shared.shortTime(date)
     }
 
-    /// "0:48": hours and minutes of a duration in minutes; nil when there is none.
-    static func hoursMinutes(_ minutes: Int) -> String? {
+    /// "48 min", "12 h 34 min", "2 h" ("48 分钟", "12 小时 34 分钟"): a duration in minutes, in
+    /// words, so it never reads as a time of day; nil when there is none.
+    static func duration(minutes: Int) -> String? {
         guard minutes > 0 else { return nil }
-        return String(format: "%d:%02d", minutes / 60, minutes % 60)
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours == 0 { return L10n.windowMinutes(rest) }
+        return rest == 0 ? L10n.windowHours(hours) : L10n.windowHours(hours) + " " + L10n.windowMinutes(rest)
     }
 
-    /// Uptime as tile parts: "3" "d " "04" "h " "12" "m" (days only when there are any).
+    /// Uptime as tile parts: "3" "d " "04" "h " "12" "m", in Chinese "3" "天" "04" "时" "12" "分"
+    /// (days only when there are any; see `L10n.uptimeShowsMinutes` for the minutes).
     static func uptimeParts(_ seconds: Double) -> [DSReadingPart]? {
         guard seconds.isFinite, seconds >= 0, let total = Int(exactly: seconds.rounded(.towardZero)) else { return nil }
         let days = total / 86400
@@ -114,13 +120,14 @@ enum MonitorFormat {
         let minutes = (total % 3600) / 60
         var parts: [DSReadingPart] = []
         if days > 0 {
-            parts += [DSReadingPart(text: "\(days)"), DSReadingPart(text: "d ", isUnit: true),
+            parts += [DSReadingPart(text: "\(days)"), DSReadingPart(text: L10n.uptimeDays, isUnit: true),
                       DSReadingPart(text: String(format: "%02d", hours))]
         } else {
             parts.append(DSReadingPart(text: "\(hours)"))
         }
-        parts += [DSReadingPart(text: "h ", isUnit: true), DSReadingPart(text: String(format: "%02d", minutes)),
-                  DSReadingPart(text: "m", isUnit: true)]
+        parts.append(DSReadingPart(text: L10n.uptimeHours, isUnit: true))
+        guard L10n.uptimeShowsMinutes(days: days) else { return parts }
+        parts += [DSReadingPart(text: String(format: "%02d", minutes)), DSReadingPart(text: L10n.uptimeMinutes, isUnit: true)]
         return parts
     }
 

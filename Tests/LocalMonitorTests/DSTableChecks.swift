@@ -154,11 +154,11 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
     check(tenRows.rows.count == 8, "ds eight apps are listed before the bucket")
     if let other = tenRows.other {
         check(other.kind == .other && other.id == List.otherID && other.toggleID == List.otherID, "ds bucket row toggles the bucket")
-        check(other.name == "Other apps" && other.detail == "· 2 more", "ds bucket row counts the apps in it")
+        check(other.name == "Others" && other.detail == "· 2 more", "ds bucket row counts the apps in it")
         check(near(other.memoryBytes, 30 * megabyte) && near(other.cpuPercent, 1.0) && other.processCount == 2,
               "ds bucket sums what was read")
         check(near(other.barFraction, 0.3) && other.isExpandable && !other.isExpanded && other.rank == nil, "ds bucket bar shares the scale")
-        check(other.spoken == "Other apps · 2 more, 30 MB, 2 processes, 1.0 percent CPU, collapsed", "ds bucket row is spoken")
+        check(other.spoken == "Others · 2 more, 30 MB, 2 processes, 1.0 percent CPU, collapsed", "ds bucket row is spoken")
     } else {
         check(false, "ds ten apps have a bucket")
     }
@@ -273,7 +273,7 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .simplifiedChinese
     let chromeZH = List.content(apps: grouped, state: DSProcessListState()).rows[0]
     check(chromeZH.spoken == "Google Chrome，0.98 GB，18 个进程，CPU 38.6%，已折叠", "ds app row is spoken in Chinese")
-    check(List.content(apps: ten, state: DSProcessListState()).other?.detail == "· 另外 2 个", "ds bucket detail in Chinese")
+    check(List.content(apps: ten, state: DSProcessListState()).other?.detail == "· 还有 2 个", "ds bucket detail in Chinese")
     check(List.footnote(unreadableCount: 328) == "占用量包含已压缩和已换出的内存，因此各应用之和可能超过已用内存。有 328 个系统进程属于其他账户，无法读取。",
           "ds footnote in Chinese joins without a space")
     check(DSProcessHeaderRow.spokenState(.cpu, sort: cpuUp) == "已排序，从小到大", "ds header state in Chinese")

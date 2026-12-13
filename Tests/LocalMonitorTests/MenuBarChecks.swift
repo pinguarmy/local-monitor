@@ -160,7 +160,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.statusItemCPUAccessibilityValue(percentage: "23%") == "CPU 使用率 23%", "zh cpu a11y")
     check(L10n.statusItemMemoryToolTip(percentage: "60%") == "本机监控 · 内存已用 60%", "zh memory tooltip")
     check(L10n.statusItemMemoryAccessibilityValue(percentage: nil) == "内存已用，测量中", "zh memory a11y pending")
-    check(MenuBarMetric.allCases.map { $0.label } == ["电池", "CPU 使用率", "CPU 曲线", "CPU 各核心", "内存使用",
+    check(MenuBarMetric.allCases.map { $0.label } == ["电池", "CPU 使用率", "CPU 曲线", "CPU 各核心", "内存使用率",
                                                        "CPU 与内存", "网络速率", "仅图标"], "zh menu labels")
     check(L10n.statusItemCPUMemory(cpu: "23%", memory: "71%") == "CPU 23%，内存 71%", "zh cpu and memory text")
     check(L10n.menuBarShows == "菜单栏显示", "zh menu title")
@@ -276,7 +276,7 @@ private func runMenuBarVariantChecks(_ check: (Bool, String) -> Void) {
     check(dualContent.toolTip == "CPU 23%, memory 71%" && dualContent.accessibilityValue == dualContent.toolTip,
           "cpu and memory tooltip")
     let networkContent = StatusItemPresentation.content(metric: .network, battery: absent, reading: network)
-    check(networkContent.toolTip == "Upload 184 KB/s, download 2.4 MB/s", "network tooltip")
+    check(networkContent.toolTip == "Download 2.4 MB/s, upload 184 KB/s", "network tooltip: download first, as the icon")
     check(StatusItemPresentation.changes(from: dualContent,
                                          to: StatusItemPresentation.content(metric: .cpuMemory, battery: absent, reading: dualB)).isEmpty,
           "an unchanged quantised reading touches nothing")

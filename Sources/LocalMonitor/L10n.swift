@@ -114,10 +114,10 @@ enum L10n {
         return tr(en: "CPU \(cpu ?? measuring), memory \(memory ?? measuring)",
                   zh: "CPU \(cpu ?? measuring)，内存 \(memory ?? measuring)")
     }
-    /// Network style: "Upload 184 KB/s, download 2.4 MB/s".
+    /// Network style: "Download 2.4 MB/s, upload 184 KB/s", in the order of the icon's rows.
     static func statusItemNetwork(upload: String?, download: String?) -> String {
         guard let upload, let download else { return tr(en: "Network rates, measuring", zh: "网络速率，测量中") }
-        return tr(en: "Upload \(upload)B/s, download \(download)B/s", zh: "上传 \(upload)B/s，下载 \(download)B/s")
+        return tr(en: "Download \(download)B/s, upload \(upload)B/s", zh: "下载 \(download)B/s，上传 \(upload)B/s")
     }
 
     // MARK: Menu bar choice ("more" menu)
@@ -129,7 +129,7 @@ enum L10n {
         case .cpu: return tr(en: "CPU Usage", zh: "CPU 使用率")
         case .cpuGraph: return tr(en: "CPU Graph", zh: "CPU 曲线")
         case .cores: return tr(en: "CPU Cores", zh: "CPU 各核心")
-        case .memory: return tr(en: "Memory Usage", zh: "内存使用")
+        case .memory: return tr(en: "Memory Usage", zh: "内存使用率")
         case .cpuMemory: return tr(en: "CPU and Memory", zh: "CPU 与内存")
         case .network: return tr(en: "Network Rates", zh: "网络速率")
         case .iconOnly: return tr(en: "Icon Only", zh: "仅图标")
@@ -139,9 +139,8 @@ enum L10n {
     // MARK: System tab
 
     static var sampling: String { tr(en: "Sampling…", zh: "采样中…") }
-    static var systemNotSampled: String {
-        tr(en: "Not sampled yet. Sampling starts when the panel opens.", zh: "尚未采样。打开面板后开始采集。")
-    }
+    /// Before the first sample: the panel that shows this is open, so the first read is on its way.
+    static var systemNotSampled: String { reading }
     static var cpuSection: String { "CPU" }
     static var memorySection: String { tr(en: "Memory", zh: "内存") }
     static var networkSection: String { tr(en: "Network", zh: "网络") }
@@ -154,7 +153,7 @@ enum L10n {
     /// "load 1·5·15 m" for the windows that were read.
     static func loadKey(windows: [String]) -> String {
         let list = windows.joined(separator: "·")
-        return tr(en: "load \(list) m", zh: "负载 \(list) 分")
+        return tr(en: "load \(list) m", zh: "负载 \(list) 分钟")
     }
     static var pressureKey: String { tr(en: "pressure", zh: "压力") }
     static func memoryPressureLevel(_ pressure: MemoryPressure) -> String {
@@ -172,7 +171,8 @@ enum L10n {
         case .other: return tr(en: "Other", zh: "其他")
         }
     }
-    static var totalKey: String { tr(en: "total", zh: "累计") }
+    /// Before the bytes an interface moved since the Mac started: "since boot ↓ 1.84 GB".
+    static var totalKey: String { tr(en: "since boot", zh: "开机以来") }
     static var channelKey: String { tr(en: "ch", zh: "信道") }
     static func gpuCores(_ count: Int) -> String { tr(en: "\(count)-core GPU", zh: "\(count) 核 GPU") }
     static var rootVolume: String { tr(en: "Startup disk", zh: "启动磁盘") }
@@ -182,8 +182,16 @@ enum L10n {
     static var socTemperatureTile: String { tr(en: "SoC", zh: "芯片") }
     static var ssdTemperatureTile: String { "SSD" }
     static var socAndSSDTile: String { tr(en: "SoC · SSD", zh: "芯片 · SSD") }
-    static var lowPowerTile: String { tr(en: "Low Power", zh: "低功耗") }
+    /// Low Power Mode, as macOS names it in Chinese; the English tile has room for two words only.
+    static var lowPowerTile: String { tr(en: "Low Power", zh: "低电量模式") }
     static var uptimeTile: String { tr(en: "Uptime", zh: "运行时间") }
+    /// The units of an uptime reading: "5d 02h 47m", "5天02时47分". A Chinese unit is as wide as
+    /// two digits, so the Chinese reading has no spaces, and from ten days on no minutes:
+    /// otherwise it would not fit the last of four tiles (84 pt).
+    static var uptimeDays: String { tr(en: "d ", zh: "天") }
+    static var uptimeHours: String { tr(en: "h ", zh: "时") }
+    static var uptimeMinutes: String { tr(en: "m", zh: "分") }
+    static func uptimeShowsMinutes(days: Int) -> Bool { language == .english || days < 10 }
     static func thermalLevel(_ state: ThermalState) -> String {
         switch state {
         case .nominal: return tr(en: "Nominal", zh: "正常")
@@ -210,6 +218,8 @@ enum L10n {
     /// own keys already say it ("换入 0.4/s 换出 1.2/s"), so the group has none.
     static func activityGroupKey(_ key: String) -> String? { language == .english ? key : nil }
     static var compressKey: String { tr(en: "compress", zh: "压缩") }
+    /// The rate of compressions after the ratio: "compression 2.1× · 40 pages/s".
+    static func pagesPerSecond(_ count: String) -> String { tr(en: "\(count) pages/s", zh: "\(count) 页/秒") }
     static func gpuMemoryInUse(_ amount: String) -> String { tr(en: "\(amount) in use", zh: "已用 \(amount)") }
     static var compressionKey: String { tr(en: "compression", zh: "压缩比") }
     static var pagesKey: String { tr(en: "pages", zh: "分页") }
@@ -220,9 +230,9 @@ enum L10n {
     static var byKindSection: String { tr(en: "By kind", zh: "按类型") }
     static var byKindNote: String { tr(en: "GB · what the kernel says", zh: "GB · 内核统计") }
     static var byAppSection: String { tr(en: "By app", zh: "按应用") }
-    /// The table's bucket when it holds helpers, daemons or command-line tools, not only apps.
-    /// The bucket row of apps and processes together. Short in English: the row adds
-    /// "· 370 more" and the name column is about 190 pt next to the number columns.
+    /// The bucket row of apps and processes together (helpers, daemons, command-line tools), in
+    /// the table and the map; `DSStrings.otherApps` says the same. Short in English: the row
+    /// adds "· 370 more" and the name column is about 190 pt next to the number columns.
     static var otherProcesses: String { tr(en: "Others", zh: "其他进程") }
     static var footprintKey: String { tr(en: "footprint", zh: "占用合计") }
     static var copyName: String { tr(en: "Copy Name", zh: "拷贝名称") }
@@ -236,9 +246,11 @@ enum L10n {
     static var powerFlowSection: String { tr(en: "Power flow", zh: "电源流向") }
     static var batteryPowerSection: String { tr(en: "Battery power", zh: "电池功率") }
     static var healthSection: String { tr(en: "Health", zh: "健康") }
-    static var electricalSection: String { tr(en: "Electrical", zh: "电气") }
-    static func toFull(_ time: String) -> String { tr(en: "\(time) to full", zh: "\(time) 后充满") }
-    static func timeLeft(_ time: String) -> String { tr(en: "\(time) left", zh: "剩余 \(time)") }
+    static var electricalSection: String { tr(en: "Electrical", zh: "电气参数") }
+    /// "48 min to full", "48 分钟后充满"; the time comes from `MonitorFormat.duration(minutes:)`.
+    static func toFull(_ time: String) -> String { tr(en: "\(time) to full", zh: "\(time)后充满") }
+    /// "12 h 34 min left", "还剩 12 小时 34 分钟".
+    static func timeLeft(_ time: String) -> String { tr(en: "\(time) left", zh: "还剩 \(time)") }
     static func windowMinutes(_ minutes: Int) -> String { tr(en: "\(minutes) min", zh: "\(minutes) 分钟") }
     static func windowHours(_ hours: Int) -> String { tr(en: "\(hours) h", zh: "\(hours) 小时") }
     static func timeAgo(_ window: String) -> String { "\(DSStrings.minus)\(window)" }
@@ -261,16 +273,19 @@ enum L10n {
 
     static var batteryReadFailed: String { tr(en: "Couldn't read battery data", zh: "电池数据读取失败") }
     static var batteryAbsent: String { tr(en: "No internal battery", zh: "未检测到内置电池") }
+    /// One charging vocabulary for the Mac, iPhone and iPad, and controllers: Charging,
+    /// Not charging, Charged (`chargingState`, `controllerCharging`, `controllerFull`).
     static var batteryCharging: String { tr(en: "Charging", zh: "正在充电") }
-    static var batteryCharged: String { tr(en: "Fully charged", zh: "已充满") }
+    static var batteryCharged: String { tr(en: "Charged", zh: "已充满") }
     static var batteryPluggedInNotCharging: String { tr(en: "Plugged in · not charging", zh: "已接电 · 未充电") }
     static var batteryPluggedInDischarging: String { tr(en: "Plugged in · discharging", zh: "已接电 · 正在放电") }
     static var batteryPluggedInUnknown: String { tr(en: "Plugged in", zh: "已接电") }
     static var batteryOnBattery: String { tr(en: "On battery", zh: "使用电池") }
     static var batteryPowerUnknown: String { tr(en: "Power source unknown", zh: "电源状态未知") }
-    static var batteryAbsentTitle: String { tr(en: "No Internal Battery", zh: "未检测到内置电池") }
-    static var batteryAbsentMessage: String { tr(en: "This Mac has no internal battery.", zh: "这台 Mac 没有内置电池。") }
-    static var batteryUnknownTitle: String { tr(en: "Couldn't Read Battery Data", zh: "电池数据读取失败") }
+    /// Statement titles are sentences, like every other statement of the panel. The title of
+    /// a Mac without a battery says it all; it has no second line.
+    static var batteryAbsentTitle: String { batteryAbsent }
+    static var batteryUnknownTitle: String { batteryReadFailed }
     static var batteryUnknownMessage: String { tr(en: "Press ⌘R to try again.", zh: "请按 ⌘R 重试。") }
     static var batteryPartialReadWarning: String {
         tr(en: "Some battery data couldn't be read. Try ⌘R. Missing values are hidden, never shown as zero.",
@@ -299,9 +314,8 @@ enum L10n {
     static var usbDevicesSection: String { tr(en: "USB devices", zh: "USB 设备") }
     static var bluetoothSection: String { tr(en: "Bluetooth", zh: "蓝牙") }
     static var reading: String { tr(en: "Reading…", zh: "读取中…") }
-    static var devicesNotRead: String {
-        tr(en: "Not read yet. Devices are read only while this tab is shown.", zh: "尚未读取。仅在查看设备页时读取。")
-    }
+    /// Before the first read: the tab that shows this is open, so the read is on its way.
+    static var devicesNotRead: String { reading }
     static var deviceNote: String {
         tr(en: "Read-only. iPhone and iPad values come from the device’s own gauge over USB or Wi-Fi, through a pairing you already made; the rest comes from macOS. Missing readings are hidden, not estimated.",
            zh: "只读。iPhone 与 iPad 的数值来自设备自身的电量计，经 USB 或 Wi-Fi、通过你已建立的配对读取；其余来自 macOS。缺失的读数会被隐藏，不做估算。")
@@ -378,13 +392,15 @@ enum L10n {
     }
     static func chargingState(_ state: DeviceChargingState) -> String {
         switch state {
-        case .charging: return tr(en: "Charging", zh: "充电中")
-        case .full: return tr(en: "Full", zh: "已充满")
-        case .notCharging: return tr(en: "Not charging", zh: "未在充电")
+        case .charging: return tr(en: "Charging", zh: "正在充电")
+        case .full: return tr(en: "Charged", zh: "已充满")
+        case .notCharging: return tr(en: "Not charging", zh: "未充电")
         }
     }
     static var externalPowerShort: String { tr(en: "external power", zh: "外接电源") }
-    static var ofDesignTile: String { tr(en: "Of design", zh: "设计占比") }
+    /// Full charge over design capacity: the Mac's "容量比" in Chinese. The English label stays
+    /// short: "Capacity ratio" is wider than the fourth tile of a device card.
+    static var ofDesignTile: String { tr(en: "Of design", zh: "容量比") }
     static func lastRead(_ time: String) -> String { tr(en: "last read \(time)", zh: "最后读取 \(time)") }
     static var notRefreshed: String { tr(en: "not refreshed", zh: "未能刷新") }
     /// An accessory's kind as the accessory reader reports it; never a user-given name.

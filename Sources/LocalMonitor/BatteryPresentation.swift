@@ -52,12 +52,21 @@ enum BatteryPresentation {
     /// returns nil for names the running macOS does not know, so callers try each in turn.
     static let noBatterySymbols = ["gauge.medium", "gauge", "chart.bar", "display"]
 
+    /// The glyph of a Mac on its adapter that is not charging (held at a limit, or charged): a
+    /// plug, which says external power without the bolt of charging. SF Symbols has no battery
+    /// with a plug; "powerplug" exists from macOS 12.
+    static let pluggedInSymbol = "powerplug"
+
     /// Status item glyph candidates in fallback order. A read failure (`.unknown`) keeps a
-    /// battery glyph so it stays distinguishable from a Mac that has no battery.
+    /// battery glyph so it stays distinguishable from a Mac that has no battery. Plugged in and
+    /// not charging, the plug comes first, so it does not look like running on battery.
     static func statusItemSymbols(_ snapshot: BatterySnapshot) -> [String] {
         switch snapshot.availability {
         case .absent: return noBatterySymbols
-        case .present, .unknown: return [symbol(snapshot), "battery.0"]
+        case .unknown: return [symbol(snapshot), "battery.0"]
+        case .present:
+            let plugged = snapshot.powerSource == "AC Power" && snapshot.isCharging != true
+            return (plugged ? [pluggedInSymbol] : []) + [symbol(snapshot), "battery.0"]
         }
     }
 

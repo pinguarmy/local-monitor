@@ -182,11 +182,13 @@ private func runChartRangeChecks(_ check: (Bool, String) -> Void) {
             && containsCJK(L10n.historyPanelOnly) && containsCJK(L10n.lastHour), "zh recorder strings")
     check(zip(english.dropFirst(), chinese.dropFirst()).allSatisfy { $0 != $1 }
             && ChartRange.oneDay.axis.labels.first == "\u{2212}24 小时", "every range is translated")
+    check(ChartRange.allCases.map { $0.label } == ["2 分钟", "10 分钟", "1 小时", "24 小时"],
+          "zh segment labels space number and unit like the axis")
     L10n.language = .english
 
     // Hover times: the sample's age on the fine ranges, the bucket's time of day on the others.
     let times = [0.0, 2, 4].map { Date(timeIntervalSince1970: $0) }
-    check(ChartTime.timeText(samplesAgo: 1, times: times, range: .tenMinutes) == "\u{2212}0:02", "a fine sample's age")
+    check(ChartTime.timeText(samplesAgo: 1, times: times, range: .tenMinutes) == "\u{2212}2 s", "a fine sample's age")
     let bucket = Date(timeIntervalSinceReferenceDate: 600_000)
     let buckets = [bucket, bucket.addingTimeInterval(60)]
     check(ChartTime.timeText(samplesAgo: 1, times: buckets, range: .oneDay) == MonitorFormat.shortClock(bucket)

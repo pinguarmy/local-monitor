@@ -181,7 +181,7 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(twelve[8].key == "9" && twelve[9].key == "10" && twelve[11].key == "12", "ds two-digit keys when there is room")
     let narrow = DSAttribution.segments(apps: Array(repeating: 10, count: 30), other: nil, width: 388)
     check(narrow[0].key == "1" && narrow[9].key == nil, "ds a two-digit key needs a wider segment")
-    check(DSAttribution.spoken(apps: [75, 15], other: 10) == "1 75 percent, 2 15 percent, Other apps 10 percent",
+    check(DSAttribution.spoken(apps: [75, 15], other: 10) == "1 75 percent, 2 15 percent, Others 10 percent",
           "ds attribution sentence: \(DSAttribution.spoken(apps: [75, 15], other: 10))")
 
     // Fine bars.

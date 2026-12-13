@@ -99,7 +99,7 @@ private func runChartTimeChecks(_ check: (Bool, String) -> Void) {
             && ChartTime.age(samplesAgo: -1, times: times) == nil, "a sample's age comes from its timestamp")
     let reading = DSChartReading(index: 1, samplesAgo: 3, values: [12], slot: 57)
     let items = ChartTime.readoutItems(reading, times: times, unit: .percent)
-    check(items.first == .note("\(DSStrings.minus)60:02") && items.count == 2,
+    check(items.first == .note("\(DSStrings.minus)1 h") && items.count == 2,
           "the read-out says an hour ago for a sample before the gap, not 3 × 2 s")
     check(ChartTime.readoutItems(reading, times: [], unit: .percent).count == 1, "without timestamps no time is shown")
 
@@ -151,8 +151,9 @@ private func runMemoryTableChecks(_ check: (Bool, String) -> Void) {
     let onlyApps = (0..<10).map { index in
         DSProcessApp(id: "app:only.\(index)", name: "Only \(index)", processCount: 1, memoryBytes: Double(100 - index) * Double(mib))
     }
-    check(MemoryPageModel.table(apps: onlyApps, state: DSProcessListState(), unreadableCount: 0).other?.name == DSStrings.otherApps,
-          "a bucket of apps alone stays Other apps")
+    check(MemoryPageModel.table(apps: onlyApps, state: DSProcessListState(), unreadableCount: 0).other?.name == L10n.otherProcesses
+            && DSStrings.otherApps == L10n.otherProcesses,
+          "a bucket of apps alone is Others too, as VoiceOver reads it on the attribution bar")
     check(MemoryPageModel.displayName("com.apple.CoreServices.UIAgent", isApp: false) == "CoreServices.UIAgent"
             && MemoryPageModel.displayName("com.apple.Safari", isApp: true) == "com.apple.Safari"
             && MemoryPageModel.displayName("com.apple.", isApp: false) == "com.apple.",

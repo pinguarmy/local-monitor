@@ -135,9 +135,18 @@ private func runPageCopyFixChecks(_ check: (Bool, String) -> Void) {
                                compressionsPerSecond: 0, decompressionsPerSecond: 0, intervalSeconds: 2)
     check(MemoryPageModel.activity(still).map { $0.key } == ["pages"], "no compression item when nothing is compressed")
     let header = MemoryPageModel.make(snapshot: PreviewFixtures.system, history: PreviewFixtures.history, processes: nil).header
-    check(header?.activity.first?.key == L10n.compressionKey && header?.activity.first?.values.last?.text == "40/s"
+    check(header?.activity.first == .reading(L10n.compressionKey, "2.3×") && header?.activity.dropFirst().first == .reading(nil, "40 pages/s")
             && header?.activity.contains { $0.key == L10n.compressKey } == false,
-          "the compression rate joins the ratio item (compression 2.1×  40/s)")
+          "the compression rate follows the ratio, named for what it counts (compression 2.3× · 40 pages/s)")
+    let busy = MemoryActivity(pageInsPerSecond: 1_240, pageOutsPerSecond: 0, swapInsPerSecond: 0, swapOutsPerSecond: 0,
+                              compressionsPerSecond: 12_480, decompressionsPerSecond: 0, intervalSeconds: 2)
+    check(MemoryPageModel.activity(busy).map { $0.values.map { $0.text } } == [["in 1,240/s"], ["12,480/s"]]
+            && MemoryPageModel.rateNumber(12_480) == "12,480" && MemoryPageModel.rateNumber(0.04) == nil,
+          "activity rates group thousands")
+    L10n.language = .simplifiedChinese
+    let chineseHeader = MemoryPageModel.make(snapshot: PreviewFixtures.system, history: PreviewFixtures.history, processes: nil).header
+    check(chineseHeader?.activity.dropFirst().first == .reading(nil, "40 页/秒"), "zh: the compression rate in pages per second")
+    L10n.language = .english
 
     // GPU caption: the memory in use is named only when the driver reports it.
     let history = SystemHistory()

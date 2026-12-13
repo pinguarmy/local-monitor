@@ -35,7 +35,8 @@ struct PowerPage: Equatable {
 
     struct Statement: Equatable {
         var title: String
-        var message: String
+        /// A second line only when it adds something to the title.
+        var message: String?
     }
 
     /// Set when there is nothing but a statement to show (no battery, or a failed read).
@@ -57,7 +58,7 @@ enum PowerPageModel {
         let systemWatts = systemPower?.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         switch battery.availability {
         case .absent:
-            page.statement = PowerPage.Statement(title: L10n.batteryAbsentTitle, message: L10n.batteryAbsentMessage)
+            page.statement = PowerPage.Statement(title: L10n.batteryAbsentTitle, message: nil)
             page.flow = flow(adapter: battery.adapterWatts.map(Double.init), system: systemWatts, battery: nil,
                              onBattery: false, updatedAt: systemPower?.updatedAt)
             return page
@@ -75,10 +76,10 @@ enum PowerPageModel {
             var meta: [DSMetaItem] = [battery.isCharging == true
                 ? .symbolReading("bolt.fill", status, strong: true)
                 : DSMetaItem(values: [.init(text: status, strong: true)])]
-            if battery.isCharging == true, let minutes = battery.timeToFullChargeMinutes.flatMap(MonitorFormat.hoursMinutes) {
-                meta.append(.reading(nil, L10n.toFull(minutes)))
-            } else if onBattery, let minutes = battery.timeToEmptyMinutes.flatMap(MonitorFormat.hoursMinutes) {
-                meta.append(.reading(nil, L10n.timeLeft(minutes)))
+            if battery.isCharging == true, let time = battery.timeToFullChargeMinutes.flatMap(MonitorFormat.duration(minutes:)) {
+                meta.append(.reading(nil, L10n.toFull(time)))
+            } else if onBattery, let time = battery.timeToEmptyMinutes.flatMap(MonitorFormat.duration(minutes:)) {
+                meta.append(.reading(nil, L10n.timeLeft(time)))
             }
             page.charge = PowerPage.Charge(percent: clamped, tone: DSTone.charge(percent: Double(clamped)), meta: meta,
                                            isCharging: battery.isCharging == true)

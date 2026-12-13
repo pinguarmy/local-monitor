@@ -165,7 +165,7 @@ private func runPeripheralPageChecks(_ check: (Bool, String) -> Void) {
         }
         check(leaks.isEmpty, "hidden names leave no name in any row or copy (\(tag)): \(leaks)")
         let titles: [String] = hidden.devices.map { $0.title }
-        let modelTitles: [String] = ["iPhone 15 Pro", L10n.deviceKind(.iPad)]
+        let modelTitles: [String] = ["iPhone 15 Pro", "iPad Air (5th generation)"]
         check(titles == modelTitles, "hidden names: the iPhone and iPad by model or kind (\(tag)): \(titles)")
         check(hidden.peripheralRowCount == page.peripheralRowCount, "hiding names hides no row (\(tag))")
         let hiddenDisplays: [String] = hidden.displays.map { $0.name }

@@ -160,7 +160,7 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
 
         // No battery: a statement, and the power flow only when there is something to draw.
         let desktop = make(absent)
-        check(desktop.statement == PowerPage.Statement(title: L10n.batteryAbsentTitle, message: L10n.batteryAbsentMessage)
+        check(desktop.statement == PowerPage.Statement(title: L10n.batteryAbsentTitle, message: nil)
                 && desktop.charge == nil && desktop.flow == nil && desktop.health == nil && desktop.electrical.isEmpty,
               "absent battery: statement only (\(tag))")
         let desktopFlow = make(absent, system: SystemPowerReading(systemWatts: 21, updatedAt: Date())).flow
@@ -169,14 +169,16 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
         let unknown = make(unreadable)
         check(unknown.statement?.title == L10n.batteryUnknownTitle && unknown.flow == nil && unknown.notes.isEmpty,
               "unreadable battery: its own statement (\(tag))")
-        check(L10n.batteryAbsentMessage != L10n.batteryUnknownMessage, "absent and unknown explain differently (\(tag))")
+        check(unknown.statement?.message == L10n.batteryUnknownMessage && desktop.statement?.message == nil,
+              "a failed read says what to do; no battery needs no second line (\(tag))")
 
         // Discharging.
         let onBattery = make(discharging)
         check(onBattery.statement == nil && onBattery.charge?.percent == 64 && onBattery.charge?.isCharging == false,
               "charge section (\(tag))")
         check(onBattery.charge?.meta == [DSMetaItem(values: [.init(text: L10n.batteryOnBattery, strong: true)]),
-                                         .reading(nil, L10n.timeLeft("1:25"))], "time left while discharging (\(tag))")
+                                         .reading(nil, language == .english ? "1 h 25 min left" : "还剩 1 小时 25 分钟")],
+              "time left while discharging, in words (\(tag))")
         check(onBattery.flow?.onBattery == true && onBattery.flow?.adapterMaxWatts == nil && onBattery.flow?.batteryWatts == -18.5,
               "power flow on battery (\(tag))")
         check(onBattery.electrical.map { $0.label } == [L10n.temperatureTile, L10n.voltageTile, L10n.currentTile, L10n.powerTile]
@@ -192,14 +194,27 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
 
         // Charging from a 96 W adapter.
         let plugged = make(charging)
-        check(plugged.charge?.meta.last == .reading(nil, L10n.toFull("2:00")) && plugged.charge?.isCharging == true,
-              "time to full while charging (\(tag))")
+        check(plugged.charge?.meta.last == .reading(nil, language == .english ? "2 h to full" : "2 小时后充满")
+                && plugged.charge?.isCharging == true, "time to full while charging, in words (\(tag))")
         check(plugged.flow?.adapterMaxWatts == 96 && plugged.flow?.onBattery == false, "adapter in the power flow (\(tag))")
         check(plugged.electrical.isEmpty && plugged.electricalMeta.isEmpty && plugged.notes.isEmpty && plugged.health == nil,
               "nothing read, nothing shown (\(tag))")
         let partial = make(BatterySnapshot(isPresent: true, percentage: 50, readErrors: [.registryUnavailable]))
         check(partial.notes.first == L10n.batteryPartialReadWarning, "a partial read is called out (\(tag))")
     }
+
+    // Durations are words, never a clock: "48 min", "12 h 34 min", "2 h".
+    L10n.language = .english
+    check(MonitorFormat.duration(minutes: 48) == "48 min" && MonitorFormat.duration(minutes: 754) == "12 h 34 min"
+            && MonitorFormat.duration(minutes: 120) == "2 h" && MonitorFormat.duration(minutes: 0) == nil
+            && MonitorFormat.duration(minutes: -5) == nil, "durations in words")
+    check(MonitorFormat.duration(minutes: 48).map(L10n.toFull) == "48 min to full"
+            && MonitorFormat.duration(minutes: 754).map(L10n.timeLeft) == "12 h 34 min left", "en time to full and time left")
+    check(L10n.batteryAbsentTitle == "No internal battery" && L10n.batteryUnknownTitle == "Couldn't read battery data",
+          "statement titles are sentences")
+    L10n.language = .simplifiedChinese
+    check(MonitorFormat.duration(minutes: 48).map(L10n.toFull) == "48 分钟后充满"
+            && MonitorFormat.duration(minutes: 754).map(L10n.timeLeft) == "还剩 12 小时 34 分钟", "zh time to full and time left")
 
     // History: the chart appears with the first sample; its axis spans the window.
     L10n.language = .english
@@ -325,6 +340,15 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
     check(parts == "3d 04h 12m", "uptime with days")
     check(MonitorFormat.uptimeParts(59 * 60)?.map { $0.text }.joined() == "0h 59m" && MonitorFormat.uptimeParts(-1) == nil,
           "uptime without days; negative is invalid")
+    L10n.language = .simplifiedChinese
+    check(MonitorFormat.uptimeParts(442_020)?.map { $0.text }.joined() == "5天02时47分"
+            && MonitorFormat.uptimeParts(59 * 60)?.map { $0.text }.joined() == "0时59分"
+            && MonitorFormat.uptimeParts(12 * 86_400 + 5 * 3600 + 7 * 60)?.map { $0.text }.joined() == "12天05时",
+          "zh uptime in Chinese units, without minutes from ten days on")
+    L10n.language = .english
+    // Thousands are grouped wherever a number reaches four digits.
+    check(MonitorFormat.diskGigabytes(245_000_000_000) == "245" && MonitorFormat.diskGigabytes(2_000_398_934_016) == "2,000"
+            && MonitorFormat.diskGigabytes(9_500_000_000) == "9.5", "disk sizes group thousands")
 
     // GPU: nothing read, nothing shown.
     check(SystemPageModel.gpu(GPUStats(name: nil, utilizationPercent: nil), history: SystemHistory()) == nil, "empty GPU hidden")
@@ -368,8 +392,8 @@ private func runMemoryPageChecks(_ check: (Bool, String) -> Void) {
           "eight apps: no other tile")
     let nine = eight + [DSProcessApp(id: "app:extra", name: "Extra", processCount: 1, cpuPercent: 0, memoryBytes: 1, groups: [])]
     let items = MemoryPageModel.treemapItems(nine)
-    check(items.count == 9 && items.last?.isOther == true && items.last?.bytes == 1 && items.last?.name == DSStrings.otherApps,
-          "nine apps: the smallest goes to the remainder, named Other apps")
+    check(items.count == 9 && items.last?.isOther == true && items.last?.bytes == 1 && items.last?.name == L10n.otherProcesses,
+          "nine apps: the smallest goes to the remainder, named Others")
     let mapped = MemoryPageModel.treemapItems(apps)
     let table = MemoryPageModel.table(apps: apps, state: DSProcessListState(), unreadableCount: 0)
     check(mapped.filter { !$0.isOther }.map { $0.id } == table.rows.filter { $0.kind == .app }.map { $0.id }
@@ -381,7 +405,7 @@ private func runMemoryPageChecks(_ check: (Bool, String) -> Void) {
                                        processes: PreviewFixtures.processes)
     check(fixture.header?.meta.count == 2 && fixture.header?.activity.first?.key == L10n.compressionKey,
           "header: pressure and swap; the activity line starts with compression")
-    check(fixture.header?.activity.count == 3, "activity: compression, swap in, page in (zero rates hidden)")
+    check(fixture.header?.activity.count == 4, "activity: compression and its rate, swap in, page in (zero rates hidden)")
     check(fixture.unreadableCount == 328 && fixture.apps.count == 12 && fixture.readableBytes != nil, "fixture process data")
     let quiet = MemoryActivity(pageInsPerSecond: 0, pageOutsPerSecond: 0, swapInsPerSecond: 0, swapOutsPerSecond: 0,
                                compressionsPerSecond: 0, decompressionsPerSecond: 0, intervalSeconds: 2)

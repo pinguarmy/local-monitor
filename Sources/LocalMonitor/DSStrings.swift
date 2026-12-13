@@ -30,7 +30,9 @@ enum DSStrings {
     // MARK: Attribution and treemap
 
     static var attributionLabel: String { tr(en: "Memory by app", zh: "各应用内存占用") }
-    static var otherApps: String { tr(en: "Other apps", zh: "其他应用") }
+    /// The catch-all after the listed apps, in the table, the map and what VoiceOver reads for
+    /// the attribution bar. "Others": on a real Mac it always holds helpers and tools as well.
+    static var otherApps: String { tr(en: "Others", zh: "其他进程") }
     static var treemapOther: String { tr(en: "Other", zh: "其他") }
     static func share(_ name: String, percent: String) -> String {
         tr(en: "\(name) \(percent) percent", zh: "\(name) \(percent)%")
@@ -95,7 +97,7 @@ enum DSStrings {
     static var sortedDescending: String { tr(en: "sorted, largest first", zh: "已排序，从大到小") }
     static var sortedAscending: String { tr(en: "sorted, smallest first", zh: "已排序，从小到大") }
     static var notSorted: String { tr(en: "not sorted", zh: "未排序") }
-    static func more(_ count: Int) -> String { tr(en: "\(count) more", zh: "另外 \(count) 个") }
+    static func more(_ count: Int) -> String { tr(en: "\(count) more", zh: "还有 \(count) 个") }
     static func grouped(_ name: String, count: Int) -> String { name + groupCount(count) }
     /// The count after a process group's name: " × 12".
     static func groupCount(_ count: Int) -> String { " × \(count)" }

@@ -64,7 +64,7 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("currentTile", { L10n.currentTile }), ("powerTile", { L10n.powerTile }), ("batteryReadFailed", { L10n.batteryReadFailed }),
         ("batteryAbsent", { L10n.batteryAbsent }), ("batteryCharging", { L10n.batteryCharging }), ("batteryCharged", { L10n.batteryCharged }),
         ("batteryPluggedInNotCharging", { L10n.batteryPluggedInNotCharging }), ("batteryPluggedInDischarging", { L10n.batteryPluggedInDischarging }), ("batteryPluggedInUnknown", { L10n.batteryPluggedInUnknown }), ("batteryOnBattery", { L10n.batteryOnBattery }),
-        ("batteryPowerUnknown", { L10n.batteryPowerUnknown }), ("batteryAbsentTitle", { L10n.batteryAbsentTitle }), ("batteryAbsentMessage", { L10n.batteryAbsentMessage }),
+        ("batteryPowerUnknown", { L10n.batteryPowerUnknown }), ("batteryAbsentTitle", { L10n.batteryAbsentTitle }),
         ("batteryUnknownTitle", { L10n.batteryUnknownTitle }), ("batteryUnknownMessage", { L10n.batteryUnknownMessage }), ("batteryPartialReadWarning", { L10n.batteryPartialReadWarning }),
         ("batteryPowerFootnote", { L10n.batteryPowerFootnote }), ("capacityRatioFootnote", { L10n.capacityRatioFootnote }), ("usbDevicesSection", { L10n.usbDevicesSection }),
         ("bluetoothSection", { L10n.bluetoothSection }), ("reading", { L10n.reading }), ("devicesNotRead", { L10n.devicesNotRead }),
@@ -96,6 +96,8 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("conditionPoor", { L10n.batteryConditionValue("Poor") }),
         ("conditionCheck", { L10n.batteryConditionValue("Check Battery") }),
         ("conditionFailure", { L10n.batteryConditionValue("Permanent Failure") }),
+        ("pagesPerSecond", { L10n.pagesPerSecond("40") }), ("uptimeDays", { L10n.uptimeDays }),
+        ("uptimeHours", { L10n.uptimeHours }), ("uptimeMinutes", { L10n.uptimeMinutes }),
     ]
     for page in MonitorPage.allCases { translatedCalls.append(("page \(page.rawValue)", { page.label })) }
     for metric in MenuBarMetric.allCases where metric != .cpu {
@@ -153,5 +155,26 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
     check(L10n.appName == "本机监控", "zh app name")
     check(L10n.live(seconds: 5) == "实时 · 5 秒", "zh live state")
     check(L10n.sentenceGap.isEmpty, "zh sentences are joined without a space")
+    // The zh wording of the design review: the macOS terms, whole units, no clipped words.
+    check(L10n.lowPowerTile == "低电量模式" && L10n.electricalSection == "电气参数" && L10n.busCurrentKey == "用电"
+            && L10n.loadKey(windows: ["1", "5", "15"]) == "负载 1·5·15 分钟" && MenuBarMetric.memory.label == "内存使用率"
+            && L10n.totalKey == "开机以来" && DSStrings.more(4) == "还有 4 个", "zh wording")
+    check(DSStrings.powerFlow == L10n.powerFlowSection, "zh VoiceOver names the power flow as its header does")
+
+    // One charging vocabulary for the Mac, iPhone and iPad, and controllers, in both languages.
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        check(Set([L10n.batteryCharging, L10n.chargingState(.charging), L10n.controllerCharging]).count == 1
+                && Set([L10n.batteryCharged, L10n.chargingState(.full), L10n.controllerFull]).count == 1,
+              "one word for charging and one for charged (\(language.rawValue))")
+        // An open panel never says it has not read yet: it is reading.
+        check(L10n.systemNotSampled == L10n.reading && L10n.devicesNotRead == L10n.reading,
+              "a first read in progress says so (\(language.rawValue))")
+    }
+    L10n.language = .simplifiedChinese
+    check(L10n.chargingState(.notCharging) == "未充电" && L10n.batteryCharging == "正在充电" && L10n.batteryCharged == "已充满",
+          "zh charging words")
     L10n.language = .english
+    check(L10n.batteryCharging == "Charging" && L10n.chargingState(.notCharging) == "Not charging" && L10n.batteryCharged == "Charged"
+            && L10n.totalKey == "since boot", "en charging words and totals since boot")
 }
