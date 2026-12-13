@@ -93,8 +93,8 @@ final class SystemStore: ObservableObject {
     }
 
     /// Shows the recorder's history without a new snapshot: the panel opens on the charts as
-    /// recorded, before its first read is back, and the battery power chart follows the
-    /// recorder's own reads.
+    /// recorded, before its first read is back, and the battery power chart is redrawn with the
+    /// battery reads.
     func showRecorded(_ recorded: RecordedHistory) {
         objectWillChange.send()
         self.recorded = recorded

@@ -505,7 +505,9 @@ final class MonitorModel: ObservableObject {
         latestSample = snapshot
         updateTabValues()
         guard isFirstOfSession else { return }
-        scheduleEarlyReads(firstReadAt: returnedAt, systemReads: reset)
+        // Without CPU deltas (a read of the recorder's just before it on the queue left too
+        // short a window) the early reads take them, not the next tick 2 s later.
+        scheduleEarlyReads(firstReadAt: returnedAt, systemReads: reset || snapshot.cpu?.usagePercent == nil)
         // After the first snapshot: it says whether the Network section shows Wi-Fi.
         readSystemExtrasIfDue(opening: true)
     }
@@ -555,6 +557,9 @@ final class MonitorModel: ObservableObject {
     /// Also maps the battery read's whole-Mac power telemetry into the Power tab's flow: it
     /// comes with every battery read, so it costs no read of its own.
     private func batteryPublished(_ snapshot: BatterySnapshot) {
+        // The battery power chart is redrawn with the battery reads, from what the recorder
+        // recorded meanwhile (every 2 s).
+        if panelOpen, systemInterval == nil, demand.power { systemStore.showRecorded(recorder.currentHistory()) }
         let power = SystemPowerReading.make(snapshot.systemPower, now: snapshot.timestamp)
         extrasStore.update { $0.systemPower = power }
         updateTabValues(battery: snapshot)
@@ -752,22 +757,22 @@ final class MonitorModel: ObservableObject {
                 }
             }
         }
-        recorder.setPanelSample { [weak self] snapshot, history in
+        recorder.setPanelSample { [weak self] snapshot in
             DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.recorderSampled(snapshot, history: history) }
+                MainActor.assumeIsolated { self?.recorderSampled(snapshot) }
             }
         }
         return recorder
     }
 
     /// A read the recorder took on its own while the panel is open and samples no system
-    /// content (Power, Devices): the tab strip's CPU and memory, and the history the battery
-    /// power chart draws.
-    private func recorderSampled(_ snapshot: SystemSnapshot, history: RecordedHistory?) {
+    /// content (Power, Devices): the tab strip's CPU and memory. The strip takes them at once
+    /// until it shows a CPU %, then with the tab's own reads (battery every 5 s, accessories),
+    /// as before the recorder fed it.
+    private func recorderSampled(_ snapshot: SystemSnapshot) {
         guard panelOpen, systemInterval == nil else { return }
         latestSample = snapshot
-        if let history { systemStore.showRecorded(history) }
-        updateTabValues()
+        if tabValues.values.cpuPercent == nil { updateTabValues() }
     }
 
     /// Record in Background on or off. Off, the recorder still reads for the menu bar and the

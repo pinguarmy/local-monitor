@@ -405,7 +405,7 @@ private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
 private func runRecorderPartsChecks(_ check: (Bool, String) -> Void) {
     let parts = Locked<[SystemReadParts]>([])
     let resets = Locked<[SystemReadParts]>([])
-    let samples = Locked<[Bool]>([])
+    let samples = Locked(0)
     let batteryReads = Locked(0)
     let queue = DispatchQueue(label: "local.monitor.tests.recorder-parts", qos: .utility)
     let recorder = SystemRecorder(queue: queue, read: { requested in
@@ -415,13 +415,13 @@ private func runRecorderPartsChecks(_ check: (Bool, String) -> Void) {
         batteryReads.update { $0 += 1 }
         return 12
     })
-    recorder.setPanelSample { _, history in samples.update { $0.append(history != nil) } }
+    recorder.setPanelSample { _ in samples.update { $0 += 1 } }
     let menu = RecorderPlan(interval: 0.3, parts: [.cpu, .memory], records: false)
     recorder.apply(menu)
     check(pumpMainRunLoop(timeout: 3) { parts.get().count >= 3 }, "the menu bar alone: first, early and regular reads")
     check(parts.get().allSatisfy { $0 == [.cpu, .memory] } && batteryReads.get() == 0, "only the style's parts, no battery")
     check(recorder.currentHistory().isEmpty && recorder.latestSnapshot != nil, "nothing recorded; the latest read is kept")
-    check(samples.get().isEmpty, "a closed panel gets nothing")
+    check(samples.get() == 0, "a closed panel gets nothing")
 
     // The panel opens with the recorder off: what the history needs is read at once.
     let before = queue.sync { parts.get().count }
@@ -430,8 +430,7 @@ private func runRecorderPartsChecks(_ check: (Bool, String) -> Void) {
     check(pumpMainRunLoop(timeout: 1) { parts.get().count > before }, "the parts it lacked are read at once")
     check(Array(resets.get().suffix(from: resetsBefore)) == [SystemReadParts.background.subtracting([.cpu, .memory])],
           "only the baselines of the parts the previous read left out start over")
-    check(pumpMainRunLoop(timeout: 2) { samples.get().count >= 2 } && samples.get().allSatisfy { $0 },
-          "the open panel gets each read with the history")
+    check(pumpMainRunLoop(timeout: 2) { samples.get() >= 2 }, "the open panel gets each read")
     check(recorder.currentHistory().fine.suffix(1).first?.batteryPower == 12 && batteryReads.get() >= 2,
           "recorded, with the battery's power")
 
@@ -439,10 +438,10 @@ private func runRecorderPartsChecks(_ check: (Bool, String) -> Void) {
     recorder.apply(menu)
     let atClose = queue.sync { parts.get().count }
     let recordedAtClose = recorder.currentHistory().fine.count
-    let samplesAtClose = samples.get().count
+    let samplesAtClose = samples.get()
     check(pumpMainRunLoop(timeout: 2) { parts.get().count > atClose + 1 }, "the menu bar's reads go on")
     check(parts.get().suffix(from: atClose).allSatisfy { $0 == [.cpu, .memory] }
-            && recorder.currentHistory().fine.count == recordedAtClose && samples.get().count == samplesAtClose,
+            && recorder.currentHistory().fine.count == recordedAtClose && samples.get() == samplesAtClose,
           "hidden time with the recorder off is not recorded, and a closed panel gets nothing")
     recorder.apply(.stopped)
 }
@@ -604,14 +603,17 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
           "no gap and no first sample without a value when the panel opens")
     check(monitor.liveInterval == SamplingPolicy.systemSampleInterval, "the header's live interval is the recorder's")
 
-    // The Power tab: the recorder's own reads give the strip its CPU and memory and the battery
-    // chart its history.
+    // The Power tab: the strip keeps the recorder's CPU and memory, and each battery read
+    // redraws the battery chart with what the recorder recorded meanwhile.
     monitor.select(.power)
     check(monitor.tabValues.values.cpuPercent == 12 && monitor.tabValues.values.memoryPercent == 50,
           "the strip keeps the recorder's latest CPU and memory")
     let revision = monitor.systemStore.recorded.revision
-    check(pumpMainRunLoop(timeout: 3) { monitor.systemStore.recorded.revision > revision },
-          "the battery chart follows the recorder's reads")
+    let readsBefore = monitor.recorder.hiddenReadCount
+    _ = pumpMainRunLoop(timeout: 3) { monitor.recorder.hiddenReadCount > readsBefore }
+    battery.refresh()
+    check(pumpMainRunLoop(timeout: 2) { monitor.systemStore.recorded.revision > revision },
+          "a battery read redraws the battery chart with the recorder's reads")
 
     // Closed again: the recorder carries on with its own reads, nothing else.
     monitor.stop()

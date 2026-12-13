@@ -114,6 +114,29 @@ func runSystemReadScheduleChecks(_ check: (Bool, String) -> Void) {
     check(published.count == 5, "nothing is published after the panel closes")
     check(!readOnMainThread.get(), "the system reader is never called on the main thread")
     observer.cancel()
+    runDeltalessOpeningChecks(check)
+}
+
+/// The panel opens while the recorder records: its first read keeps the recorder's baselines,
+/// but one of the recorder's own reads just before it on the queue can leave it too short a
+/// window for CPU deltas. Then the early reads take them, not the next tick 2 s later.
+@MainActor
+private func runDeltalessOpeningChecks(_ check: (Bool, String) -> Void) {
+    let panelReads = Locked(0)
+    let monitor = MonitorModel(processRead: { emptyProcesses() }, usesDeviceMonitor: false, systemReadParts: { parts in
+        let count: Int = parts == .all ? panelReads.update { value -> Int in
+            value += 1
+            return value
+        } : 0
+        return makeSystemSnapshot(at: Double(count), usage: count == 1 ? nil : 5)
+    })
+    monitor.setRecording(true)
+    pumpMainRunLoop(timeout: 0.4) { false }
+    monitor.updateVisibility(true)
+    check(pumpMainRunLoop(timeout: 0.8) { panelReads.get() >= 2 },
+          "a first panel read without CPU deltas is followed by an early read (\(panelReads.get()))")
+    monitor.stop()
+    monitor.stopRecorder()
 }
 
 /// A tick that also reads the process list publishes the processes and the system snapshot in

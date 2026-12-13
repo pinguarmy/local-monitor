@@ -23,8 +23,7 @@ struct RecorderPlan: Equatable, Sendable {
     /// The panel shows System or Memory: each tick goes to the main actor, which reads what
     /// the tab shows (`SystemReadParts.all`, the process list, the Wi-Fi link).
     var panelSampling = false
-    /// The panel is open: the recorder's own reads go to the main actor too (the tab strip,
-    /// the battery power chart).
+    /// The panel is open: the recorder's own reads go to the main actor too (the tab strip).
     var panelOpen = false
     var lowPower = false
 
@@ -77,7 +76,7 @@ final class SystemRecorder: @unchecked Sendable {
     private var feed: MenuBarFeed?
     private var deliver: (@Sendable (MenuBarReading, Int) -> Void)?
     private var panelTick: (@Sendable () -> Void)?
-    private var panelSample: (@Sendable (SystemSnapshot, RecordedHistory?) -> Void)?
+    private var panelSample: (@Sendable (SystemSnapshot) -> Void)?
     /// When the timer last fired (system uptime), to keep its phase when the panel closes.
     private var lastTick: TimeInterval?
 
@@ -179,9 +178,8 @@ final class SystemRecorder: @unchecked Sendable {
         queue.async { [self] in panelTick = tick }
     }
 
-    /// Called on the queue with each read the recorder takes on its own while the panel is
-    /// open, and the history as of it when it was recorded.
-    func setPanelSample(_ sample: @escaping @Sendable (SystemSnapshot, RecordedHistory?) -> Void) {
+    /// Called on the queue with each read the recorder takes on its own while the panel is open.
+    func setPanelSample(_ sample: @escaping @Sendable (SystemSnapshot) -> Void) {
         queue.async { [self] in panelSample = sample }
     }
 
@@ -251,7 +249,7 @@ final class SystemRecorder: @unchecked Sendable {
             menuReads += 1
             menuReadNanoseconds += elapsed
         }
-        let copy: RecordedHistory? = records && (!hidden || plan.panelOpen) ? history : nil
+        let copy: RecordedHistory? = records && !hidden ? history : nil
         lock.unlock()
         lastRecorded = records
         if var current = feed {
@@ -265,7 +263,7 @@ final class SystemRecorder: @unchecked Sendable {
         if hidden {
             // The panel takes its own early reads (`MonitorModel`); without it the recorder does.
             if reset { scheduleEarlyReads() }
-            if plan.panelOpen { panelSample?(snapshot, copy) }
+            if plan.panelOpen { panelSample?(snapshot) }
         }
         return RecorderReadResult(snapshot: snapshot, history: copy, reset: reset)
     }
