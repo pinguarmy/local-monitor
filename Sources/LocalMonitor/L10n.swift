@@ -264,6 +264,7 @@ enum L10n {
     static var batteryCharging: String { tr(en: "Charging", zh: "正在充电") }
     static var batteryCharged: String { tr(en: "Fully charged", zh: "已充满") }
     static var batteryPluggedInNotCharging: String { tr(en: "Plugged in · not charging", zh: "已接电 · 未充电") }
+    static var batteryPluggedInDischarging: String { tr(en: "Plugged in · discharging", zh: "已接电 · 正在放电") }
     static var batteryPluggedInUnknown: String { tr(en: "Plugged in", zh: "已接电") }
     static var batteryOnBattery: String { tr(en: "On battery", zh: "使用电池") }
     static var batteryPowerUnknown: String { tr(en: "Power source unknown", zh: "电源状态未知") }

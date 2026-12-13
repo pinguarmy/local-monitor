@@ -12,10 +12,21 @@ enum BatteryPresentation {
         if snapshot.isCharging == true { return L10n.batteryCharging }
         if snapshot.isCharged == true { return L10n.batteryCharged }
         if snapshot.powerSource == "AC Power" {
+            // The load is above what the adapter supplies: the battery still drains, which
+            // "not charging" would hide.
+            if snapshot.isCharging == false, isDraining(snapshot) { return L10n.batteryPluggedInDischarging }
             return snapshot.isCharging == false ? L10n.batteryPluggedInNotCharging : L10n.batteryPluggedInUnknown
         }
         if snapshot.powerSource == "Battery Power" { return L10n.batteryOnBattery }
         return L10n.batteryPowerUnknown
+    }
+
+    /// The battery measurably gives power (more than half a watt, or 50 mA without a power
+    /// reading); a reading near zero is not called discharging.
+    static func isDraining(_ snapshot: BatterySnapshot) -> Bool {
+        if let watts = snapshot.powerWatts { return watts < -0.5 }
+        if let milliamps = snapshot.amperageMA { return milliamps < -50 }
+        return false
     }
 
     /// Percentage text for the menu bar title and the Battery tab header, nil when not read.

@@ -95,6 +95,12 @@ func runBatteryPresentationChecks(_ check: (Bool, String) -> Void) {
 
     L10n.language = .simplifiedChinese
     check(BatteryPresentation.status(sample(80)) == "已接电 · 未充电", "zh AC not charging")
+    let draining = BatterySnapshot(isPresent: true, percentage: 80, powerSource: "AC Power", isCharging: false,
+                                   amperageMA: -356, powerWatts: -4.4)
+    check(BatteryPresentation.status(draining) == "已接电 · 正在放电", "zh plugged in while the battery drains")
+    let holding = BatterySnapshot(isPresent: true, percentage: 80, powerSource: "AC Power", isCharging: false,
+                                  amperageMA: -12, powerWatts: -0.1)
+    check(BatteryPresentation.status(holding) == "已接电 · 未充电", "zh a near-zero draw is still not charging")
     check(BatteryPresentation.status(sample(80, charging: true)) == "正在充电", "zh charging")
     check(BatteryPresentation.status(BatterySnapshot(isPresent: true, isCharged: true)) == "已充满", "zh full")
     check(BatteryPresentation.status(BatterySnapshot(isPresent: true, powerSource: "Battery Power")) == "使用电池", "zh battery power")

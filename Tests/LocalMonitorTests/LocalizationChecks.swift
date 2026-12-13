@@ -63,7 +63,7 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
     let translated2: [(String, () -> String)] = [
         ("currentTile", { L10n.currentTile }), ("powerTile", { L10n.powerTile }), ("batteryReadFailed", { L10n.batteryReadFailed }),
         ("batteryAbsent", { L10n.batteryAbsent }), ("batteryCharging", { L10n.batteryCharging }), ("batteryCharged", { L10n.batteryCharged }),
-        ("batteryPluggedInNotCharging", { L10n.batteryPluggedInNotCharging }), ("batteryPluggedInUnknown", { L10n.batteryPluggedInUnknown }), ("batteryOnBattery", { L10n.batteryOnBattery }),
+        ("batteryPluggedInNotCharging", { L10n.batteryPluggedInNotCharging }), ("batteryPluggedInDischarging", { L10n.batteryPluggedInDischarging }), ("batteryPluggedInUnknown", { L10n.batteryPluggedInUnknown }), ("batteryOnBattery", { L10n.batteryOnBattery }),
         ("batteryPowerUnknown", { L10n.batteryPowerUnknown }), ("batteryAbsentTitle", { L10n.batteryAbsentTitle }), ("batteryAbsentMessage", { L10n.batteryAbsentMessage }),
         ("batteryUnknownTitle", { L10n.batteryUnknownTitle }), ("batteryUnknownMessage", { L10n.batteryUnknownMessage }), ("batteryPartialReadWarning", { L10n.batteryPartialReadWarning }),
         ("batteryPowerFootnote", { L10n.batteryPowerFootnote }), ("capacityRatioFootnote", { L10n.capacityRatioFootnote }), ("usbDevicesSection", { L10n.usbDevicesSection }),
