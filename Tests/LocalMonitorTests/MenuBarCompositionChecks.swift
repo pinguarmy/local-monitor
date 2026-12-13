@@ -256,9 +256,14 @@ private func runComposedContentChecks(_ check: (Bool, String) -> Void) {
 @MainActor
 private func runComposedWidthChecks(_ check: (Bool, String) -> Void) {
     let images = StatusItemImageCache()
+    // The cores as this Mac reports them, as the reader does: by kind where the chip says which
+    // core is which, otherwise every logical core of no kind (an Intel Mac, a virtual machine).
     let facts = MachineFacts.current
-    let cores = (0..<max(1, (facts.performanceCores ?? 0) + (facts.efficiencyCores ?? 0))).map { index in
-        CPUCoreStats(index: index, kind: index < (facts.performanceCores ?? 0) ? .performance : .efficiency, usagePercent: nil)
+    let performance = facts.performanceCores ?? 0
+    let efficiency = facts.efficiencyCores ?? 0
+    let split = performance + efficiency > 0
+    let cores = (0..<(split ? performance + efficiency : max(1, facts.logicalCores ?? 1))).map { index in
+        CPUCoreStats(index: index, kind: split ? (index < performance ? .performance : .efficiency) : .unknown, usagePercent: nil)
     }
     let percents: [Double?] = [nil, 0, 0.4, 5, 9.6, 10, 42, 99.5, 100, 140]
     let rates: [Double?] = [nil, 0, 512, 999 * 1024, 1_000 * 1024, 9.96 * 1_048_576, 123 * 1_048_576, 1.2e9, 999 * 1_073_741_824, 5e12]
