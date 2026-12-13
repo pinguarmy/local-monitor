@@ -10,17 +10,18 @@ extension SamplingPolicy {
     /// panel is open: every 2 s, 5 s in Low Power Mode (the System tab's cadence, so the
     /// panel's samples and the recorder's are one series), counters and statistics
     /// (`SystemReadParts.background`, under 0.2 ms on an M2) and the battery's power. For the
-    /// menu bar alone it reads only what the style shows (`MenuBarMetric.parts`) at the menu
+    /// menu bar alone it reads only what its styles show (`MenuBarMetric.parts`) at the menu
     /// bar's cadence (`menuBarInterval`) and records nothing, so with the setting off a time
     /// the panel was closed is a gap. Process sweeps, the Wi-Fi link, temperatures, devices and
     /// accessories are never read by the recorder: they stay with the visible content.
     static func recorderPlan(enabled: Bool, suspended: Bool, panelOpen: Bool, panelSampling: Bool,
-                             menuBar: MenuBarMetric, hasBattery: Bool, lowPower: Bool) -> RecorderPlan {
+                             menuBar: [MenuBarMetric], hasBattery: Bool, lowPower: Bool) -> RecorderPlan {
         let records = enabled || panelOpen
-        guard !suspended, records || menuBar.needsLoadSampling else { return .stopped }
-        let interval: TimeInterval? = records ? (lowPower ? 5 : 2) : menuBarInterval(metric: menuBar, isSleeping: false,
+        let parts = MenuBarMetric.parts(of: menuBar)
+        guard !suspended, records || !parts.isEmpty else { return .stopped }
+        let interval: TimeInterval? = records ? (lowPower ? 5 : 2) : menuBarInterval(metric: .cpu, isSleeping: false,
                                                                                       lowPower: lowPower)
-        return RecorderPlan(interval: interval, parts: records ? .background : menuBar.parts, records: records,
+        return RecorderPlan(interval: interval, parts: records ? .background : parts, records: records,
                             battery: records && hasBattery, panelSampling: panelOpen && panelSampling,
                             panelOpen: panelOpen, lowPower: lowPower)
     }

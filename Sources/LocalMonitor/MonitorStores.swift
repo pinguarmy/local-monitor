@@ -101,14 +101,16 @@ final class SystemStore: ObservableObject {
     }
 }
 
-/// What the menu bar item shows for its style: the recorder's latest reading for it
-/// (`MenuBarFeed`); nil before the first, and for a style without a live reading.
+/// What the menu bar item shows: the recorder's latest readings for its styles, in their
+/// order (`MenuBarFeed`); nil before the first, and for styles without a live reading.
 @MainActor
 final class MenuBarStore: ObservableObject {
-    @Published private(set) var reading: MenuBarReading?
+    @Published private(set) var readings: [MenuBarReading]?
+    /// The first style's: all there is outside developer mode.
+    var reading: MenuBarReading? { readings?.first }
 
-    func publish(_ reading: MenuBarReading?) {
-        if reading != self.reading { self.reading = reading }
+    func publish(_ readings: [MenuBarReading]?) {
+        if readings != self.readings { self.readings = readings }
     }
 }
 

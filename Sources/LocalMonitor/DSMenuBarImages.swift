@@ -510,3 +510,79 @@ struct DSMenuBarNetwork: Equatable, Sendable {
     /// The image, or nil when neither rate was read (the caller then shows the icon only).
     var displayImage: NSImage? { rows.isEmpty ? nil : image }
 }
+
+// MARK: - Composition (developer mode)
+
+/// Developer mode's menu bar: several styles side by side in one template image, each drawn as
+/// it is on its own (its glyph, its graphic, its title) and `gap` apart. A slot is as wide as
+/// its style is at its widest (a glyph's room, a graphic's fixed width, a title field for
+/// " 100%"), so the image keeps one width whatever the readings.
+enum DSMenuBarComposition {
+    static let gap: CGFloat = 6
+    /// The status item button's title font, and the baseline that centres its digits in the bar.
+    static func titleFont() -> NSFont { .monospacedDigitSystemFont(ofSize: 12, weight: .regular) }
+    static let titleBaseline: CGFloat = 15
+
+    /// The room of a title: the widest one, " 100%", rounded up to whole points.
+    static func titleWidth() -> CGFloat {
+        DSMenuBar.textWidth(" 100%", font: titleFont()).rounded(.up)
+    }
+
+    /// One style: its glyph (right-aligned in its room), its graphic, its title.
+    struct Slot {
+        var glyph: NSImage?
+        var glyphWidth: CGFloat
+        var graphic: MenuBarGraphic?
+        var title: String
+
+        /// Whole points: every slot starts on a pixel of a 1x screen.
+        var width: CGFloat { glyphWidth.rounded(.up) + (graphic?.width ?? 0) + (title.isEmpty ? 0 : titleWidth()) }
+    }
+
+    static func size(_ slots: [Slot]) -> CGSize {
+        let content = slots.reduce(0) { $0 + $1.width }
+        return CGSize(width: content + gap * CGFloat(max(0, slots.count - 1)), height: DSMenuBar.height)
+    }
+
+    /// Draws into a context whose origin is the image's top left; SF Symbols need an AppKit
+    /// context, which is made around `context` for the time of the drawing.
+    static func draw(_ slots: [Slot], in context: CGContext) {
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        defer { NSGraphicsContext.current = previous }
+        var x: CGFloat = 0
+        for slot in slots {
+            let room = slot.glyphWidth.rounded(.up)
+            if let glyph = slot.glyph {
+                let size = glyph.size
+                let top = ((DSMenuBar.height - size.height) / 2).rounded()
+                glyph.draw(in: CGRect(x: x + room - size.width, y: top, width: size.width, height: size.height),
+                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+            x += room
+            if let graphic = slot.graphic {
+                context.saveGState()
+                context.translateBy(x: x, y: 0)
+                graphic.draw(in: context)
+                context.restoreGState()
+                x += graphic.width
+            }
+            if !slot.title.isEmpty {
+                DSMenuBar.drawText(slot.title, font: titleFont(), alpha: 1, x: x, baseline: titleBaseline, anchor: .leading,
+                                   in: context)
+                x += titleWidth()
+            }
+            x += gap
+        }
+    }
+
+    static func image(_ slots: [Slot]) -> NSImage {
+        let image = NSImage(size: size(slots), flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            draw(slots, in: context)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}

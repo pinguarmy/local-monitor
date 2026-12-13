@@ -164,6 +164,7 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.menuBarShows == "菜单栏显示", "zh menu title")
 
     runMenuBarVariantChecks(check)
+    runMenuBarCompositionChecks(check)
 }
 
 /// The graphic variants: placeholders of a fixed width, readings reduced to their quantised

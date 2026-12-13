@@ -246,7 +246,7 @@ private func runRecorderPolicyChecks(_ check: (Bool, String) -> Void) {
     func plan(enabled: Bool = false, suspended: Bool = false, open: Bool = false, sampling: Bool = false,
               menuBar: MenuBarMetric = .battery, battery: Bool = true, lowPower: Bool = false) -> RecorderPlan {
         SamplingPolicy.recorderPlan(enabled: enabled, suspended: suspended, panelOpen: open, panelSampling: sampling,
-                                    menuBar: menuBar, hasBattery: battery, lowPower: lowPower)
+                                    menuBar: [menuBar], hasBattery: battery, lowPower: lowPower)
     }
     check(plan() == .stopped && plan(menuBar: .iconOnly) == .stopped,
           "off, the panel closed, a battery or icon-only menu bar: nothing reads")
@@ -293,11 +293,11 @@ private func coreSnapshot(at seconds: Double, usage: Double?, cores: [Double?]) 
 }
 
 private func runMenuBarFeedChecks(_ check: (Bool, String) -> Void) {
-    var feed = MenuBarFeed(metric: .cpu, generation: 1)
+    var feed = MenuBarFeed(metrics: [.cpu], generation: 1)
     var cpu: [Int?] = []
     func take(_ usage: Double?, _ read: RecorderRead, divisor: Int = 2) -> Bool {
-        guard let reading = feed.consume(makeSystemSnapshot(at: 0, usage: usage), read: read, divisor: divisor) else { return false }
-        cpu.append(reading.cpuPercent)
+        guard let readings = feed.consume(makeSystemSnapshot(at: 0, usage: usage), read: read, divisor: divisor) else { return false }
+        cpu.append(readings[0].cpuPercent)
         return true
     }
     check(take(nil, .first) && take(19, .early) && take(2, .early), "the first and the early reads of a session are taken at once")
@@ -309,23 +309,23 @@ private func runMenuBarFeedChecks(_ check: (Bool, String) -> Void) {
     check(!take(90, .early) && take(30, .tick, divisor: 1) && cpu.last == 60,
           "after the first tick an early read (the panel's) is only averaged in: its window holds the app's own burst")
     check(take(nil, .first) && take(25, .early), "a new session warms up again")
-    var late = MenuBarFeed(metric: .cpu, generation: 2)
-    check(late.consume(makeSystemSnapshot(at: 0, usage: 7), read: .tick, divisor: 2)?.cpuPercent == 7,
+    var late = MenuBarFeed(metrics: [.cpu], generation: 2)
+    check(late.consume(makeSystemSnapshot(at: 0, usage: 7), read: .tick, divisor: 2)?.first?.cpuPercent == 7,
           "a feed's very first read is delivered whatever it is")
 
-    var memory = MenuBarFeed(metric: .memory, generation: 1)
-    check(memory.consume(makeSystemSnapshot(at: 0, usage: 5, memoryUsed: 6), read: .first, divisor: 2)?.memoryPercent == 75,
+    var memory = MenuBarFeed(metrics: [.memory], generation: 1)
+    check(memory.consume(makeSystemSnapshot(at: 0, usage: 5, memoryUsed: 6), read: .first, divisor: 2)?.first?.memoryPercent == 75,
           "memory comes from the latest sample")
-    var cores = MenuBarFeed(metric: .cores, generation: 1)
+    var cores = MenuBarFeed(metrics: [.cores], generation: 1)
     _ = cores.consume(coreSnapshot(at: 0, usage: nil, cores: [nil, nil]), read: .first, divisor: 2)
     _ = cores.consume(coreSnapshot(at: 2, usage: 20, cores: [10, 30]), read: .tick, divisor: 2)
-    let bars = cores.consume(coreSnapshot(at: 4, usage: 40, cores: [30, nil]), read: .tick, divisor: 2)
+    let bars = cores.consume(coreSnapshot(at: 4, usage: 40, cores: [30, nil]), read: .tick, divisor: 2)?.first
     check(bars?.graphic == .cores(DSMenuBarCoreBars(performance: [20, 30], efficiency: [])) && bars?.cpuPercent == 30,
           "core bars average each core over the ticks")
-    var network = MenuBarFeed(metric: .network, generation: 1)
+    var network = MenuBarFeed(metrics: [.network], generation: 1)
     _ = network.consume(makeSystemSnapshot(at: 0, usage: nil, download: 100, upload: 10), read: .tick, divisor: 2)
     _ = network.consume(makeSystemSnapshot(at: 2, usage: nil, download: 300, upload: 30), read: .tick, divisor: 2)
-    let rates = network.consume(makeSystemSnapshot(at: 4, usage: nil, download: 500, upload: 50), read: .tick, divisor: 2)
+    let rates = network.consume(makeSystemSnapshot(at: 4, usage: nil, download: 500, upload: 50), read: .tick, divisor: 2)?.first
     check(rates?.graphic == .network(DSMenuBarNetwork(uploadBytesPerSecond: 40, downloadBytesPerSecond: 400)),
           "network rates are averaged over the ticks")
 }
@@ -346,8 +346,8 @@ private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
         return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 5)
     }, resetBaselines: { reset in resets.update { $0.append(reset) } }, readBattery: { -4.5 })
     recorder.setPanelTick { panelTicks.update { $0 += 1 } }
-    recorder.setMenuBarFeed(metric: .cpu, generation: 7) { reading, generation in
-        if generation == 7 { delivered.update { $0.append(reading.cpuPercent) } }
+    recorder.setMenuBarFeed(metrics: [.cpu], generation: 7) { readings, generation in
+        if generation == 7 { delivered.update { $0.append(readings[0].cpuPercent) } }
     }
     let interval: TimeInterval = 0.3
     recorder.apply(RecorderPlan(interval: interval, battery: true))
@@ -460,7 +460,7 @@ private func runFedQuietChecks(_ check: (Bool, String) -> Void) {
             return makeSystemSnapshot(at: Double(count), usage: Double(count * 7 % 90), memoryUsed: 6)
         }, resetBaselines: { _ in })
         let published = Locked<[MenuBarReading]>([])
-        recorder.setMenuBarFeed(metric: metric, generation: 1) { reading, _ in published.update { $0.append(reading) } }
+        recorder.setMenuBarFeed(metrics: [metric], generation: 1) { readings, _ in published.update { $0.append(readings[0]) } }
         // A 2 s cadence with the panel sampling: its ticks are driven here, so the check does not
         // wait for them; the menu bar takes every other one.
         recorder.apply(RecorderPlan(interval: 2, panelSampling: true, panelOpen: true))
@@ -494,9 +494,9 @@ private func runMenuBarEarlyReadChecks(_ check: (Bool, String) -> Void) {
         let usage: Double? = count == 1 ? nil : (count == 2 ? 19 : 2)
         return makeSystemSnapshot(at: Double(count), usage: usage)
     }, resetBaselines: { _ in })
-    recorder.setMenuBarFeed(metric: .cpu, generation: 1) { reading, _ in delivered.update { $0.append(reading.cpuPercent) } }
+    recorder.setMenuBarFeed(metrics: [.cpu], generation: 1) { readings, _ in delivered.update { $0.append(readings[0].cpuPercent) } }
     let plan = SamplingPolicy.recorderPlan(enabled: false, suspended: false, panelOpen: false, panelSampling: false,
-                                           menuBar: .cpu, hasBattery: false, lowPower: false)
+                                           menuBar: [.cpu], hasBattery: false, lowPower: false)
     let started = ProcessInfo.processInfo.systemUptime
     recorder.apply(plan)
     check(pumpMainRunLoop { delivered.get().count >= 3 }, "the first read and both early reads are delivered")

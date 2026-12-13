@@ -74,7 +74,7 @@ final class SystemRecorder: @unchecked Sendable {
     /// Whether the previous read went into the history; the next recorded one starts after a gap.
     private var lastRecorded = false
     private var feed: MenuBarFeed?
-    private var deliver: (@Sendable (MenuBarReading, Int) -> Void)?
+    private var deliver: (@Sendable ([MenuBarReading], Int) -> Void)?
     private var panelTick: (@Sendable () -> Void)?
     private var panelSample: (@Sendable (SystemSnapshot) -> Void)?
     /// When the timer last fired (system uptime), to keep its phase when the panel closes.
@@ -183,14 +183,15 @@ final class SystemRecorder: @unchecked Sendable {
         queue.async { [self] in panelSample = sample }
     }
 
-    /// The menu bar style to feed (nil: none) and where its readings go. A new style gets the
-    /// latest read at once.
-    func setMenuBarFeed(metric: MenuBarMetric?, generation: Int, deliver: @escaping @Sendable (MenuBarReading, Int) -> Void) {
+    /// The menu bar styles to feed, left to right (empty: none), and where their readings go.
+    /// New styles get the latest read at once.
+    func setMenuBarFeed(metrics: [MenuBarMetric], generation: Int,
+                        deliver: @escaping @Sendable ([MenuBarReading], Int) -> Void) {
         queue.async { [self] in
-            feed = metric.map { MenuBarFeed(metric: $0, generation: generation) }
+            feed = metrics.isEmpty ? nil : MenuBarFeed(metrics: metrics, generation: generation)
             self.deliver = deliver
             if let latest = latestSnapshot, var current = feed {
-                if let reading = current.consume(latest, read: .extra, divisor: 1) { deliver(reading, generation) }
+                if let readings = current.consume(latest, read: .extra, divisor: 1) { deliver(readings, generation) }
                 feed = current
             }
         }
@@ -254,8 +255,8 @@ final class SystemRecorder: @unchecked Sendable {
         lastRecorded = records
         if var current = feed {
             let divisor = SamplingPolicy.menuBarTickDivisor(recorderInterval: plan.interval ?? 2, lowPower: plan.lowPower)
-            if let reading = current.consume(snapshot, read: starts ? .first : kind, divisor: divisor) {
-                deliver?(reading, current.generation)
+            if let readings = current.consume(snapshot, read: starts ? .first : kind, divisor: divisor) {
+                deliver?(readings, current.generation)
             }
             feed = current
         }
@@ -327,16 +328,17 @@ final class SystemRecorder: @unchecked Sendable {
 }
 
 /// The menu bar's share of the recorder's samples, decided on the recorder's queue: while it
-/// warms up (a new style, a new session) the first and early reads at once, then one reading
-/// every `divisor` ticks with the CPU, per-core and network values averaged over the reads
-/// since the previous one (the menu bar redraws at about its old cadence, and its number covers
-/// the whole time since the last one). A reading that would draw the same as the previous one
-/// is not delivered.
+/// warms up (new styles, a new session) the first and early reads at once, then one reading
+/// per style every `divisor` ticks with the CPU, per-core and network values averaged over the
+/// reads since the previous one (the menu bar redraws at about its old cadence, and its numbers
+/// cover the whole time since the last one). Readings that would draw the same as the previous
+/// ones are not delivered.
 struct MenuBarFeed {
-    let metric: MenuBarMetric
+    /// The styles, left to right: one, or developer mode's composition.
+    let metrics: [MenuBarMetric]
     let generation: Int
     private var builder = MenuBarReadingBuilder()
-    private var delivered: MenuBarReading?
+    private var delivered: [MenuBarReading]?
     /// Until the first regular tick an early read is delivered at once (a placeholder, the
     /// warm-up value, the settled value). Afterwards one (the panel's, after it opened) is
     /// only averaged in: its short window holds the app's own burst.
@@ -360,13 +362,13 @@ struct MenuBarFeed {
         var value: Double? { count > 0 ? sum / Double(count) : nil }
     }
 
-    init(metric: MenuBarMetric, generation: Int) {
-        self.metric = metric
+    init(metrics: [MenuBarMetric], generation: Int) {
+        self.metrics = metrics
         self.generation = generation
     }
 
-    /// The reading to deliver for this read, or nil.
-    mutating func consume(_ snapshot: SystemSnapshot, read: RecorderRead, divisor: Int) -> MenuBarReading? {
+    /// The readings to deliver for this read, one per style, or nil.
+    mutating func consume(_ snapshot: SystemSnapshot, read: RecorderRead, divisor: Int) -> [MenuBarReading]? {
         cpu.add(snapshot.cpu?.usagePercent)
         download.add(snapshot.network?.downloadBytesPerSecond)
         upload.add(snapshot.network?.uploadBytesPerSecond)
@@ -391,15 +393,15 @@ struct MenuBarFeed {
         }
         let values = MenuBarValues(cpu: cpu.value, memory: snapshot.memory?.usedPercent, cores: averaged,
                                    download: download.value, upload: upload.value)
-        let reading = builder.reading(metric: metric, values)
+        let readings = metrics.map { builder.reading(metric: $0, values) }
         cpu = Mean()
         download = Mean()
         upload = Mean()
         cores = [:]
         ticks = 0
-        guard reading != delivered else { return nil }
-        delivered = reading
-        return reading
+        guard readings != delivered else { return nil }
+        delivered = readings
+        return readings
     }
 }
 

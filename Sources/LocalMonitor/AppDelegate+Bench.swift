@@ -24,7 +24,8 @@ import Darwin
 /// `status_updates`, the menu bar item updates in the steady window that touched the button.
 /// Each costs about 30 ms of CPU on an M2, which is most of what a number style costs, so
 /// compare `cpu_ms` between runs only together with it: a memory run on a Mac whose memory use
-/// moves draws more often than one whose memory stays put, whatever else is the same.
+/// moves draws more often than one whose memory stays put, whatever else is the same. `items`
+/// is what the menu bar showed, left to right (developer mode's `--menu-bar-items`).
 extension HarnessOptions {
     var benchSeconds: TimeInterval? {
         value(after: "--bench").flatMap { TimeInterval($0) }.flatMap { $0 > 0 ? min($0, 600) : nil }
@@ -126,7 +127,7 @@ extension AppDelegate {
                     let line = "BENCH panel=\(options.benchPanel) page=\(monitor.page.rawValue) metric=\(menuBar.metric.rawValue) seconds=\(Int(seconds)) launch_ms=\(f(launchMs)) toggle_ms=\(f(toggleMs)) first_sample_ms=\(f(firstSampleMs)) first_cpu_ms=\(f(firstCPUMs)) cpu_ms=\(f(cpu)) interrupt_wakeups=\(interrupt) idle_wakeups=\(idle) footprint_kb=\(BenchProbe.footprintKilobytes()) panel_shown_at_end=\(shown)"
                     let finish: (Double) -> Void = { [self] reopenMs in
                         let cost = monitor.processStore.cost
-                        print(line + " reopen_ms=\(f(reopenMs)) process_reads=\(cost.reads) process_ms_mean=\(f(cost.meanMilliseconds)) process_ms_max=\(f(cost.maximumMilliseconds)) menu_reads=\(monitor.recorder.menuReadCount) menu_read_ms=\(String(format: "%.3f", monitor.recorder.meanMenuReadMilliseconds ?? -1)) status_updates=\(updates)")
+                        print(line + " reopen_ms=\(f(reopenMs)) process_reads=\(cost.reads) process_ms_mean=\(f(cost.meanMilliseconds)) process_ms_max=\(f(cost.maximumMilliseconds)) menu_reads=\(monitor.recorder.menuReadCount) menu_read_ms=\(String(format: "%.3f", monitor.recorder.meanMenuReadMilliseconds ?? -1)) status_updates=\(updates) items=\(menuBarItems.map { $0.rawValue }.joined(separator: "+"))")
                         if popover.isShown { popover.performClose(nil) }
                         applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
                         fflush(stdout)

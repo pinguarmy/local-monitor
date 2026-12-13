@@ -47,7 +47,7 @@ final class StatusItemImageCache {
         // SF Symbols provides only battery.100.bolt, not per-level bolt variants.
         // Compose the actual battery level with a separate charging indicator.
         let battery = glyph.image
-        let image = NSImage(size: NSSize(width: 32, height: 14), flipped: false) { _ in
+        let image = NSImage(size: StatusItemPresentation.chargingGlyphSize, flipped: false) { _ in
             battery.draw(in: NSRect(x: 0, y: 1, width: 23, height: 12))
             bolt.draw(in: NSRect(x: 25, y: 1, width: 7, height: 12))
             return true
@@ -56,6 +56,15 @@ final class StatusItemImageCache {
         image.accessibilityDescription = L10n.chargingIndicator
         charging[glyph.name] = image
         return (name: glyph.name, image: image)
+    }
+
+    /// Developer mode's composition: each part as it is drawn on its own (`DSMenuBarComposition`).
+    func slots(_ parts: [StatusItemContent]) -> [DSMenuBarComposition.Slot] {
+        parts.map { part in
+            let glyph = image(for: part)?.image
+            return DSMenuBarComposition.Slot(glyph: glyph, glyphWidth: part.glyphWidth ?? glyph?.size.width ?? 0,
+                                             graphic: part.graphic, title: part.title)
+        }
     }
 }
 
@@ -117,9 +126,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let model = BatteryModel(readsInBackground: true)
     let monitor = MonitorModel()
     let launchAtLogin = LaunchAtLogin()
-    /// Menu bar choice; `--menu-bar-metric` overrides it for one run without persisting.
+    /// Menu bar choice; `--menu-bar-metric` and `--menu-bar-items` override it for one run without persisting.
     lazy var menuBar: MenuBarSettings = MenuBarSettings(hasBattery: self.model.snapshot.availability != .absent,
-                                                        override: HarnessOptions().menuBarMetric)
+                                                        override: HarnessOptions().menuBarMetric,
+                                                        itemsOverride: HarnessOptions().menuBarItems)
     /// "Record in Background"; `--recorder on|off` overrides it for one run without persisting.
     lazy var recorderSettings = RecorderSettings(override: HarnessOptions().recorder)
     private var recorderObserver: AnyCancellable?
@@ -150,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var powerModeObserver: NSObjectProtocol?
     private var changeObserver: AnyCancellable?
     private var metricObserver: AnyCancellable?
+    private var itemsObserver: AnyCancellable?
+    private var developerObserver: AnyCancellable?
     private var loadObserver: AnyCancellable?
     private var pageObserver: AnyCancellable?
     private var occlusionObserver: NSObjectProtocol?
@@ -190,7 +202,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         metricObserver = menuBar.$metric.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.menuBarMetricChanged() }
         }
-        loadObserver = monitor.menuBar.$reading.sink { [weak self] _ in
+        itemsObserver = menuBar.$composed.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.menuBarMetricChanged() }
+        }
+        developerObserver = pages.custom.developer.$enabled.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.menuBarMetricChanged() }
+        }
+        loadObserver = monitor.menuBar.$readings.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.updateStatus() }
         }
         pageObserver = monitor.$page.removeDuplicates().dropFirst().sink { [weak self] _ in
@@ -211,10 +229,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         applyRecorderSetting()
         setUpDeveloperMode()
-        monitor.setMenuBarMetric(menuBar.metric)
+        monitor.setMenuBarItems(menuBarItems)
         updateStatus()
+        renderMenuBarIfRequested()
         startHarnessIfRequested()
     }
+
+    /// What the menu bar shows, left to right: developer mode's composition, otherwise the one style.
+    var menuBarItems: [MenuBarMetric] { menuBar.shown(developerMode: pages.custom.developer.enabled) }
 
     /// Record in Background on or off.
     private func applyRecorderSetting() {
@@ -320,8 +342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = ui.pinned ? .applicationDefined : .transient
     }
 
+    /// The style, developer mode's composition or developer mode itself changed.
     private func menuBarMetricChanged() {
-        monitor.setMenuBarMetric(menuBar.metric)
+        monitor.setMenuBarItems(menuBarItems)
         updateStatus()
     }
 
@@ -333,17 +356,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// button at all, and one with a new number must not also replace the image.
     private func updateStatus() {
         guard let button = item?.button else { return }
-        let content = StatusItemPresentation.content(metric: menuBar.metric, battery: model.snapshot, reading: monitor.menuBar.reading)
+        let items = menuBarItems
+        let content = StatusItemPresentation.content(items: items, battery: model.snapshot, readings: monitor.menuBar.readings)
         let changes = StatusItemPresentation.changes(from: appliedStatus, to: content)
         guard !changes.isEmpty else { return }
         appliedStatus = content
         statusUpdateCount += 1
         if changes.contains(.image) {
-            if let graphic = content.graphic {
+            if !content.parts.isEmpty {
+                // Developer mode's composition: one image, new only when a part changed.
+                appliedGraphic = nil
+                button.image = DSMenuBarComposition.image(statusImages.slots(content.parts))
+                statusGlyphName = "composed:" + items.map { $0.rawValue }.joined(separator: "+")
+            } else if let graphic = content.graphic {
                 // A new image only when the quantised content changed (`changes` compared it).
                 if graphic != appliedGraphic { button.image = graphic.image }
                 appliedGraphic = graphic
-                statusGlyphName = "graphic:\(menuBar.metric.rawValue)"
+                statusGlyphName = "graphic:\(items.first?.rawValue ?? "")"
             } else {
                 appliedGraphic = nil
                 let resolved = statusImages.image(for: content)

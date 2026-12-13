@@ -171,9 +171,9 @@ final class MonitorModel: ObservableObject {
     private var terminated = false
     /// The user's choice, for the ⋯ menu (`AppDelegate` sets it and applies it).
     weak var recorderSettings: RecorderSettings?
-    /// What the menu bar item shows (`setMenuBarMetric`); the recorder feeds its reading.
+    /// What the menu bar item shows (`setMenuBarItems`); the recorder feeds its readings.
     let menuBar = MenuBarStore()
-    private(set) var menuBarMetric: MenuBarMetric = .iconOnly
+    private(set) var menuBarItems: [MenuBarMetric] = [.iconOnly]
     private var menuBarGeneration = 0
 
     /// `initial…` values seed preview renders without starting any reads. `systemRead` (or
@@ -286,7 +286,7 @@ final class MonitorModel: ObservableObject {
             : SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping, lowPower: lowPower)
         let hasBattery = battery.map { $0.snapshot.availability != .absent } ?? false
         recorder.apply(SamplingPolicy.recorderPlan(enabled: recorderEnabled, suspended: suspended, panelOpen: open,
-                                                   panelSampling: panel != nil, menuBar: menuBarMetric,
+                                                   panelSampling: panel != nil, menuBar: menuBarItems,
                                                    hasBattery: hasBattery, lowPower: lowPower))
         if open != panelOpen {
             panelOpen = open
@@ -783,20 +783,24 @@ final class MonitorModel: ObservableObject {
         configureSampling()
     }
 
-    /// The menu bar style: the recorder reads what it shows (with nothing else to read, only
-    /// that) and feeds it its readings (`menuBar`).
-    func setMenuBarMetric(_ metric: MenuBarMetric) {
-        guard metric != menuBarMetric else { return }
-        menuBarMetric = metric
+    func setMenuBarMetric(_ metric: MenuBarMetric) { setMenuBarItems([metric]) }
+
+    /// The menu bar's styles, left to right (one, or developer mode's composition): the
+    /// recorder reads what they show (with nothing else to read, only that) and feeds them
+    /// their readings in the same order (`menuBar`).
+    func setMenuBarItems(_ items: [MenuBarMetric]) {
+        guard items != menuBarItems else { return }
+        menuBarItems = items
         menuBarGeneration += 1
-        // A reading of another style means nothing to this one.
+        // A reading of other styles means nothing to these.
         menuBar.publish(nil)
         let generation = menuBarGeneration
-        recorder.setMenuBarFeed(metric: metric.needsLoadSampling ? metric : nil, generation: generation) { [weak self] reading, generation in
+        let fed = items.contains { $0.needsLoadSampling } ? items : []
+        recorder.setMenuBarFeed(metrics: fed, generation: generation) { [weak self] readings, generation in
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, generation == self.menuBarGeneration else { return }
-                    self.menuBar.publish(reading)
+                    self.menuBar.publish(readings)
                 }
             }
         }

@@ -52,27 +52,130 @@ enum MenuBarMetric: String, CaseIterable {
     static func resolve(stored: String?, hasBattery: Bool) -> MenuBarMetric {
         stored.flatMap { MenuBarMetric(rawValue: $0) } ?? defaultMetric(hasBattery: hasBattery)
     }
+
+    /// What a style measures. Developer mode's menu bar shows each at most once, in one of its
+    /// styles: a composition is a list of styles of different families.
+    enum Family: CaseIterable {
+        case cpu, memory, network, battery, icon
+
+        /// The styles that draw it, the first the one it is added with.
+        var styles: [MenuBarMetric] { MenuBarMetric.allCases.filter { $0.family == self } }
+        var label: String { L10n.menuBarFamily(self) }
+    }
+
+    var family: Family {
+        switch self {
+        case .cpu, .cpuGraph, .cores: return .cpu
+        case .memory, .cpuMemory: return .memory
+        case .network: return .network
+        case .battery: return .battery
+        case .iconOnly: return .icon
+        }
+    }
+
+    /// Developer mode's menu bar from a list of styles: in their order, one per family (the
+    /// first of a family wins); nil when none is left.
+    static func composition(_ styles: [MenuBarMetric]) -> [MenuBarMetric]? {
+        var families: [Family] = []
+        let kept = styles.filter { style in
+            defer { families.append(style.family) }
+            return !families.contains(style.family)
+        }
+        return kept.isEmpty ? nil : kept
+    }
+
+    /// The same from raw values ("cpuGraph"); unknown names are dropped.
+    static func composition(names: [String]) -> [MenuBarMetric]? {
+        composition(names.compactMap { MenuBarMetric(rawValue: $0) })
+    }
+
+    /// What a composition needs read: every style's parts.
+    static func parts(of styles: [MenuBarMetric]) -> SystemReadParts {
+        styles.reduce(into: SystemReadParts()) { $0.formUnion($1.parts) }
+    }
 }
 
 /// The user's menu bar choice. Only an explicit selection is written to UserDefaults
 /// (key `MenuBarMetric`); a harness override is applied for this run and never persisted.
+/// Developer mode's composition (several styles side by side) is stored apart, as a JSON
+/// array of raw values (key `MenuBarItems`), and checked when read (`MenuBarMetric.composition`).
 @MainActor
 final class MenuBarSettings: ObservableObject {
     static let defaultsKey = "MenuBarMetric"
+    static let itemsKey = "MenuBarItems"
 
     @Published private(set) var metric: MenuBarMetric
+    /// Developer mode's styles, left to right; nil until the user composes one (or after
+    /// Reset): developer mode then shows the single style (`items`).
+    @Published private(set) var composed: [MenuBarMetric]?
     private let defaults: UserDefaults
     private let persists: Bool
+    private let persistsItems: Bool
 
-    init(defaults: UserDefaults = .standard, hasBattery: Bool, override: MenuBarMetric? = nil) {
+    /// `itemsOverride` (`--menu-bar-items`) is shown and edited for this run, never stored.
+    init(defaults: UserDefaults = .standard, hasBattery: Bool, override: MenuBarMetric? = nil,
+         itemsOverride: [MenuBarMetric]? = nil) {
         self.defaults = defaults
         persists = override == nil
+        persistsItems = itemsOverride == nil
         metric = override ?? MenuBarMetric.resolve(stored: defaults.string(forKey: Self.defaultsKey), hasBattery: hasBattery)
+        composed = itemsOverride ?? defaults.data(forKey: Self.itemsKey).flatMap(Self.decode)
     }
 
     func select(_ metric: MenuBarMetric) {
         guard metric != self.metric else { return }
         self.metric = metric
         if persists { defaults.set(metric.rawValue, forKey: Self.defaultsKey) }
+    }
+
+    /// What developer mode's menu bar shows, left to right.
+    var items: [MenuBarMetric] { composed ?? [metric] }
+
+    /// What the menu bar shows: the composition in developer mode, the single style otherwise.
+    func shown(developerMode: Bool) -> [MenuBarMetric] { developerMode ? items : [metric] }
+
+    /// Developer mode's composition, checked; nil (or nothing valid) goes back to the single style.
+    func setItems(_ items: [MenuBarMetric]?) {
+        let next = items.flatMap { MenuBarMetric.composition($0) }
+        guard next != composed else { return }
+        composed = next
+        guard persistsItems else { return }
+        if let next {
+            defaults.set(Self.encode(next), forKey: Self.itemsKey)
+        } else {
+            defaults.removeObject(forKey: Self.itemsKey)
+        }
+    }
+
+    /// Adds a family in its first style at the right end, or removes it; the last one stays.
+    func toggle(_ family: MenuBarMetric.Family) {
+        if items.contains(where: { $0.family == family }) {
+            guard items.count > 1 else { return }
+            setItems(items.filter { $0.family != family })
+        } else {
+            setItems(items + family.styles.prefix(1))
+        }
+    }
+
+    /// Draws a family already shown in another of its styles, in the same place.
+    func choose(_ style: MenuBarMetric) {
+        setItems(items.map { $0.family == style.family ? style : $0 })
+    }
+
+    /// Moves a family one place left (-1) or right (+1).
+    func move(_ family: MenuBarMetric.Family, by offset: Int) {
+        guard let index = items.firstIndex(where: { $0.family == family }), items.indices.contains(index + offset) else { return }
+        var next = items
+        next.swapAt(index, index + offset)
+        setItems(next)
+    }
+
+    static func encode(_ items: [MenuBarMetric]) -> Data {
+        (try? JSONEncoder().encode(items.map { $0.rawValue })) ?? Data()
+    }
+
+    /// Anything but a JSON array of strings is nothing stored; unknown names are dropped.
+    static func decode(_ data: Data) -> [MenuBarMetric]? {
+        (try? JSONDecoder().decode([String].self, from: data)).flatMap { MenuBarMetric.composition(names: $0) }
     }
 }

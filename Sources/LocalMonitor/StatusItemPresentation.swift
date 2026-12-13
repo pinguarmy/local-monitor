@@ -19,6 +19,16 @@ enum MenuBarGraphic: Equatable, Sendable {
         }
     }
 
+    /// The same drawing into a context whose origin is the image's top left (a composed image).
+    func draw(in context: CGContext) {
+        switch self {
+        case .sparkline(let content): content.draw(in: context)
+        case .cores(let content): content.draw(in: context)
+        case .dual(let content): content.draw(in: context)
+        case .network(let content): content.draw(in: context)
+        }
+    }
+
     /// Width in points; it depends on the machine and the language only.
     var width: CGFloat {
         switch self {
@@ -121,6 +131,12 @@ struct StatusItemContent: Equatable {
     /// Graphic styles: the item's image (`symbols` is empty). Only the sparkline has a title
     /// after it (the percentage); the other graphic styles are the image alone.
     var graphic: MenuBarGraphic? = nil
+    /// Developer mode's composition: one content per style, left to right, drawn side by side
+    /// in one image (`DSMenuBarComposition`); the tooltip and the accessibility value say them all.
+    var parts: [StatusItemContent] = []
+    /// A part's room for its glyph when it is wider than the glyph shown (the battery keeps
+    /// room for the charging bolt); nil: the glyph's own width.
+    var glyphWidth: CGFloat? = nil
 }
 
 /// How the button arranges glyph and title once the glyph has (or has not) resolved.
@@ -242,6 +258,43 @@ enum StatusItemPresentation {
         }
     }
 
+    /// The battery glyph with the charging bolt beside it (`StatusItemImageCache`): the room a
+    /// composed battery keeps for its glyph, so plugging in does not move what follows.
+    static let chargingGlyphSize = CGSize(width: 32, height: 14)
+
+    /// What the menu bar shows for `items`, left to right, with `readings` in the same order.
+    /// One style is exactly that style's content; several are developer mode's composition:
+    /// each style's content as a part of one image, and what each shows said in the same
+    /// order in the tooltip and to VoiceOver (the icon, and a Mac without a battery, say nothing).
+    static func content(items: [MenuBarMetric], battery: BatterySnapshot, readings: [MenuBarReading]?) -> StatusItemContent {
+        guard items.count > 1 else { return content(metric: items.first ?? .iconOnly, battery: battery, reading: readings?.first) }
+        return composed(items: items, battery: battery, readings: readings)
+    }
+
+    /// `items` as parts of one image, however many there are.
+    static func composed(items: [MenuBarMetric], battery: BatterySnapshot, readings: [MenuBarReading]?) -> StatusItemContent {
+        func reading(_ index: Int) -> MenuBarReading? {
+            readings.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+        }
+        let hasBattery = battery.availability != .absent
+        var parts: [StatusItemContent] = []
+        var spoken: [String] = []
+        for (index, item) in items.enumerated() {
+            var part = content(metric: item, battery: battery, reading: reading(index))
+            if item == .battery && hasBattery {
+                part.glyphWidth = chargingGlyphSize.width
+                let status = BatteryPresentation.status(battery)
+                spoken.append(BatteryPresentation.percentage(battery).map { L10n.statusItemBatteryPart($0, status: status) } ?? status)
+            } else if item != .battery && item != .iconOnly {
+                spoken.append(part.accessibilityValue)
+            }
+            parts.append(part)
+        }
+        return StatusItemContent(symbols: [], title: "", toolTip: L10n.statusItemComposedToolTip(spoken),
+                                 accessibilityValue: L10n.statusItemComposedValue(spoken), showsChargingIndicator: false,
+                                 parts: parts)
+    }
+
     /// A glyph alone when there is no title; if no glyph resolves, the title alone, and the app
     /// name when that would be empty, so the item never disappears.
     static func layout(title: String, hasGlyph: Bool) -> StatusItemLayout {
@@ -255,7 +308,7 @@ enum StatusItemPresentation {
         guard let previous else { return .all }
         var changes: StatusItemChanges = []
         if previous.symbols != next.symbols || previous.showsChargingIndicator != next.showsChargingIndicator
-            || previous.graphic != next.graphic {
+            || previous.graphic != next.graphic || previous.parts != next.parts {
             changes.insert(.image)
         }
         if previous.title != next.title { changes.insert(.title) }
