@@ -31,19 +31,57 @@ struct MemoryPageView: View {
                                         apps: apps, carried: store.carried, range: selected)
         let content = state.table(from: processes)
         VStack(alignment: .leading, spacing: 0) {
+            ForEach(MemorySection.allCases, id: \.self) { section in
+                MemorySectionView(section: section, page: page, apps: apps, content: content, isSampling: store.isSampling,
+                                  processes: processes, state: state, hover: hover, ui: ui, range: range)
+            }
+        }
+    }
+}
+
+/// The sections of the Memory tab, in its order; each is also a block of a custom layout.
+enum MemorySection: CaseIterable {
+    /// Memory used with its trace and range (or the statement before the first sample).
+    case used
+    /// By kind and By app, with the list | map toggle.
+    case apps
+    /// The process table (list view only).
+    case table
+}
+
+/// One section of the Memory tab. `ruled` false leaves the rule above it to the grid of a
+/// custom layout.
+@MainActor
+struct MemorySectionView: View {
+    let section: MemorySection
+    let page: MemoryPage
+    let apps: [DSProcessApp]
+    let content: DSProcessTableContent
+    let isSampling: Bool
+    let processes: ProcessStore
+    let state: MemoryPageState
+    let hover: ChartHoverState
+    let ui: PanelUIState
+    let range: ChartRangeState
+    var ruled = true
+
+    var body: some View {
+        switch section {
+        case .used:
             if let header = page.header {
                 MemoryHeaderView(header: header, hover: hover, ui: ui, range: range)
             } else {
-                DSSection(showsRule: false) { PageStatement(title: store.isSampling ? L10n.sampling : L10n.systemNotSampled) }
+                DSSection(showsRule: false) { PageStatement(title: isSampling ? L10n.sampling : L10n.systemNotSampled) }
             }
+        case .apps:
             if page.composition != nil || !content.isEmpty {
-                DSSection {
+                DSSection(showsRule: ruled) {
                     if let composition = page.composition {
                         DSSectionHeader(L10n.byKindSection, meta: [.note(L10n.byKindNote)])
                         DSCompositionBar(composition: composition).equatable()
                     }
                     if !content.isEmpty {
-                        DSSectionHeader(L10n.byAppSection, meta: byAppMeta(page)) {
+                        DSSectionHeader(L10n.byAppSection, meta: byAppMeta) {
                             DSViewToggle(labels: [DSStrings.viewList, DSStrings.viewMap], selection: state.mode.rawValue) {
                                 state.setMode(MemoryPageState.ViewMode(rawValue: $0) ?? .list)
                             }
@@ -61,15 +99,16 @@ struct MemoryPageView: View {
                     }
                 }
             }
+        case .table:
             if !content.isEmpty && state.mode == .list {
-                DSSection {
+                DSSection(showsRule: ruled) {
                     ProcessTableView(content: content, apps: apps, state: state, ui: ui, processes: processes)
                 }
             }
         }
     }
 
-    private func byAppMeta(_ page: MemoryPage) -> [DSMetaItem] {
+    private var byAppMeta: [DSMetaItem] {
         guard let bytes = page.readableBytes, let total = MonitorFormat.bytes(bytes) else { return [] }
         return [.reading(L10n.footprintKey, total)]
     }
@@ -93,13 +132,15 @@ private struct AttributionBarHost: View {
 
 /// The treemap with the hover outline of the highlighted app.
 @MainActor
-private struct TreemapHost: View {
+struct TreemapHost: View {
     let items: [DSTreemapItem]
     let state: MemoryPageState
     @ObservedObject var highlight: MemoryHighlightState
+    /// A treemap block's own size.
+    var size = MemoryPageView.treemapSize
 
     var body: some View {
-        DSTreemapPanel(items: items, size: MemoryPageView.treemapSize,
+        DSTreemapPanel(items: items, size: size,
                        hoveredID: highlight.hoveredID,
                        onHover: { [state] in state.setHovered($0) },
                        onSelect: { [state] id in

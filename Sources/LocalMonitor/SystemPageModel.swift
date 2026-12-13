@@ -99,20 +99,22 @@ enum SystemPageModel {
 
     /// The same with the "Top" lines already built (`tops`). `history` is the window of
     /// `range`; `coreHistory` the heat strip's (`SystemStore.coreWindow`, `history` itself
-    /// when nil).
+    /// when nil). `only` builds one section and leaves the others out (a block of a custom
+    /// layout).
     static func make(snapshot: SystemSnapshot?, carried: DeltaValues, history: SystemHistory,
                      tops: SystemTops, extras: ExtraReadings, range: ChartRange = .twoMinutes,
-                     coreHistory: SystemHistory? = nil) -> SystemPage {
+                     coreHistory: SystemHistory? = nil, only: SystemSection? = nil) -> SystemPage {
         guard let snapshot else { return .empty }
         let displayed = SnapshotContinuity.displayed(snapshot, carried: carried)
-        return SystemPage(cpu: cpu(snapshot.cpu, displayed: displayed, history: history, processes: nil, top: tops.cpu,
-                                   range: range, coreHistory: coreHistory),
-                          memory: memory(snapshot.memory, processes: nil, top: tops.memory),
-                          network: network(snapshot.network, displayed: displayed, history: history, wifi: extras.wifi,
-                                           range: range),
-                          gpu: gpu(snapshot.gpu, history: history, range: range),
-                          disk: disk(snapshot, displayed: displayed),
-                          tiles: tiles(snapshot, temperatures: extras.temperatures))
+        func wants(_ section: SystemSection) -> Bool { only == nil || only == section }
+        return SystemPage(cpu: wants(.cpu) ? cpu(snapshot.cpu, displayed: displayed, history: history, processes: nil,
+                                                 top: tops.cpu, range: range, coreHistory: coreHistory) : nil,
+                          memory: wants(.memory) ? memory(snapshot.memory, processes: nil, top: tops.memory) : nil,
+                          network: wants(.network) ? network(snapshot.network, displayed: displayed, history: history,
+                                                             wifi: extras.wifi, range: range) : nil,
+                          gpu: wants(.gpuDisk) ? gpu(snapshot.gpu, history: history, range: range) : nil,
+                          disk: wants(.gpuDisk) ? disk(snapshot, displayed: displayed) : nil,
+                          tiles: wants(.machine) ? tiles(snapshot, temperatures: extras.temperatures) : [])
     }
 
     /// The "Top" lines of a process snapshot. `carriedCPU` stands in for the CPU of a group

@@ -17,10 +17,12 @@ struct CopyTileRow: View, Equatable {
     let tiles: [DSTile]
     var perRow = 4
     let ui: PanelUIState
+    /// The tile pitch: 97 pt, or a block's width shared by its tiles.
+    var pitch = DSGrid.tilePitch
     @DSTheme() private var palette
 
     static func == (lhs: CopyTileRow, rhs: CopyTileRow) -> Bool {
-        lhs.tiles == rhs.tiles && lhs.perRow == rhs.perRow
+        lhs.tiles == rhs.tiles && lhs.perRow == rhs.perRow && lhs.pitch == rhs.pitch
     }
 
     var body: some View {
@@ -32,8 +34,8 @@ struct CopyTileRow: View, Equatable {
                         ForEach(Array(row.enumerated()), id: \.element.id) { index, tile in
                             DSStatTile(tile: tile)
                                 .padding(.leading, index == 0 ? 0 : 13)
-                                .frame(minWidth: DSGrid.tilePitch,
-                                       maxWidth: index == row.count - 1 ? .infinity : DSGrid.tilePitch,
+                                .frame(minWidth: pitch,
+                                       maxWidth: index == row.count - 1 ? .infinity : pitch,
                                        alignment: .leading)
                                 .overlay(alignment: .leading) {
                                     if index > 0 { Rectangle().fill(palette.color(.rule)).frame(width: 1) }

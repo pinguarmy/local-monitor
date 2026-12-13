@@ -13,8 +13,14 @@ enum DSDotMatrixLayout {
     static let radius: CGFloat = 1.15
     static let size = CGSize(width: 186, height: 20)
 
+    /// The width of a matrix of `count` columns (186 pt for 46).
+    static func width(columns count: Int) -> CGFloat { CGFloat(count) * pitch + 2 }
+
+    /// The most columns that fit `width` (a block narrower than the GPU cell).
+    static func columns(fitting width: CGFloat) -> Int { min(columns, max(8, Int((width - 2) / pitch))) }
+
     /// The newest 46 samples, clamped to 0…100; a value that is not a number is a gap.
-    static func window(_ samples: [Double?]) -> [Double?] {
+    static func window(_ samples: [Double?], columns: Int = columns) -> [Double?] {
         DSSeries.window(samples, capacity: columns).map { sample -> Double? in
             guard let sample else { return nil }
             return min(100, max(0, sample))
@@ -38,8 +44,8 @@ enum DSDotMatrixLayout {
     }
 
     /// Lit dots for each of the 46 columns; a window that is not full is right-aligned.
-    static func lit(_ samples: [Double?]) -> [Int] {
-        let recent = window(samples)
+    static func lit(_ samples: [Double?], columns: Int = columns) -> [Int] {
+        let recent = window(samples, columns: columns)
         let ceiling = DSNiceScale.percentCeiling(peak: DSSeries.peak(recent))
         var result = [Int](repeating: 0, count: columns)
         let offset = columns - recent.count
@@ -74,17 +80,20 @@ struct DSDotMatrix: View, Equatable {
     var label: String = DSStrings.gpuUsage
     /// The window the columns span, as VoiceOver names it ("last 2 minutes").
     var spokenWindow: String = DSStrings.lastTwoMinutes
+    /// Fewer than 46 in a block narrower than the GPU cell (`DSDotMatrixLayout.columns(fitting:)`).
+    var columns: Int = DSDotMatrixLayout.columns
     @DSTheme() private var palette
 
     var body: some View {
-        if DSSeries.presentCount(DSDotMatrixLayout.window(samples)) > 0 {
+        if DSSeries.presentCount(DSDotMatrixLayout.window(samples, columns: columns)) > 0 {
             let colors = palette
-            let lit = DSDotMatrixLayout.lit(samples)
+            let count = columns
+            let lit = DSDotMatrixLayout.lit(samples, columns: count)
             Canvas { context, _ in
                 typealias L = DSDotMatrixLayout
                 var unlitPath = Path()
                 var litPath = Path()
-                for column in 0..<L.columns {
+                for column in 0..<count {
                     for row in 0..<L.rows {
                         let center = L.center(column: column, row: row)
                         let rect = CGRect(x: center.x - L.radius, y: center.y - L.radius,
@@ -99,7 +108,7 @@ struct DSDotMatrix: View, Equatable {
                 context.fill(unlitPath, with: .color(colors.track.color))
                 context.fill(litPath, with: .color(colors.accent.color))
             }
-            .frame(width: DSDotMatrixLayout.size.width, height: DSDotMatrixLayout.size.height)
+            .frame(width: DSDotMatrixLayout.width(columns: count), height: DSDotMatrixLayout.size.height)
             .dsInstrument(label: label, value: DSDotMatrixLayout.spoken(samples, window: spokenWindow))
         }
     }
@@ -123,6 +132,8 @@ struct DSHeatStripLayout: Equatable {
     let rowPitch: CGFloat
     let cellHeight: CGFloat
     let capacity: Int
+    /// The strip's width; a block narrower than the column narrows the cell pitch.
+    var width: CGFloat = DSHeatStripLayout.width
 
     /// Label column: the same 17 pt label and 6 pt gap as the segmented core strip.
     static let labelWidth: CGFloat = 23
@@ -140,8 +151,12 @@ struct DSHeatStripLayout: Equatable {
     ///   cells; beyond 16 logical cores each cluster becomes one row of its mean load.
     /// Loads are clamped to 0…100, a value that is not a number is a gap (no cell), and only
     /// the newest `capacity` samples of a row are used.
+    ///
+    /// A block of a custom layout may ask for `averaged` (one row per cluster, as beyond 16
+    /// cores) or `compact` rows (8 pt apart with 8 pt labels, as beyond 10 cores) to fit its
+    /// height; rows are never set closer than that.
     static func make(performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [],
-                     capacity: Int = 60) -> DSHeatStripLayout {
+                     capacity: Int = 60, averaged: Bool = false, compact forcesCompact: Bool = false) -> DSHeatStripLayout {
         let limit = max(2, capacity)
         func clean(_ rows: [[Double?]]) -> [[Double?]] {
             rows.map { row in
@@ -159,16 +174,17 @@ struct DSHeatStripLayout: Equatable {
         guard total > 0 else {
             return DSHeatStripLayout(groups: [], rowPitch: 10, cellHeight: 8, capacity: limit)
         }
-        if total > 16 {
+        if total > 16 || averaged {
             let rows = clusters.map { DSHeatRow(label: $0.0, samples: mean($0.1)) }
-            return DSHeatStripLayout(groups: [rows], rowPitch: 10, cellHeight: 8, capacity: limit)
+            return DSHeatStripLayout(groups: [rows], rowPitch: forcesCompact ? 8 : 10, cellHeight: forcesCompact ? 6.5 : 8,
+                                     capacity: limit)
         }
         var groups: [[DSHeatRow]] = clusters.map { cluster in
             cluster.1.enumerated().map { DSHeatRow(label: "\(cluster.0)\($0.offset + 1)", samples: $0.element) }
         }
         let split = !performanceRows.isEmpty && !efficiencyRows.isEmpty
         if !split { groups = [groups.flatMap { $0 }] }
-        let compact = total > 10
+        let compact = total > 10 || forcesCompact
         return DSHeatStripLayout(groups: groups, rowPitch: compact ? 8 : 10, cellHeight: compact ? 6.5 : 8, capacity: limit)
     }
 
@@ -232,13 +248,18 @@ struct DSHeatStripLayout: Equatable {
 
     /// Leading edge of the cell of sample `index` in a row of `count` samples (right-aligned).
     func cellX(index: Int, count: Int) -> CGFloat {
-        Self.labelWidth + CGFloat(index + capacity - min(count, capacity)) * Self.columnPitch
+        Self.labelWidth + CGFloat(index + capacity - min(count, capacity)) * columnPitch
+    }
+
+    /// `columnPitch` at the column's width; the value field keeps its room at any width.
+    var columnPitch: CGFloat {
+        width == Self.width ? Self.columnPitch : max(Self.cellWidth + 0.5, (width - Self.width + 60 * Self.columnPitch) / 60)
     }
 
     var size: CGSize {
         guard rowCount > 0 else { return .zero }
         let height = CGFloat(rowCount) * rowPitch - (rowPitch - cellHeight) + CGFloat(groups.count - 1) * Self.groupGap
-        return CGSize(width: Self.width, height: height)
+        return CGSize(width: width, height: height)
     }
 
     /// "Performance cores: 41, 35, 28, 19 percent. Efficiency cores: 22, 17 percent."
@@ -267,6 +288,10 @@ struct DSHeatStrip: View, Equatable {
     /// Cores that are neither, or every core of a machine without a P/E split.
     let other: [[Double?]]
     var capacity: Int = 60
+    /// A heat block's choices (`DSHeatStripLayout.make`); the System tab uses none of them.
+    var width: CGFloat = DSHeatStripLayout.width
+    var averaged = false
+    var compact = false
     @DSTheme() private var palette
 
     init(performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [], capacity: Int = 60) {
@@ -276,20 +301,28 @@ struct DSHeatStrip: View, Equatable {
         self.capacity = capacity
     }
 
+    /// The layout this strip draws.
+    var layout: DSHeatStripLayout {
+        var layout = DSHeatStripLayout.make(performance: performance, efficiency: efficiency, other: other,
+                                            capacity: capacity, averaged: averaged, compact: compact)
+        layout.width = width
+        return layout
+    }
+
     /// A machine without a P/E split: rows are labelled C1…Cn.
     init(cores: [[Double?]], capacity: Int = 60) {
         self.init(performance: [], efficiency: [], other: cores, capacity: capacity)
     }
 
     var body: some View {
-        let layout = DSHeatStripLayout.make(performance: performance, efficiency: efficiency, other: other, capacity: capacity)
-        if layout.rowCount > 0 {
+        let strip = self.layout
+        if strip.rowCount > 0 {
             let colors = palette
             Canvas { context, _ in
-                Self.draw(&context, layout: layout, colors: colors)
+                Self.draw(&context, layout: strip, colors: colors)
             }
-            .frame(width: layout.size.width, height: layout.size.height)
-            .dsInstrument(label: DSStrings.coreHistory, value: layout.spoken)
+            .frame(width: strip.size.width, height: strip.size.height)
+            .dsInstrument(label: DSStrings.coreHistory, value: strip.spoken)
         }
     }
 
@@ -312,7 +345,7 @@ struct DSHeatStrip: View, Equatable {
                              at: CGPoint(x: 0, y: middle), anchor: .leading)
                 if let current = row.current, let value = DSFormat.percent(current) {
                     context.draw(text(value, compact: compact, colors.color(.ink1)),
-                                 at: CGPoint(x: L.width, y: middle), anchor: .trailing)
+                                 at: CGPoint(x: layout.width, y: middle), anchor: .trailing)
                 }
                 let count = row.samples.count
                 for (index, sample) in row.samples.enumerated() {

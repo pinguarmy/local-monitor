@@ -78,6 +78,9 @@ enum DSCoreStripLayout: Equatable {
         return .bars(left: left, right: right, rowHeight: rowHeight)
     }
 
+    /// One of the two columns of a strip `width` wide (188 pt in the 388 pt column).
+    static func halfWidth(_ width: CGFloat) -> CGFloat { (width - DSGrid.gutter) / 2 }
+
     /// Lines a cluster of `count` cells wraps to.
     static func cellLines(_ count: Int) -> Int {
         max(1, (count + cellsPerLine - 1) / cellsPerLine)
@@ -149,12 +152,15 @@ struct DSCoreStrip: View, Equatable {
     let efficiency: [Double]
     /// Cores that are neither, or all cores of a machine without a P/E split.
     let other: [Double]
+    /// The strip's width (a cores block narrower than the column shortens the bars).
+    var width: CGFloat = DSGrid.column
     @DSTheme() private var palette
 
-    init(performance: [Double], efficiency: [Double], other: [Double] = []) {
+    init(performance: [Double], efficiency: [Double], other: [Double] = [], width: CGFloat = DSGrid.column) {
         self.performance = performance
         self.efficiency = efficiency
         self.other = other
+        self.width = width
     }
 
     /// A machine without a P/E split: cores are labelled C1…Cn.
@@ -166,23 +172,25 @@ struct DSCoreStrip: View, Equatable {
         let layout = DSCoreStripLayout.make(performance: performance, efficiency: efficiency, other: other)
         if layout != .none {
             let colors = palette
+            let stripWidth = width
+            let size = CGSize(width: width, height: layout.size.height)
             Canvas { context, _ in
                 switch layout {
                 case .none:
                     break
                 case .bars(let left, let right, let rowHeight):
-                    Self.drawBars(&context, columns: [left, right], rowHeight: rowHeight, colors: colors)
+                    Self.drawBars(&context, columns: [left, right], rowHeight: rowHeight, width: stripWidth, colors: colors)
                 case .cells(let clusters):
-                    Self.drawCells(&context, clusters: clusters, colors: colors)
+                    Self.drawCells(&context, clusters: clusters, width: stripWidth, colors: colors)
                 }
             }
-            .frame(width: layout.size.width, height: layout.size.height)
+            .frame(width: size.width, height: size.height)
             .background(alignment: .topLeading) {
                 // The core names ("P1"…"E4") never change between samples: drawn in a layer of
                 // their own, they are not shaped again for every new load.
                 if case .bars(let left, let right, let rowHeight) = layout {
                     DSCoreStripLabels(columns: [left.map(\.label), right.map(\.label)], rowHeight: rowHeight,
-                                      size: layout.size).equatable()
+                                      size: size).equatable()
                 }
             }
             .dsInstrument(label: DSStrings.coresLabel, value: layout.spoken)
@@ -191,11 +199,12 @@ struct DSCoreStrip: View, Equatable {
 
     /// The bars and the percentages; the core names are `DSCoreStripLabels`.
     private static func drawBars(_ context: inout GraphicsContext, columns: [[DSCoreRow]], rowHeight: CGFloat,
-                                 colors: DSPalette) {
+                                 width: CGFloat, colors: DSPalette) {
         typealias L = DSCoreStripLayout
-        let segments = DSSegments(count: 25, gap: 2, width: L.barWidth)
+        let half = DSCoreStripLayout.halfWidth(width)
+        let segments = DSSegments(count: 25, gap: 2, width: L.barWidth - (DSGrid.halfColumn - half))
         for (column, rows) in columns.enumerated() {
-            let x0 = CGFloat(column) * (DSGrid.halfColumn + DSGrid.gutter)
+            let x0 = CGFloat(column) * (half + DSGrid.gutter)
             for (index, row) in rows.enumerated() {
                 let midY = (CGFloat(index) + 0.5) * rowHeight
                 context.dsSegmentedBar(origin: CGPoint(x: x0 + L.labelWidth + L.labelGap, y: midY - L.barHeight / 2),
@@ -203,13 +212,14 @@ struct DSCoreStrip: View, Equatable {
                                        fraction: row.percent / 100, ink: .accent, palette: colors)
                 if let value = DSFormat.percent(row.percent) {
                     context.draw(DSType.text(value, .meta, colors.color(.ink1)),
-                                 at: CGPoint(x: x0 + DSGrid.halfColumn, y: midY), anchor: .trailing)
+                                 at: CGPoint(x: x0 + half, y: midY), anchor: .trailing)
                 }
             }
         }
     }
 
-    private static func drawCells(_ context: inout GraphicsContext, clusters: [DSCoreCluster], colors: DSPalette) {
+    private static func drawCells(_ context: inout GraphicsContext, clusters: [DSCoreCluster], width: CGFloat,
+                                  colors: DSPalette) {
         typealias L = DSCoreStripLayout
         var line = 0
         var track = Path()
@@ -220,7 +230,7 @@ struct DSCoreStrip: View, Equatable {
                          at: CGPoint(x: 0, y: midY), anchor: .leading)
             if let average = DSFormat.percent(cluster.average) {
                 context.draw(DSType.text(average, .meta, colors.color(.ink1)),
-                             at: CGPoint(x: DSGrid.column, y: midY), anchor: .trailing)
+                             at: CGPoint(x: width, y: midY), anchor: .trailing)
             }
             for (index, percent) in cluster.percents.enumerated() {
                 let row = line + index / L.cellsPerLine
@@ -254,7 +264,7 @@ struct DSCoreStripLabels: View, Equatable {
         let rowHeight = rowHeight
         Canvas { context, _ in
             for (column, labels) in columns.enumerated() {
-                let x0 = CGFloat(column) * (DSGrid.halfColumn + DSGrid.gutter)
+                let x0 = CGFloat(column) * (DSCoreStripLayout.halfWidth(size.width) + DSGrid.gutter)
                 for (index, label) in labels.enumerated() {
                     context.draw(DSType.text(label, .meta, colors.color(.ink2)),
                                  at: CGPoint(x: x0, y: (CGFloat(index) + 0.5) * rowHeight), anchor: .leading)
@@ -565,6 +575,8 @@ struct DSFineBar: View, Equatable {
     /// 0…1.
     let fraction: Double?
     let style: Style
+    /// Segments of the Mac charge gauge (`macCharge(percent:segments:)`).
+    var segments = DSFineBar.macSegments
     @DSTheme() private var palette
 
     /// Used space of a volume as a fraction 0…1.
@@ -577,10 +589,15 @@ struct DSFineBar: View, Equatable {
         DSFineBar(fraction: percent.map { $0 / 100 }, style: .deviceCharge)
     }
 
-    /// Charge of the Mac in percent, with the scale row.
-    static func macCharge(percent: Double?) -> DSFineBar {
-        DSFineBar(fraction: percent.map { $0 / 100 }, style: .macCharge)
+    /// Charge of the Mac in percent, with the scale row; a battery block narrower than the
+    /// Power tab draws it with fewer `segments` of the same pitch.
+    static func macCharge(percent: Double?, segments: Int = macSegments) -> DSFineBar {
+        DSFineBar(fraction: percent.map { $0 / 100 }, style: .macCharge, segments: segments)
     }
+
+    /// The Mac charge gauge's segments on the Power tab, and the pitch they keep in a block.
+    static let macSegments = 20
+    static let macPitch: CGFloat = 282.0 / 20
 
     struct Metrics: Equatable {
         let segments: DSSegments
@@ -592,7 +609,7 @@ struct DSFineBar: View, Equatable {
         var size: CGSize { CGSize(width: segments.width, height: height + scaleHeight) }
     }
 
-    static func metrics(_ style: Style) -> Metrics {
+    static func metrics(_ style: Style, segments count: Int = macSegments) -> Metrics {
         switch style {
         case .disk(let width):
             // An exact 4 pt pitch (3 pt cells, 1 pt gaps): every cell edge lands on a pixel at
@@ -606,7 +623,8 @@ struct DSFineBar: View, Equatable {
             return Metrics(segments: DSSegments(count: 50, gap: 1.5, width: DSGrid.column),
                            height: 8, radius: 0.75, scaleHeight: 0)
         case .macCharge:
-            return Metrics(segments: DSSegments(count: 20, gap: 2, width: 282),
+            let count = max(5, min(macSegments, count))
+            return Metrics(segments: DSSegments(count: count, gap: 2, width: count == macSegments ? 282 : CGFloat(count) * macPitch),
                            height: 22, radius: 1.5, scaleHeight: 16)
         }
     }
@@ -637,7 +655,7 @@ struct DSFineBar: View, Equatable {
     var body: some View {
         if let fraction, fraction.isFinite {
             let colors = palette
-            let metrics = Self.metrics(style)
+            let metrics = Self.metrics(style, segments: segments)
             let tone = Self.tone(style, fraction: fraction)
             Canvas { context, _ in
                 context.dsSegmentedBar(origin: .zero, segments: metrics.segments, height: metrics.height,

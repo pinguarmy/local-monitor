@@ -33,9 +33,9 @@ struct DevicesPageView: View {
     }
 }
 
-/// One section of the Devices tab.
+/// One section of the Devices tab; also a block of a custom layout.
 @MainActor
-private struct DevicesSectionView: View {
+struct DevicesSectionView: View {
     let section: DevicesPage.Section
     let page: DevicesPage
     let hasSnapshot: Bool
@@ -115,8 +115,9 @@ private struct DevicesSectionView: View {
     }
 }
 
-/// A row of a peripheral section; see `DevicesPage.Row`.
-private struct PeripheralRowView: View, Equatable {
+/// A row of a peripheral section; see `DevicesPage.Row`. The list blocks of a custom layout
+/// use it too.
+struct PeripheralRowView: View, Equatable {
     let row: DevicesPage.Row
     let ui: PanelUIState
     @DSTheme() private var palette

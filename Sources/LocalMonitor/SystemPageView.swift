@@ -17,12 +17,51 @@ struct SystemPageView: View {
     let showMemory: () -> Void
 
     var body: some View {
-        let selected = range.range
-        let page = SystemPageModel.make(snapshot: store.snapshot, carried: store.carried, history: store.window(selected),
-                                        tops: state.tops(from: processes), extras: extras.readings, range: selected,
-                                        coreHistory: store.coreWindow(selected))
-        let showsRange = page.cpu != nil || page.network != nil
+        let page = Self.page(store: store, processes: processes, extras: extras, state: state, range: range.range)
         VStack(alignment: .leading, spacing: 0) {
+            ForEach(SystemSection.allCases, id: \.self) { section in
+                SystemSectionView(section: section, page: page, store: store, state: state, hover: hover, ui: ui,
+                                  range: range, showMemory: showMemory)
+            }
+        }
+    }
+
+    /// The page for the stores' current values; `only` builds just that section (a block).
+    static func page(store: SystemStore, processes: ProcessStore, extras: ExtrasStore, state: SystemPageState,
+                     range selected: ChartRange, only: SystemSection? = nil) -> SystemPage {
+        SystemPageModel.make(snapshot: store.snapshot, carried: store.carried, history: store.window(selected),
+                             tops: state.tops(from: processes), extras: extras.readings, range: selected,
+                             coreHistory: store.coreWindow(selected), only: only)
+    }
+}
+
+/// The sections of the System tab, in its order; each is also a block of a custom layout.
+enum SystemSection: CaseIterable {
+    /// The range row and the CPU section (or the statement before the first sample).
+    case cpu
+    case memory
+    case network
+    case gpuDisk
+    case machine
+}
+
+/// One section of the System tab. `ruled` false leaves the rule above it to the grid of a
+/// custom layout.
+@MainActor
+struct SystemSectionView: View {
+    let section: SystemSection
+    let page: SystemPage
+    let store: SystemStore
+    let state: SystemPageState
+    let hover: ChartHoverState
+    let ui: PanelUIState
+    let range: ChartRangeState
+    let showMemory: () -> Void
+    var ruled = true
+
+    var body: some View {
+        switch section {
+        case .cpu:
             if store.snapshot == nil {
                 DSSection(showsRule: false) { PageStatement(title: store.isSampling ? L10n.sampling : L10n.systemNotSampled) }
             }
@@ -32,8 +71,9 @@ struct SystemPageView: View {
             if let cpu = page.cpu {
                 CPUSectionView(cpu: cpu, state: state, hover: hover, ui: ui, underRange: showsRange)
             }
+        case .memory:
             if let memory = page.memory {
-                DSSection(showsRule: page.cpu != nil) {
+                DSSection(showsRule: ruled && page.cpu != nil) {
                     DSSectionHeader(L10n.memorySection, meta: memory.meta)
                     if let composition = memory.composition {
                         DSCompositionBar(composition: composition).equatable()
@@ -48,18 +88,23 @@ struct SystemPageView: View {
                     }
                 }
             }
+        case .network:
             if let network = page.network {
-                NetworkSectionView(network: network, hover: hover, ui: ui)
+                NetworkSectionView(network: network, hover: hover, ui: ui, showsRule: ruled)
             }
+        case .gpuDisk:
             if page.gpu != nil || page.disk != nil {
-                DSRule()
+                if ruled { DSRule() }
                 TwinCellView(gpu: page.gpu, disk: page.disk, ui: ui)
             }
+        case .machine:
             if !page.tiles.isEmpty {
-                DSSection { CopyTileRow(tiles: page.tiles, ui: ui).equatable() }
+                DSSection(showsRule: ruled) { CopyTileRow(tiles: page.tiles, ui: ui).equatable() }
             }
         }
     }
+
+    private var showsRange: Bool { page.cpu != nil || page.network != nil }
 }
 
 @MainActor
@@ -130,9 +175,10 @@ private struct NetworkSectionView: View {
     let network: SystemPage.Network
     let hover: ChartHoverState
     let ui: PanelUIState
+    var showsRule = true
 
     var body: some View {
-        DSSection {
+        DSSection(showsRule: showsRule) {
             HoverSectionHeader(L10n.networkSection, meta: network.meta, chart: .network, hover: hover,
                                reading: { [network] slot in Self.crosshair(network, slot: slot).reading },
                                readout: { [network] in
@@ -202,9 +248,12 @@ private struct TwinCellView: View {
 }
 
 @MainActor
-private struct GPUCell: View {
+struct GPUCell: View {
     let gpu: SystemPage.GPU
     let ui: PanelUIState
+    /// Fewer in a GPU block narrower than the half column.
+    var columns = DSDotMatrixLayout.columns
+    var showsCaption = true
     @DSTheme() private var palette
 
     var body: some View {
@@ -212,9 +261,9 @@ private struct GPUCell: View {
             DSSectionHeader(L10n.gpuSection, meta: gpu.value.map { [.reading(nil, $0, strong: true)] } ?? [])
                 .copyOnClick(gpu.value.map { "\(L10n.gpuSection) \($0)" }, ui)
             if gpu.showsMatrix {
-                DSDotMatrix(samples: gpu.samples, spokenWindow: gpu.spokenWindow).equatable()
+                DSDotMatrix(samples: gpu.samples, spokenWindow: gpu.spokenWindow, columns: columns).equatable()
             }
-            if let caption = gpu.caption {
+            if showsCaption, let caption = gpu.caption {
                 DSType.text(caption, .meta, .ink3, in: palette)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -225,10 +274,12 @@ private struct GPUCell: View {
 }
 
 @MainActor
-private struct DiskCell: View {
+struct DiskCell: View {
     let disk: SystemPage.Disk
     let width: CGFloat
     let ui: PanelUIState
+    /// A one-row disk block: the header over the volumes' bars, without their lines.
+    var compact = false
     @DSTheme() private var palette
 
     var body: some View {
@@ -239,18 +290,20 @@ private struct DiskCell: View {
                 ForEach(disk.volumes) { volume in
                     VStack(alignment: .leading, spacing: 5) {
                         DSFineBar.disk(usedFraction: volume.usedFraction, width: width).equatable()
-                        HStack(spacing: 6) {
-                            DSType.text(volume.name, .meta, .ink2, in: palette).lineLimit(1).truncationMode(.tail)
-                            Spacer(minLength: 0)
-                            DSType.text(volume.usage, .meta, .ink2, in: palette).dsSingleLine()
+                        if !compact {
+                            HStack(spacing: 6) {
+                                DSType.text(volume.name, .meta, .ink2, in: palette).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 0)
+                                DSType.text(volume.usage, .meta, .ink2, in: palette).dsSingleLine()
+                            }
                         }
                     }
                     .copyOnClick("\(volume.name) \(volume.usage)", ui)
                 }
-                if disk.moreVolumes > 0 {
+                if disk.moreVolumes > 0 && !compact {
                     DSType.text(DSStrings.more(disk.moreVolumes), .meta, .ink3, in: palette)
                 }
-                if disk.read != nil || disk.write != nil {
+                if !compact && (disk.read != nil || disk.write != nil) {
                     HStack(spacing: 6) {
                         if let read = disk.read { rate(L10n.readKey, read) }
                         Spacer(minLength: 0)

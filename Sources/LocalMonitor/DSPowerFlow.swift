@@ -163,6 +163,8 @@ struct DSPowerFlow: View, Equatable {
     let systemWatts: Double?
     let batteryWatts: Double?
     let onBattery: Bool
+    /// The diagram's width: the consumer boxes take what the source and wires leave.
+    var width: CGFloat = DSPowerFlowGeometry.size.width
     @DSTheme() private var palette
 
     var body: some View {
@@ -175,10 +177,11 @@ struct DSPowerFlow: View, Equatable {
             DSTileRow(tiles: nodes.map { DSTile(label: $0.label, value: .reading($0.parts)) })
         case .adapter, .battery:
             let colors = palette
+            let extra = width - DSPowerFlowGeometry.size.width
             Canvas { context, _ in
-                Self.draw(&context, form: form, colors: colors)
+                Self.draw(&context, form: form, extra: extra, colors: colors)
             }
-            .frame(width: DSPowerFlowGeometry.size.width, height: DSPowerFlowGeometry.size.height)
+            .frame(width: width, height: DSPowerFlowGeometry.size.height)
             .dsInstrument(label: DSStrings.powerFlow, value: form.spoken)
         }
     }
@@ -223,10 +226,14 @@ struct DSPowerFlow: View, Equatable {
         return path
     }
 
-    private static func draw(_ context: inout GraphicsContext, form: DSPowerFlowForm, colors: DSPalette) {
+    private static func draw(_ context: inout GraphicsContext, form: DSPowerFlowForm, extra: CGFloat, colors: DSPalette) {
         typealias G = DSPowerFlowGeometry
         let wire = StrokeStyle(lineWidth: G.wireWidth, lineCap: .butt, lineJoin: .miter)
         let sourceY = G.source.midY
+        // The consumer boxes grow or shrink with the width; the source and wires stay.
+        let single = CGRect(x: G.single.minX, y: G.single.minY, width: G.single.width + extra, height: G.single.height)
+        let upper = CGRect(x: G.upper.minX, y: G.upper.minY, width: G.upper.width + extra, height: G.upper.height)
+        let lower = CGRect(x: G.lower.minX, y: G.lower.minY, width: G.lower.width + extra, height: G.lower.height)
         switch form {
         case .none, .tiles:
             return
@@ -234,8 +241,8 @@ struct DSPowerFlow: View, Equatable {
             // Discharging is not the accent's business: the one arrow is neutral.
             let color = colors.color(.ink2)
             drawStacked(&context, node: battery, rect: G.source, colors: colors)
-            drawInline(&context, node: system, rect: G.single, colors: colors)
-            let tip = CGPoint(x: G.single.minX - 1, y: sourceY)
+            drawInline(&context, node: system, rect: single, colors: colors)
+            let tip = CGPoint(x: single.minX - 1, y: sourceY)
             var line = Path()
             line.move(to: CGPoint(x: G.source.maxX, y: sourceY))
             line.addLine(to: CGPoint(x: tip.x - G.arrow.width + 1, y: sourceY))
@@ -247,31 +254,31 @@ struct DSPowerFlow: View, Equatable {
             guard let system, let battery else {
                 // One consumer: a straight wire, no junction.
                 guard let node = system ?? battery else { return }
-                drawInline(&context, node: node, rect: G.single, colors: colors)
-                let tip = CGPoint(x: G.single.minX - 1, y: sourceY)
+                drawInline(&context, node: node, rect: single, colors: colors)
+                let tip = CGPoint(x: single.minX - 1, y: sourceY)
                 let branch: DSPowerBranch = node.kind == .battery ? .of(batteryWatts: node.watts) : .charging
                 drawBranch(&context, from: G.source.maxX, tip: tip, branch: branch, colors: colors, style: wire)
                 return
             }
-            drawInline(&context, node: system, rect: G.upper, colors: colors)
-            drawInline(&context, node: battery, rect: G.lower, colors: colors)
+            drawInline(&context, node: system, rect: upper, colors: colors)
+            drawInline(&context, node: battery, rect: lower, colors: colors)
             var trunk = Path()
             trunk.move(to: CGPoint(x: G.source.maxX, y: sourceY))
             trunk.addLine(to: CGPoint(x: G.junctionX, y: sourceY))
             trunk.move(to: CGPoint(x: G.junctionX, y: sourceY))
-            trunk.addLine(to: CGPoint(x: G.junctionX, y: G.upper.midY))
+            trunk.addLine(to: CGPoint(x: G.junctionX, y: upper.midY))
             context.stroke(trunk, with: .color(accent), style: StrokeStyle(lineWidth: G.wireWidth, lineCap: .square, lineJoin: .miter))
-            drawBranch(&context, from: G.junctionX, tip: CGPoint(x: G.upper.minX - 1, y: G.upper.midY),
+            drawBranch(&context, from: G.junctionX, tip: CGPoint(x: upper.minX - 1, y: upper.midY),
                        branch: .charging, colors: colors, style: wire)
             let state = DSPowerBranch.of(batteryWatts: battery.watts)
             // The drop to the battery branch takes the branch's colour: it carries that flow.
             let dropColor: Color = state == .charging ? accent : colors.color(state == .discharging ? .ink2 : .ink3)
             var drop = Path()
             drop.move(to: CGPoint(x: G.junctionX, y: sourceY))
-            drop.addLine(to: CGPoint(x: G.junctionX, y: G.lower.midY))
+            drop.addLine(to: CGPoint(x: G.junctionX, y: lower.midY))
             context.stroke(drop, with: .color(dropColor),
                            style: StrokeStyle(lineWidth: G.wireWidth, lineCap: .square, lineJoin: .miter, dash: state == .idle ? [1, 3] : []))
-            drawBranch(&context, from: G.junctionX, tip: CGPoint(x: G.lower.minX - 1, y: G.lower.midY),
+            drawBranch(&context, from: G.junctionX, tip: CGPoint(x: lower.minX - 1, y: lower.midY),
                        branch: state, colors: colors, style: wire)
             context.fill(Path(ellipseIn: CGRect(x: G.junctionX - 2, y: sourceY - 2, width: 4, height: 4)), with: .color(accent))
         }

@@ -11,16 +11,46 @@ struct PowerPageView: View {
     let ui: PanelUIState
 
     /// The spacing of the history's samples: the Power tab's refresh interval.
-    private var historyInterval: TimeInterval {
+    static var historyInterval: TimeInterval {
         SamplingPolicy.batteryInterval(panelVisible: true, page: .power, isSleeping: false,
                                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, hasBattery: true) ?? 5
     }
 
     var body: some View {
-        let interval = historyInterval
-        let page = PowerPageModel.make(battery: battery.snapshot, history: power.history, historyInterval: interval,
+        let page = PowerPageModel.make(battery: battery.snapshot, history: power.history, historyInterval: Self.historyInterval,
                                        systemPower: extras.readings.systemPower)
         VStack(alignment: .leading, spacing: 0) {
+            ForEach(PowerSection.allCases, id: \.self) { section in
+                PowerSectionView(section: section, page: page, hover: hover, ui: ui)
+            }
+        }
+    }
+}
+
+/// The sections of the Power tab, in its order; each is also a block of a custom layout.
+enum PowerSection: CaseIterable {
+    /// The charge, or the statement of a Mac without a readable battery.
+    case battery
+    case flow
+    case history
+    case health
+    case electrical
+    case notes
+}
+
+/// One section of the Power tab. `ruled` false leaves the rule above it to the grid of a
+/// custom layout.
+@MainActor
+struct PowerSectionView: View {
+    let section: PowerSection
+    let page: PowerPage
+    let hover: ChartHoverState
+    let ui: PanelUIState
+    var ruled = true
+
+    var body: some View {
+        switch section {
+        case .battery:
             if let statement = page.statement {
                 DSSection(showsRule: false) { PageStatement(title: statement.title, detail: statement.message) }
             }
@@ -36,15 +66,17 @@ struct PowerPageView: View {
                     }
                 }
             }
+        case .flow:
             if let flow = page.flow {
-                DSSection(showsRule: page.charge != nil || page.statement != nil) {
+                DSSection(showsRule: ruled && (page.charge != nil || page.statement != nil)) {
                     DSSectionHeader(L10n.powerFlowSection, meta: flow.meta)
                     DSPowerFlow(adapterMaxWatts: flow.adapterMaxWatts, systemWatts: flow.systemWatts,
                                 batteryWatts: flow.batteryWatts, onBattery: flow.onBattery).equatable()
                 }
             }
+        case .history:
             if let history = page.history {
-                DSSection {
+                DSSection(showsRule: ruled) {
                     HoverSectionHeader(L10n.batteryPowerSection, meta: history.meta, chart: .batteryPower, hover: hover,
                                        reading: { [history] slot in
                                            DSChartCrosshair.signed(samples: history.samples, hoveredSlot: slot, onHover: { _ in }).reading
@@ -59,8 +91,9 @@ struct PowerPageView: View {
                     DSSignedLegend().equatable().padding(.top, 4)
                 }
             }
+        case .health:
             if let health = page.health {
-                DSSection {
+                DSSection(showsRule: ruled) {
                     DSSectionHeader(L10n.healthSection, meta: health.meta)
                     if let ratio = health.ratio {
                         DSTickGauge(percent: ratio).equatable()
@@ -68,14 +101,16 @@ struct PowerPageView: View {
                     CopyTileRow(tiles: health.tiles, ui: ui).equatable().padding(.top, health.ratio == nil ? 0 : 9)
                 }
             }
+        case .electrical:
             if !page.electrical.isEmpty {
-                DSSection {
+                DSSection(showsRule: ruled) {
                     DSSectionHeader(L10n.electricalSection, meta: page.electricalMeta)
                     CopyTileRow(tiles: page.electrical, ui: ui).equatable()
                 }
             }
+        case .notes:
             if !page.notes.isEmpty {
-                DSSection {
+                DSSection(showsRule: ruled) {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(page.notes, id: \.self) { DSCaption(text: $0) }
                     }

@@ -431,6 +431,9 @@ struct DSTile: Equatable, Identifiable {
     let label: String
     let value: DSTileValue
     var tone: DSTone = .normal
+    /// Readings after the value on the same line, in the meta style (a block of a custom
+    /// layout: "23 %  load 2.14"); it gives way first when the line is short.
+    var detail: String? = nil
 
     var id: String { label }
 }
@@ -488,12 +491,18 @@ struct DSStatTile: View, Equatable {
                 // below its neighbours (see `valueWidth`).
                 valueText
                     .lineLimit(1)
+                    .layoutPriority(1)
+                if let detail = tile.detail {
+                    DSType.text(detail, .meta, .ink2, in: palette)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             .frame(height: 16)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: tile.label))
-        .accessibilityValue(Text(verbatim: tile.value.spoken))
+        .accessibilityValue(Text(verbatim: [tile.value.spoken, tile.detail].compactMap { $0 }.joined(separator: ", ")))
     }
 }
 

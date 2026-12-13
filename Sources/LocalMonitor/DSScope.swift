@@ -28,12 +28,14 @@ struct DSScopeScale: Equatable {
     var isUsable: Bool { maximum.isFinite && maximum > 0 }
 }
 
-/// The two sizes a scope trace comes in.
+/// The sizes a scope trace comes in.
 enum DSScopeSize: Equatable {
     /// System tab, CPU: 296 × 62 pt (plot 276 × 50, 20 pt gutter, 12 pt label row).
     case system
     /// Memory tab, memory used: 248 × 52 pt (plot 228 × 40).
     case memory
+    /// A chart block of a custom layout: as wide as its block, the plot as high as it allows.
+    case fitted(width: CGFloat, plotHeight: CGFloat)
 }
 
 /// Where things are in a scope trace; shared with the hover overlay.
@@ -51,8 +53,13 @@ struct DSScopeGeometry: Equatable {
     static let labelRow: CGFloat = 12
 
     static func make(_ size: DSScopeSize, capacity: Int = 60) -> DSScopeGeometry {
-        let width: CGFloat = size == .system ? 296 : 248
-        let plotHeight: CGFloat = size == .system ? 50 : 40
+        let width: CGFloat
+        let plotHeight: CGFloat
+        switch size {
+        case .system: (width, plotHeight) = (296, 50)
+        case .memory: (width, plotHeight) = (248, 40)
+        case .fitted(let fittedWidth, let fittedHeight): (width, plotHeight) = (max(80, fittedWidth), max(24, fittedHeight))
+        }
         // The top line sits 3.5 pt inside the plot so a trace at 100 % keeps its full stroke.
         return DSScopeGeometry(size: CGSize(width: width, height: plotHeight + labelRow),
                                plotWidth: width - gutter, top: 3.5, baseline: plotHeight - 0.5,
@@ -204,7 +211,9 @@ enum DSMirrorGeometry {
     static let center: CGFloat = 23.5
     static let bottom: CGFloat = 44.5
 
-    static func layout(capacity: Int) -> DSSeriesLayout { DSSeriesLayout(capacity: capacity, width: plotWidth) }
+    static func layout(capacity: Int, width: CGFloat = size.width) -> DSSeriesLayout {
+        DSSeriesLayout(capacity: capacity, width: width - (size.width - plotWidth))
+    }
 
     /// The window of one direction; a rate cannot be negative, so a negative one is drawn as zero.
     static func rates(_ samples: [Double?], capacity: Int) -> [Double?] {
@@ -263,23 +272,27 @@ struct DSMirrorChart: View, Equatable {
     let upload: [Double?]
     var capacity: Int = 60
     var label: String = DSStrings.networkHistory
+    /// The chart's width; the plot is what the gutter leaves (a chart block sets it).
+    var width: CGFloat = DSMirrorGeometry.size.width
     @DSTheme() private var palette
 
     var body: some View {
         let colors = palette
-        let layout = DSMirrorGeometry.layout(capacity: capacity)
+        let layout = DSMirrorGeometry.layout(capacity: capacity, width: width)
         let down = DSMirrorGeometry.rates(download, capacity: layout.capacity)
         let up = DSMirrorGeometry.rates(upload, capacity: layout.capacity)
+        let chartWidth = width
         Canvas { context, _ in
-            Self.draw(&context, download: down, upload: up, layout: layout, colors: colors)
+            Self.draw(&context, download: down, upload: up, layout: layout, width: chartWidth, colors: colors)
         }
-        .frame(width: DSMirrorGeometry.size.width, height: DSMirrorGeometry.size.height)
+        .frame(width: width, height: DSMirrorGeometry.size.height)
         .dsInstrument(label: label, value: DSMirrorGeometry.spoken(download: down, upload: up))
     }
 
     private static func draw(_ context: inout GraphicsContext, download: [Double?], upload: [Double?],
-                             layout: DSSeriesLayout, colors: DSPalette) {
+                             layout: DSSeriesLayout, width: CGFloat, colors: DSPalette) {
         typealias G = DSMirrorGeometry
+        let plotWidth = layout.width
         let gridColor = colors.ink3.color(opacity: 0.7)
         let labelColor = colors.color(.ink3)
         let downCeiling = G.ceiling(download)
@@ -288,15 +301,15 @@ struct DSMirrorChart: View, Equatable {
         let upLines = upCeiling.map { ceiling in DSSeries.polylines(upload, layout: layout) { G.yUpload($0, ceiling: ceiling) } } ?? []
         context.drawLayer { layer in
             if downCeiling != nil {
-                layer.dsDotted(y: G.top, from: 0, to: G.plotWidth, color: gridColor)
+                layer.dsDotted(y: G.top, from: 0, to: plotWidth, color: gridColor)
                 layer.dsTrace(downLines, baseline: G.center, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
             }
             if upCeiling != nil {
-                layer.dsDotted(y: G.bottom, from: 0, to: G.plotWidth, color: gridColor)
+                layer.dsDotted(y: G.bottom, from: 0, to: plotWidth, color: gridColor)
                 layer.dsTrace(upLines, baseline: G.center, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
             }
             // The baseline goes on after the halves: it is the axis both stand on.
-            layer.dsLine(from: CGPoint(x: 0, y: G.center), to: CGPoint(x: G.plotWidth, y: G.center), color: colors.color(.axis))
+            layer.dsLine(from: CGPoint(x: 0, y: G.center), to: CGPoint(x: plotWidth, y: G.center), color: colors.color(.axis))
             // "Now" on each half, as on the scope trace and the signed history: a dot in a ring
             // cut out of the line, area and baseline under it. A half whose newest rate is
             // missing has none.
@@ -308,10 +321,10 @@ struct DSMirrorChart: View, Equatable {
             }
         }
         if let ceiling = downCeiling, let text = DSFormat.compactBytes(ceiling) {
-            context.dsGutterLabel(text, right: G.size.width, centerY: G.top + 4.5, limits: 4.5...(G.center - 5), color: labelColor)
+            context.dsGutterLabel(text, right: width, centerY: G.top + 4.5, limits: 4.5...(G.center - 5), color: labelColor)
         }
         if let ceiling = upCeiling, let text = DSFormat.compactBytes(ceiling) {
-            context.dsGutterLabel(text, right: G.size.width, centerY: G.bottom - 4.5,
+            context.dsGutterLabel(text, right: width, centerY: G.bottom - 4.5,
                                   limits: (G.center + 5)...(G.size.height - 4.5), color: labelColor)
         }
     }
@@ -382,7 +395,9 @@ enum DSSignedGeometry {
     static let zero: CGFloat = 26.5
     static let bottom: CGFloat = 49.5
 
-    static func layout(capacity: Int) -> DSSeriesLayout { DSSeriesLayout(capacity: capacity, width: plotWidth) }
+    static func layout(capacity: Int, width: CGFloat = size.width) -> DSSeriesLayout {
+        DSSeriesLayout(capacity: capacity, width: width - (size.width - plotWidth))
+    }
 
     /// The symmetric ceiling for a window, or nil while it has fewer than two samples: without
     /// data there is no scale to draw, only the zero line.
@@ -426,24 +441,29 @@ struct DSSignedHistory: View, Equatable {
     var capacity: Int = 60
     var axis: DSTimeAxis = .twoMinutes
     var label: String = DSStrings.batteryPower
+    /// The chart's width; the plot is what the gutter leaves (a chart block sets it).
+    var width: CGFloat = DSSignedGeometry.size.width
     @DSTheme() private var palette
 
     var body: some View {
         let colors = palette
-        let layout = DSSignedGeometry.layout(capacity: capacity)
+        let layout = DSSignedGeometry.layout(capacity: capacity, width: width)
         let window = DSSeries.window(samples, capacity: layout.capacity)
+        let chartWidth = width
         Canvas { context, _ in
-            Self.draw(&context, samples: window, layout: layout, colors: colors)
+            Self.draw(&context, samples: window, layout: layout, width: chartWidth, colors: colors)
         }
-        .frame(width: DSSignedGeometry.size.width, height: DSSignedGeometry.size.height)
+        .frame(width: width, height: DSSignedGeometry.size.height)
         .dsInstrument(label: label, value: DSSignedGeometry.spoken(window, window: axis.spokenWindow))
     }
 
-    private static func draw(_ context: inout GraphicsContext, samples: [Double?], layout: DSSeriesLayout, colors: DSPalette) {
+    private static func draw(_ context: inout GraphicsContext, samples: [Double?], layout: DSSeriesLayout, width: CGFloat,
+                             colors: DSPalette) {
         typealias G = DSSignedGeometry
         let axisColor = colors.color(.axis)
+        let plotWidth = layout.width
         guard let ceiling = G.ceiling(samples) else {
-            context.dsLine(from: CGPoint(x: 0, y: G.zero), to: CGPoint(x: G.plotWidth, y: G.zero), color: axisColor)
+            context.dsLine(from: CGPoint(x: 0, y: G.zero), to: CGPoint(x: plotWidth, y: G.zero), color: axisColor)
             return
         }
         let gridColor = colors.ink3.color(opacity: 0.7)
@@ -453,11 +473,11 @@ struct DSSignedHistory: View, Equatable {
         let down = DSSeries.polylines(parts.negative, layout: layout) { G.y($0, ceiling: ceiling) }
         let newest: Double? = samples.last ?? nil
         context.drawLayer { layer in
-            layer.dsDotted(y: G.top, from: 0, to: G.plotWidth, color: gridColor)
-            layer.dsDotted(y: G.bottom, from: 0, to: G.plotWidth, color: gridColor)
+            layer.dsDotted(y: G.top, from: 0, to: plotWidth, color: gridColor)
+            layer.dsDotted(y: G.bottom, from: 0, to: plotWidth, color: gridColor)
             layer.dsTrace(down, baseline: G.zero, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
             layer.dsTrace(up, baseline: G.zero, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
-            layer.dsLine(from: CGPoint(x: 0, y: G.zero), to: CGPoint(x: G.plotWidth, y: G.zero), color: axisColor)
+            layer.dsLine(from: CGPoint(x: 0, y: G.zero), to: CGPoint(x: plotWidth, y: G.zero), color: axisColor)
             if let newest, newest >= 0.05, let point = up.last?.last {
                 layer.dsEndDot(at: point, color: colors.accent.color)
             } else if let newest, newest <= -0.05, let point = down.last?.last {
@@ -465,9 +485,9 @@ struct DSSignedHistory: View, Equatable {
             }
         }
         let limits: ClosedRange<CGFloat> = 4.5...(G.size.height - 4.5)
-        context.dsGutterLabel(DSFormat.signedWhole(ceiling), right: G.size.width, centerY: G.top, limits: limits, color: labelColor)
-        context.dsGutterLabel("0", right: G.size.width, centerY: G.zero, limits: limits, color: labelColor)
-        context.dsGutterLabel(DSFormat.signedWhole(-ceiling), right: G.size.width, centerY: G.bottom, limits: limits, color: labelColor)
+        context.dsGutterLabel(DSFormat.signedWhole(ceiling), right: width, centerY: G.top, limits: limits, color: labelColor)
+        context.dsGutterLabel("0", right: width, centerY: G.zero, limits: limits, color: labelColor)
+        context.dsGutterLabel(DSFormat.signedWhole(-ceiling), right: width, centerY: G.bottom, limits: limits, color: labelColor)
     }
 }
 

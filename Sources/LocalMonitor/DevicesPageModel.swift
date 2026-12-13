@@ -434,16 +434,19 @@ enum DevicesPageModel {
 
     // MARK: Layout
 
-    /// The row with `wraps` set when its name and readings do not fit on one line.
-    static func laidOut(_ row: DevicesPage.Row) -> DevicesPage.Row {
+    /// The row with `wraps` set when its name and readings do not fit on one line (of the
+    /// column, or of a list block `width` wide).
+    static func laidOut(_ row: DevicesPage.Row) -> DevicesPage.Row { laidOut(row, width: DSGrid.column) }
+
+    static func laidOut(_ row: DevicesPage.Row, width: CGFloat) -> DevicesPage.Row {
         var row = row
-        row.wraps = !fits(row)
+        row.wraps = !fits(row, width: width)
         return row
     }
 
     /// Whether name, tag and readings fit on one line of the 388 pt column.
-    static func fits(_ row: DevicesPage.Row) -> Bool {
-        nameWidth(row) + DevicesLayout.nameGap + readingsWidth(row) <= DSGrid.column
+    static func fits(_ row: DevicesPage.Row, width: CGFloat = DSGrid.column) -> Bool {
+        nameWidth(row) + DevicesLayout.nameGap + readingsWidth(row) <= width
     }
 
     static func nameWidth(_ row: DevicesPage.Row) -> CGFloat {
