@@ -58,10 +58,11 @@ private let sections: [Section] = [
         })
     },
     Section(flag: "--system", key: "system", help: """
-        --system: CPU (with per-core usage), GPU, memory, disks (with the space macOS can free
-                   for important work, asked at most every 5 minutes), disk I/O and network.
+        --system: CPU (with per-core usage), GPU, memory, disks, disk I/O and network.
         """) { _ in
-        let reader = SystemReader(volumeUsageCapacity: true)
+        // Not the purgeable space: asking macOS for it costs about 15 ms and hundreds of log
+        // lines per volume, too much for a section that --all and --watch read every time.
+        let reader = SystemReader()
         return SectionReader(baseline: { _ = reader.read() }, read: { SectionResult(value: reader.read()) })
     },
     Section(flag: "--host", key: "host", help: """
