@@ -154,7 +154,7 @@ final class PanelScrollPositions {
 
 /// Behind a page in its scroll view: records how far the page is scrolled and, when the page's
 /// scroll view appears, scrolls it back there (once the page is laid out, clamped to its length).
-private struct ScrollPositionKeeper: NSViewRepresentable {
+struct ScrollPositionKeeper: NSViewRepresentable {
     let page: MonitorPage
     let positions: PanelScrollPositions
 

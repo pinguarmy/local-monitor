@@ -16,6 +16,7 @@ func runReviewTwoChecks(_ check: (Bool, String) -> Void) {
     runHistoryNoteChecks(check)
     runTreemapStripChecks(check)
     runMoreMenuChecks(check)
+    runScrollKeeperChecks(check)
     L10n.language = .english
 }
 
@@ -205,4 +206,51 @@ private func runMoreMenuChecks(_ check: (Bool, String) -> Void) {
     check(offersBattery(MoreMenu.shared.makeMenu(launchAtLogin: login, menuBar: chosen, hasBattery: false)),
           "the style that is chosen stays listed")
     defaults.removePersistentDomain(forName: suite)
+}
+
+@MainActor
+private func scrollView(in view: NSView) -> NSScrollView? {
+    if let scroll = view as? NSScrollView { return scroll }
+    for subview in view.subviews {
+        if let found = scrollView(in: subview) { return found }
+    }
+    return nil
+}
+
+/// A tab's scroll view records how far it is scrolled, and the next one of that tab (a tab
+/// switch builds it anew) goes back there.
+@MainActor
+private func runScrollKeeperChecks(_ check: (Bool, String) -> Void) {
+    _ = NSApplication.shared
+    let positions = PanelScrollPositions()
+    func page() -> (NSWindow, NSHostingView<AnyView>) {
+        let content = ScrollView {
+            Color.clear.frame(width: 200, height: 1_000)
+                .background(ScrollPositionKeeper(page: .memory, positions: positions))
+        }
+        .frame(width: 200, height: 100)
+        let view = NSHostingView(rootView: AnyView(content))
+        view.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        return (window, view)
+    }
+    let (first, firstView) = page()
+    pumpMainRunLoop(timeout: 0.2) { false }
+    guard let scroll = scrollView(in: firstView) else {
+        check(false, "a page's scroll view is found")
+        return
+    }
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: 300))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    pumpMainRunLoop(timeout: 0.2) { false }
+    check(positions.offset(.memory) == 300, "a scrolled tab records where it is (\(positions.offset(.memory)))")
+    first.contentView = nil
+    let (second, secondView) = page()
+    pumpMainRunLoop(timeout: 0.3) { false }
+    let restored = scrollView(in: secondView)?.contentView.bounds.origin.y
+    check(restored == 300, "the tab's next scroll view goes back there (\(String(describing: restored)))")
+    check(positions.offset(.system) == 0, "a tab never scrolled starts at the top")
+    second.contentView = nil
 }
