@@ -157,10 +157,10 @@ enum PowerPageModel {
     }
 
     /// The health section: "max capacity 86%" as System Settings says it, which the gauge
-    /// draws; the full-charge capacity over the design capacity, an estimate, is then the last
-    /// tile (the header has no room for both beside the condition), its tooltip saying which is
-    /// which. Without the nominal capacity the estimate leads, and the gauge's tooltip says it
-    /// is one.
+    /// draws; the full-charge capacity over the design capacity, an estimate, is then the first
+    /// tile (the header has no room for both beside the condition; the first tile is the one
+    /// wide enough for "Capacity ratio", as on a device card), its tooltip saying which is which.
+    /// Without the nominal capacity the estimate leads, and the gauge's tooltip says it is one.
     static func health(_ battery: BatterySnapshot) -> PowerPage.Health? {
         let maximum = maximumCapacity(battery)
         let estimate = battery.healthPercent.flatMap { $0.isFinite ? $0 : nil }
@@ -174,6 +174,9 @@ enum PowerPageModel {
             meta.append(.reading(L10n.conditionKey, L10n.batteryConditionValue(condition)))
         }
         var tiles: [DSTile] = []
+        if maximum != nil, let text = estimate.flatMap(MonitorFormat.oneDecimal) {
+            tiles.append(DSTile(label: L10n.capacityRatioTile, value: .number(text, unit: "%"), help: L10n.capacityRatioHelp))
+        }
         if let cycles = battery.cycleCount {
             tiles.append(DSTile(label: L10n.cyclesTile, value: .number(MonitorFormat.grouped(cycles))))
         }
@@ -182,9 +185,6 @@ enum PowerPageModel {
         }
         if let design = battery.designCapacityMAh {
             tiles.append(DSTile(label: L10n.designTile, value: .number(MonitorFormat.grouped(design), unit: "mAh")))
-        }
-        if maximum != nil, let text = estimate.flatMap(MonitorFormat.oneDecimal) {
-            tiles.append(DSTile(label: L10n.capacityRatioTile, value: .number(text, unit: "%"), help: L10n.capacityRatioHelp))
         }
         let ratio = maximum.map(Double.init) ?? estimate
         guard ratio != nil || !meta.isEmpty || !tiles.isEmpty else { return nil }

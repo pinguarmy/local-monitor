@@ -275,17 +275,17 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
             && plugged?.batteryWatts == -9.1, "a sample without input is the battery feeding the Mac")
 
     // Health: System Settings' Maximum Capacity (nominal over design, cut off to a whole
-    // percent, at most 100) leads and drives the gauge; the full-charge estimate is the last tile.
+    // percent, at most 100) leads and drives the gauge; the full-charge estimate is the first tile.
     let nominal = BatterySnapshot(isPresent: true, percentage: 80, maximumCapacityMAh: 3968, designCapacityMAh: 4563,
                                   healthPercent: 86.96, nominalChargeCapacityMAh: 3968)
     let settings = PowerPageModel.make(battery: nominal, history: SystemHistory(), systemPower: nil)
     let maximum = DSMetaItem(key: L10n.maxCapacityKey, values: [.init(text: "86%", strong: true)])
     check(settings.health?.ratio == 86 && settings.health?.meta == [maximum] && settings.health?.label == L10n.maxCapacityKey,
           "max capacity as System Settings says it, and the gauge draws it")
-    check(settings.health?.tiles.last == DSTile(label: L10n.capacityRatioTile, value: .number("87.0", unit: "%"),
-                                                 help: L10n.capacityRatioHelp)
+    check(settings.health?.tiles.first == DSTile(label: L10n.capacityRatioTile, value: .number("87.0", unit: "%"),
+                                                  help: L10n.capacityRatioHelp)
             && settings.health?.help == nil && settings.notes.isEmpty,
-          "the estimate is the last tile, its tooltip saying which figure macOS shows; no footnote")
+          "the estimate is the first tile, its tooltip saying which figure macOS shows; no footnote")
     let above = BatterySnapshot(isPresent: true, percentage: 80, designCapacityMAh: 6249, nominalChargeCapacityMAh: 6459)
     check(PowerPageModel.maximumCapacity(above) == 100 && PowerPageModel.maximumCapacity(PowerFixtureBattery.estimate) == nil,
           "max capacity stops at 100, and needs the nominal capacity")
@@ -298,6 +298,22 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .simplifiedChinese
     let chinese = PowerPageModel.make(battery: nominal, history: SystemHistory(), systemPower: nil)
     check(chinese.health?.meta.first?.key == "最大容量", "zh max capacity")
+    L10n.language = .english
+
+    // Every tile of the Power tab fits its tile at the 97 pt pitch, label and value: the first
+    // the whole pitch, the others after the rule's 13 pt inset.
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let page = PowerPageModel.make(battery: PreviewFixtures.battery, history: SystemHistory(), systemPower: nil)
+        for row in [page.health?.tiles ?? [], page.electrical] {
+            for (index, tile) in row.enumerated() {
+                let room = DSGrid.tilePitch - (index == 0 ? 0 : 13)
+                let label = DSTextRole.tileLabel.style.width(of: tile.label)
+                let value = DSStatTile.valueWidth(tile.value) ?? DSTextRole.word.style.width(of: tile.value.spoken)
+                check(label <= room && value <= room, "fit (\(language.rawValue)): the Power tile \(tile.label)")
+            }
+        }
+    }
     L10n.language = .english
 
     // Condition: known strings translated, anything else passes through.
