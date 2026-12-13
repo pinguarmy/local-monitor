@@ -19,6 +19,9 @@ enum CustomGrid {
     static let bottomPadding: CGFloat = 8
     /// Space between a block's content and the rule beside it: the twin cells' 12 pt gap.
     static let gap: CGFloat = 6
+    /// What a section moves down in edit mode: its keys (6 pt in, 16 high) then sit above its
+    /// header, 2 pt clear of it.
+    static let sectionKeyRoom: CGFloat = 14
     /// Columns in a window `width` wide: what fits inside the panel's 16 pt insets, 4 to 12.
     static func columns(width: CGFloat) -> Int {
         guard width.isFinite else { return 4 }
@@ -53,6 +56,21 @@ struct BlockSize: Hashable {
 
     static let section = BlockSize(width: 0, height: 0)
     var isSection: Bool { width == 0 }
+
+    /// The one of `sizes` nearest to `width` × `height` cells; the earlier of two as near.
+    static func nearest(_ sizes: [BlockSize], width: CGFloat, height: CGFloat) -> BlockSize? {
+        func distance(_ size: BlockSize) -> CGFloat {
+            let dx = CGFloat(size.width) - width
+            let dy = CGFloat(size.height) - height
+            return dx * dx + dy * dy
+        }
+        return sizes.min { distance($0) < distance($1) }
+    }
+
+    /// The one of `sizes` nearest to this size; itself when it is one of them.
+    func nearest(in sizes: [BlockSize]) -> BlockSize {
+        sizes.contains(self) ? self : Self.nearest(sizes, width: CGFloat(width), height: CGFloat(height)) ?? self
+    }
 }
 
 /// Where the library lists a block.
@@ -280,17 +298,18 @@ struct CustomLayout: Equatable {
         return (try? encoder.encode(File(version: Self.version, tabs: tabs))) ?? Data()
     }
 
-    /// A layout read from JSON, validated: blocks of an unknown kind or a size their kind does
-    /// not take are dropped, names are trimmed, and there are at most `maxTabs` tabs of at most
+    /// A layout read from JSON, validated: blocks of an unknown kind are dropped, a size its
+    /// kind does not take becomes the nearest one it does (a size a later version dropped
+    /// keeps the block), names are trimmed, and there are at most `maxTabs` tabs of at most
     /// `maxItems` blocks. Nil for anything that is not a layout of this version with a tab.
     static func decode(_ data: Data) -> CustomLayout? {
         guard let file = try? JSONDecoder().decode(File.self, from: data), file.version == version else { return nil }
         let tabs = file.tabs.prefix(maxTabs).map { tab -> LayoutTab in
             let items = tab.items.compactMap { item -> LayoutItem? in
                 guard let kind = BlockKind(rawValue: item.kind) else { return nil }
-                let size = item.w == nil && item.h == nil ? kind.sizes[0] : BlockSize(width: item.w ?? -1, height: item.h ?? -1)
-                guard kind.sizes.contains(size) else { return nil }
-                return LayoutItem(kind, size: size, range: item.range.flatMap { ChartRange(argument: $0) } ?? .twoMinutes)
+                let size = item.w == nil && item.h == nil ? kind.sizes[0] : BlockSize(width: item.w ?? 0, height: item.h ?? 0)
+                return LayoutItem(kind, size: size.nearest(in: kind.sizes),
+                                  range: item.range.flatMap { ChartRange(argument: $0) } ?? .twoMinutes)
             }
             let name = String((tab.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxNameLength))
             return LayoutTab(name: name, page: tab.page.flatMap { MonitorPage(rawValue: $0) }, items: Array(items.prefix(maxItems)))
@@ -332,6 +351,13 @@ struct GridPlacement: Equatable {
 /// run.
 enum GridPacker {
     static func pack(_ sizes: [BlockSize], columns: Int) -> [GridPlacement] {
+        pack(sizes, columns: columns, hidden: []).compactMap { $0 }
+    }
+
+    /// The same with the blocks at `hidden` left out (nil): they take no place, so the next
+    /// section takes theirs, but they still end their run, so the compact blocks after one
+    /// keep the columns they have when it shows.
+    static func pack(_ sizes: [BlockSize], columns: Int, hidden: Set<Int>) -> [GridPlacement?] {
         let columns = max(1, columns)
         let sectionWidth = columns >= 8 ? 4 : columns
         var taken: [[Bool]] = []
@@ -343,11 +369,12 @@ enum GridPacker {
             }
             return true
         }
-        return sizes.map { size -> GridPlacement in
+        return sizes.enumerated().map { index, size -> GridPlacement? in
             if sectionRun != size.isSection {
                 sectionRun = size.isSection
                 top = taken.count
             }
+            guard !hidden.contains(index) else { return nil }
             let width = size.isSection ? sectionWidth : min(max(1, size.width), columns)
             let height = size.isSection ? 1 : max(1, size.height)
             var row = top

@@ -221,12 +221,15 @@ private struct CustomGridView: View {
     @ObservedObject var custom: CustomPanelState
 
     var body: some View {
-        let placements = GridPacker.pack(tab.items.map { $0.size }, columns: columns)
+        let sizes = tab.items.map { $0.size }
+        // Where every block is with every section shown, as edit mode draws them; outside it
+        // the grid leaves out a section that has nothing to show (`BlockGridLayout`).
+        let placements = GridPacker.pack(sizes, columns: columns)
         VStack(alignment: .leading, spacing: 0) {
             if tab.items.isEmpty && !custom.editing {
                 DSSection(showsRule: false) { PageStatement(title: L10n.emptyTab, detail: L10n.emptyTabDetail) }
             }
-            BlockGridLayout(placements: placements, columns: columns) {
+            BlockGridLayout(sizes: sizes, columns: columns) {
                 ForEach(Array(tab.items.enumerated()), id: \.element.id) { index, item in
                     BlockCell(item: item, placement: placements[index], columns: columns, context: context, custom: custom)
                         .layoutValue(key: BlockGridLayout.PartKey.self, value: .block(index))
@@ -253,11 +256,12 @@ private struct GridRule: View {
 
 /// Places the blocks of a tab: compact blocks on the columns (`CustomGrid.x`) and on rows of
 /// `CustomGrid.rowHeight`; sections on their group of columns (or the row), as high as the
-/// highest of their row needs. A rule runs above every block that has something above it (an
-/// empty section takes no room and no rule), the block below it, and left of every block
-/// after the first column.
+/// highest of their row needs. A section with nothing to show takes no place (edit mode keeps a
+/// row for it): the blocks are packed in rows as if it were not on the tab, so it leaves no
+/// hole beside another section. A rule runs above every block that has something above it,
+/// the block below it, and left of every block after the first column.
 struct BlockGridLayout: Layout {
-    let placements: [GridPlacement]
+    let sizes: [BlockSize]
     let columns: Int
 
     enum Part: Equatable {
@@ -268,39 +272,60 @@ struct BlockGridLayout: Layout {
         static let defaultValue = Part.block(-1)
     }
 
-    /// Every block's frame, where the rule above it runs (nil: none) and the grid's height for
-    /// `width`. A section's row also holds the 1 pt rule above it, as on the standard tabs; a
-    /// compact block starts below its rule too, so both are 10 pt under it.
-    func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], rules: [CGFloat?], height: CGFloat) {
-        let rows = placements.map { $0.row + $0.height }.max() ?? 0
-        var sections = [CGFloat?](repeating: nil, count: rows)
+    /// How far a section's 16 pt inset reaches into the gutter beside another, so its content
+    /// keeps the gap's 6 pt from the rule.
+    static let sectionReach = DSGrid.inset - CustomGrid.gap
+
+    /// Where each block goes (`GridPacker`, in rows): a section `heights` gives as 0 has
+    /// nothing to show and is left out (nil), and the next section takes its place.
+    static func placements(_ sizes: [BlockSize], heights: [CGFloat], columns: Int) -> [GridPlacement?] {
+        let empty = sizes.indices.filter { sizes[$0].isSection && !(heights.indices.contains($0) && heights[$0] > 0) }
+        return GridPacker.pack(sizes, columns: columns, hidden: Set(empty))
+    }
+
+    /// Every block's place (nil: a section left out) and frame, where the rule above it runs
+    /// (nil: none) and the grid's height for `width`. A section's row also holds the 1 pt rule
+    /// above it, as on the standard tabs; a compact block starts below its rule too, so both
+    /// are 10 pt under it.
+    func frames(width: CGFloat, subviews: Subviews)
+        -> (placements: [GridPlacement?], frames: [CGRect], rules: [CGFloat?], height: CGFloat) {
+        var heights = [CGFloat](repeating: 0, count: sizes.count)
         for subview in subviews {
-            guard case .block(let index) = subview[PartKey.self], placements.indices.contains(index),
-                  placements[index].isSection else { continue }
-            let row = placements[index].row
-            let height = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-            sections[row] = max(sections[row] ?? 0, height)
+            guard case .block(let index) = subview[PartKey.self], sizes.indices.contains(index),
+                  sizes[index].isSection else { continue }
+            heights[index] = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }
+        let placements = Self.placements(sizes, heights: heights, columns: columns)
+        let rows = placements.compactMap { $0.map { $0.row + $0.height } }.max() ?? 0
+        var sections = [CGFloat?](repeating: nil, count: rows)
+        for (index, placement) in placements.enumerated() {
+            guard let placement, placement.isSection else { continue }
+            sections[placement.row] = max(sections[placement.row] ?? 0, heights[index])
         }
         var tops = [CGFloat](repeating: 0, count: rows + 1)
         for row in 0..<rows {
-            let rule: CGFloat = tops[row] > 0 && (sections[row] ?? 0) > 0 ? 1 : 0
+            let rule: CGFloat = tops[row] > 0 ? 1 : 0
             tops[row + 1] = tops[row] + (sections[row].map { $0 + rule } ?? CustomGrid.rowHeight)
         }
         var frames: [CGRect] = []
         var rules: [CGFloat?] = []
         for placement in placements {
+            guard let placement else {
+                frames.append(.zero)
+                rules.append(nil)
+                continue
+            }
             let y = tops[placement.row]
             let height = tops[placement.row + placement.height] - y
             let end = placement.column + placement.width
             // A section reaches the panel's edges, as on the standard tabs.
             let left = placement.isSection && placement.column == 0 ? 0 : CustomGrid.x(placement.column, of: columns)
             let right = placement.isSection && end >= columns ? width : CustomGrid.x(end, of: columns)
-            let ruled = y > 0 && height > 0
-            let rule: CGFloat = ruled ? 1 : 0
+            let rule: CGFloat = y > 0 ? 1 : 0
             frames.append(CGRect(x: left, y: y + rule, width: right - left, height: height - rule))
-            rules.append(ruled ? y : nil)
+            rules.append(y > 0 ? y : nil)
         }
-        return (frames, rules, tops[rows])
+        return (placements, frames, rules, tops[rows])
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -309,23 +334,28 @@ struct BlockGridLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (frames, rules, _) = frames(width: bounds.width, subviews: subviews)
+        let (placements, frames, rules, _) = frames(width: bounds.width, subviews: subviews)
         for subview in subviews {
             var frame = CGRect.zero
             switch subview[PartKey.self] {
             case .block(let index) where frames.indices.contains(index):
                 frame = frames[index]
+                if let placement = placements[index], placement.isSection {
+                    // Drawn at the popover's width: beside another section it reaches into the gutter.
+                    let lead = placement.column > 0 ? Self.sectionReach : 0
+                    let trail = placement.column + placement.width < columns ? Self.sectionReach : 0
+                    frame = CGRect(x: frame.minX - lead, y: frame.minY, width: frame.width + lead + trail, height: frame.height)
+                }
             case .top(let index) where frames.indices.contains(index):
-                let block = frames[index]
-                let placement = placements[index]
-                if let y = rules[index], block.height > 0 {
+                if let placement = placements[index], let y = rules[index] {
+                    let block = frames[index]
                     let left = placement.column == 0 ? 0 : block.minX
                     let right = placement.column + placement.width >= columns ? bounds.width : block.maxX
                     frame = CGRect(x: left, y: y, width: right - left, height: 1)
                 }
             case .left(let index) where frames.indices.contains(index):
-                let block = frames[index]
-                if placements[index].column > 0 && block.height > 0 {
+                if let placement = placements[index], placement.column > 0 {
+                    let block = frames[index]
                     frame = CGRect(x: block.minX - 0.5, y: block.minY, width: 1, height: block.height)
                 }
             default:
@@ -351,15 +381,18 @@ private struct BlockCell: View {
         let trail: CGFloat = placement.column + placement.width < columns ? CustomGrid.gap : 0
         let end = CustomGrid.x(placement.column + placement.width, of: columns)
         let room = end - CustomGrid.x(placement.column, of: columns) - lead - trail
+        // A section's frame reaches into the gutter beside another (`BlockGridLayout`); its
+        // outline and its place for a drop end at the rule.
+        let reach = BlockGridLayout.sectionReach
+        let outset: (lead: CGFloat, trail: CGFloat) = placement.isSection ? (lead > 0 ? reach : 0, trail > 0 ? reach : 0) : (0, 0)
         Group {
             if placement.isSection {
-                // A section is drawn as on the popover's tabs, also in a wider window; beside
-                // another, its 16 pt inset reaches into the gutter to keep it 6 pt from the rule,
-                // and its frame (and so its outline) ends at the rule.
+                // A section is drawn as on the popover's tabs, also in a wider window. In edit
+                // mode it moves down to make room for its keys above its header: beside another
+                // section the right end of a header has no room next to it.
                 BlockView(item: item, size: .section, room: room, context: context)
                     .frame(width: CustomGrid.panelWidth(columns: 4), alignment: .topLeading)
-                    .padding(.leading, lead > 0 ? lead - DSGrid.inset : 0)
-                    .padding(.trailing, trail > 0 ? trail - DSGrid.inset : 0)
+                    .padding(.top, custom.editing ? CustomGrid.sectionKeyRoom : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 BlockView(item: item, size: BlockSize(width: placement.width, height: placement.height), room: room,
@@ -376,13 +409,14 @@ private struct BlockCell: View {
         .overlay {
             if custom.editing {
                 BlockEditChrome(item: item, placement: placement, columns: columns, custom: custom)
-            }
-        }
-        .background {
-            if custom.editing {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: BlockFramesKey.self, value: [item.id: proxy.frame(in: .named(CustomPanel.space))])
-                }
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: BlockFramesKey.self,
+                                                   value: [item.id: proxy.frame(in: .named(CustomPanel.space))])
+                        }
+                    }
+                    .padding(.leading, outset.lead)
+                    .padding(.trailing, outset.trail)
             }
         }
     }

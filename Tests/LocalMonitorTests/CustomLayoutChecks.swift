@@ -28,6 +28,10 @@ private func place(_ column: Int, _ row: Int, _ width: Int, _ height: Int, secti
     GridPlacement(column: column, row: row, width: width, height: height, isSection: section)
 }
 
+private func mixedSizes() -> [BlockSize] {
+    (0..<30).map { index in [size(1, 1), size(2, 1), size(4, 2), size(2, 2), size(4, 3), .section][index % 6] }
+}
+
 @MainActor
 private func runGridPackerChecks(_ check: (Bool, String) -> Void) {
     let tiles = GridPacker.pack([size(1, 1), size(1, 1), size(1, 1), size(1, 1), size(1, 1)], columns: 4)
@@ -52,8 +56,22 @@ private func runGridPackerChecks(_ check: (Bool, String) -> Void) {
     let runs = GridPacker.pack([.section, size(4, 2), .section, size(2, 1)], columns: 8)
     check(runs == [place(0, 0, 4, 1, section: true), place(0, 1, 4, 2), place(0, 3, 4, 1, section: true), place(0, 4, 2, 1)],
           "pack: a section never moves up beside one before a block that comes between them")
+    // A section with nothing to show leaves no hole: the next one takes its place, in rows.
+    let hidden = GridPacker.pack([BlockSize](repeating: .section, count: 4), columns: 8, hidden: [1])
+    check(hidden == [place(0, 0, 4, 1, section: true), nil, place(4, 0, 4, 1, section: true), place(0, 1, 4, 1, section: true)],
+          "pack: a hidden section takes no place beside another; the next section takes it")
+    let after = GridPacker.pack([size(2, 1), .section, size(2, 1), size(1, 1)], columns: 8, hidden: [1])
+    let shown = GridPacker.pack([size(2, 1), .section, size(2, 1), size(1, 1)], columns: 8)
+    check(after[0] == shown[0] && after[1] == nil && after[2]?.column == shown[2].column && after[3]?.column == shown[3].column
+            && after[2]?.row == 1,
+          "pack: a hidden section still ends its run, so the compact blocks after it keep their columns")
+    check(GridPacker.pack(mixedSizes(), columns: 8, hidden: []).compactMap { $0 } == GridPacker.pack(mixedSizes(), columns: 8),
+          "pack: nothing hidden, the same places")
+    check(BlockGridLayout.placements([.section, .section, .section], heights: [80, 0, 60], columns: 12).map { $0?.column } == [0, nil, 4]
+            && BlockGridLayout.placements([.section, size(2, 1)], heights: [0, 0], columns: 4).map { $0?.column } == [nil, 0],
+          "grid: a section that measures nothing is left out, a compact block never")
     // Nothing overlaps and nothing leaves the grid.
-    let mixed = (0..<30).map { index in [size(1, 1), size(2, 1), size(4, 2), size(2, 2), size(4, 3), .section][index % 6] }
+    let mixed = mixedSizes()
     for columns in [4, 6, 8, 12] {
         let placements = GridPacker.pack(mixed, columns: columns)
         var cells = Set<Int>()
@@ -107,9 +125,13 @@ private func runLayoutCodingChecks(_ check: (Bool, String) -> Void) {
           {"kind": "network", "w": 8, "h": 2, "range": "5y"}]}]}
         """)
     let items = filtered?.tabs.first?.items ?? []
-    check(items.map { $0.kind } == [.cpu, .systemCPU, .network] && items.first?.range == .tenMinutes
-            && items.last?.range == .twoMinutes && items[1].size == .section,
-          "validation: unknown kinds and sizes are dropped, a bad range is the default")
+    check(items.map { $0.kind } == [.cpu, .gpu, .memory, .systemCPU, .network] && items.first?.range == .tenMinutes
+            && items.last?.range == .twoMinutes && items[3].size == .section,
+          "validation: unknown kinds are dropped, a bad range is the default")
+    check(items.map { $0.size } == [size(4, 2), size(2, 2), size(4, 2), .section, size(8, 2)],
+          "validation: a size the block does not take becomes the nearest one it does")
+    let dropped = decode("{\"version\": 1, \"tabs\": [{\"items\": [{\"kind\": \"heat\", \"w\": 4, \"h\": 4}, {\"kind\": \"system.gpuDisk\", \"w\": 2, \"h\": 2}]}]}")
+    check(dropped?.tabs.first?.items.map { $0.size } == [size(4, 3), .section], "migration: a size no longer offered (Heat 4×4) loads as the nearest")
     check(filtered?.tabs.first?.name == String("A tab name that is far too long to keep".prefix(CustomLayout.maxNameLength)),
           "validation: names are trimmed and cut")
     check(decode("{\"version\": 2, \"tabs\": [{\"items\": []}]}") == nil && decode("{\"version\": 1, \"tabs\": []}") == nil
@@ -222,6 +244,20 @@ private func runLayoutEditChecks(_ check: (Bool, String) -> Void) {
     }
     check(CustomLayoutStore.sizes(.cores, columns: 4, facts: MachineFacts(performanceCores: 4, efficiencyCores: 4)) == [size(4, 2)],
           "core bars: 4×2 on an 8-core Mac, no empty third row")
+    // On load (stored or pasted), a size no longer offered here moves to the nearest that is.
+    let eight = MachineFacts(performanceCores: 4, efficiencyCores: 4, logicalCores: 8)
+    let sixteen = MachineFacts(performanceCores: 12, efficiencyCores: 4, logicalCores: 16)
+    let saved = CustomLayout(tabs: [LayoutTab(items: [LayoutItem(.cores, size: size(4, 3)), LayoutItem(.cpu, size: size(8, 2))])])
+    let onAir = CustomLayoutStore.offered(saved, facts: eight).tabs[0].items.map { $0.size }
+    let onBig = CustomLayoutStore.offered(saved, facts: sixteen).tabs[0].items.map { $0.size }
+    check(onAir == [size(4, 2), size(8, 2)] && onBig == [CustomLayoutStore.sizes(.cores, columns: 4, facts: sixteen)[0], size(8, 2)],
+          "migration: Cores 4×3 loads as 4×2 where 4×2 holds the cores; a wide block stays wide")
+    defaults.set(saved.json, forKey: CustomLayoutStore.defaultsKey)
+    let reloaded = CustomLayoutStore(defaults: defaults)
+    check(reloaded.layout.tabs[0].items[0].size == CustomLayoutStore.sizes(.cores, columns: 4)[0]
+            && reloaded.paste(String(decoding: saved.json, as: UTF8.self))
+            && reloaded.layout.tabs[0].items[0].size == CustomLayoutStore.sizes(.cores, columns: 4)[0],
+          "migration: a stored layout and a pasted one load in the sizes offered here")
     let offered = CustomLayoutStore.sizes(.cores, columns: 4)
     if let id = override.add(.cores), let other = BlockKind.cores.sizes.first(where: { !offered.contains($0) }) {
         let added = override.item(id)?.size

@@ -52,7 +52,21 @@ final class CustomLayoutStore: ObservableObject {
     init(defaults: UserDefaults = .standard, override: CustomLayout? = nil) {
         self.defaults = defaults
         persists = override == nil
-        layout = override ?? defaults.data(forKey: Self.defaultsKey).flatMap(CustomLayout.decode) ?? .standard
+        layout = Self.offered(override ?? defaults.data(forKey: Self.defaultsKey).flatMap(CustomLayout.decode) ?? .standard)
+    }
+
+    /// `layout` with every block in a size it is offered in here (`sizes`): a stored or pasted
+    /// size it is no longer offered in (Cores 4×3 where 4×2 holds this Mac's cores) becomes
+    /// the nearest one it is.
+    static func offered(_ layout: CustomLayout, facts: MachineFacts = .current) -> CustomLayout {
+        var layout = layout
+        for tab in layout.tabs.indices {
+            for index in layout.tabs[tab].items.indices {
+                let item = layout.tabs[tab].items[index]
+                layout.tabs[tab].items[index].size = item.size.nearest(in: sizes(item.kind, columns: 12, facts: facts))
+            }
+        }
+        return layout
     }
 
     private var tabIndex: Int { min(max(0, selectedTab), layout.tabs.count - 1) }
@@ -217,7 +231,7 @@ final class CustomLayoutStore: ObservableObject {
     /// Replaces the layout with one read from `text`; false (and no change) when it is not one.
     func paste(_ text: String) -> Bool {
         guard let layout = CustomLayout.decode(Data(text.utf8)) else { return false }
-        edit { $0 = layout }
+        edit { $0 = Self.offered(layout) }
         return true
     }
 }
@@ -381,12 +395,7 @@ final class CustomPanelState: ObservableObject {
         guard let start = gesture?.start else { return }
         let width = CGFloat(start.width) + translation.width / CustomGrid.pitch
         let height = CGFloat(start.height) + translation.height / CustomGrid.rowHeight
-        func distance(_ size: BlockSize) -> CGFloat {
-            let dx = CGFloat(size.width) - width
-            let dy = CGFloat(size.height) - height
-            return dx * dx + dy * dy
-        }
-        guard let best = CustomLayoutStore.sizes(item.kind, columns: columns).min(by: { distance($0) < distance($1) }),
+        guard let best = BlockSize.nearest(CustomLayoutStore.sizes(item.kind, columns: columns), width: width, height: height),
               best != item.size else { return }
         changing()
         layout.resize(id, to: best, undoable: false)
