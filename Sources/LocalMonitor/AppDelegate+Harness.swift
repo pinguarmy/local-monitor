@@ -17,7 +17,8 @@ import SystemCore
 /// --preview-full-height (the rendered page at its natural height, without the scroll view),
 /// --memory-view list|map (the Memory tab's "By app" view in the rendered preview),
 /// --menu-bar-metric battery|cpu|cpuGraph|cores|memory|cpuMemory|network|iconOnly (this run
-/// only, never persisted),
+/// only, never persisted), --menu-bar-items and --render-menu-bar (developer mode's composed
+/// menu bar, MenuBarHarness.swift; `UI_STATUS_ITEM` then ends with what it shows),
 /// --recorder on|off (Record in Background for this run only, never persisted; off keeps the
 /// history only while the panel is open),
 /// --chart-range 2m|10m|1h|24h (the chart range of the rendered preview),
@@ -158,7 +159,7 @@ extension AppDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
             var success = item?.button != nil && powerSource != nil
             let statusTitle = item?.button?.title ?? ""
-            print("UI_STATUS_ITEM metric=\(menuBar.metric.rawValue) title=\"\(statusTitle)\" glyph=\(statusGlyphName ?? "none")")
+            print("UI_STATUS_ITEM metric=\(menuBar.metric.rawValue) title=\"\(statusTitle)\" glyph=\(statusGlyphName ?? "none")\(statusItemSuffix)")
             if options.renderPreviewRequested {
                 if let path = options.previewPath {
                     success = renderPreview(to: path, page: options.previewPage, fixture: options.previewFixture,
@@ -271,7 +272,7 @@ extension AppDelegate {
                 // Requested reads; one requested just before the close may still come back.
                 let extrasRequested = monitor.extras.lastLinkReadAt
                 let recording = monitor.recorderEnabled
-                let parts: SystemReadParts = recording ? .background : menuBar.metric.parts
+                let parts: SystemReadParts = recording ? .background : MenuBarMetric.parts(of: menuBarItems)
                 let recorderReadsAtClose = monitor.recorder.hiddenReadCount
                 // The recorder's next tick comes at most an interval and its leeway (4.5 s at the
                 // menu bar's 3 s) after the close: so long, so a busy machine still shows one.
