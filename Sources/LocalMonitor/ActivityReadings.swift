@@ -62,6 +62,15 @@ struct ActivityReadings: Equatable {
         return MonitorFormat.uptimeParts(seconds).map { $0.map { $0.text }.joined() }
     }
 
+    /// A volume's purgeable space in Finder's decimal gigabytes ("40.8 GB"): what macOS can free
+    /// for important work beyond the space available now. Nil unless the volume was read with
+    /// `SystemReader(volumeUsageCapacity: true)` and something is purgeable. Its label is
+    /// `L10n.purgeableKey`.
+    static func purgeable(_ volume: VolumeStats) -> String? {
+        guard let important = volume.importantUsageAvailableBytes, important > volume.availableBytes else { return nil }
+        return MonitorFormat.diskGigabytes(important - volume.availableBytes) + " GB"
+    }
+
     /// "25 min ago"; "just now" under ten seconds. Nil for a time in the future (a clock that
     /// was set back) beyond a few seconds of slack.
     static func ago(_ date: Date, now: Date) -> String? {

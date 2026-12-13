@@ -20,6 +20,8 @@ extension L10n {
     static var activityUserProcesses: String { tr(en: "Your processes", zh: "你的进程") }
     static var activityThreads: String { tr(en: "Threads", zh: "线程") }
     static var gpuAppsSection: String { tr(en: "GPU by app", zh: "各应用 GPU") }
+    /// Next to a volume's purgeable space, as Finder words it.
+    static var purgeableKey: String { tr(en: "purgeable", zh: "可清除") }
 
     // MARK: Values
 

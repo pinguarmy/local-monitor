@@ -75,7 +75,7 @@ private func runActivityWordingChecks(_ check: (Bool, String) -> Void) {
     let labels: [() -> String] = [
         { L10n.activityMicrophone }, { L10n.activityCamera }, { L10n.activityAwakeFor }, { L10n.activityLastSleep },
         { L10n.activityLastWake }, { L10n.activityInputIdle }, { L10n.activityThermalPressure }, { L10n.activityProcesses },
-        { L10n.activityUserProcesses }, { L10n.activityThreads }, { L10n.gpuAppsSection }
+        { L10n.activityUserProcesses }, { L10n.activityThreads }, { L10n.gpuAppsSection }, { L10n.purgeableKey }
     ]
     let states: [() -> String] = CaptureState.allCases.map { state in { L10n.captureState(state) } }
     let levels: [() -> String] = ThermalPressure.allCases.map { level in { L10n.thermalPressure(level) } }
@@ -116,4 +116,14 @@ private func runGPUAppReadingChecks(_ check: (Bool, String) -> Void) {
     check(GPUAppReading.make(nil) == nil && GPUAppReading.make(unsupported) == nil && GPUAppReading.make(baseline) == nil,
           "GPU apps: nothing to show without a reader, without per-app time, or before the first window")
     check(GPUAppReading.make(idle) == [], "GPU apps: a measured window without GPU work is an empty list")
+
+    // Purgeable space: Finder's available space less what is available now, in decimal GB.
+    func volume(important: UInt64?) -> VolumeStats {
+        VolumeStats(name: "Macintosh HD", fileSystem: "apfs", totalBytes: 994_610_155_520, freeBytes: 254_276_304_896,
+                    availableBytes: 254_276_304_896, isRoot: true, isRemovable: false, importantUsageAvailableBytes: important)
+    }
+    check(ActivityReadings.purgeable(volume(important: 295_032_478_733)) == "40.8 GB",
+          "purgeable: the important-usage space beyond the available space")
+    check(ActivityReadings.purgeable(volume(important: nil)) == nil && ActivityReadings.purgeable(volume(important: 1_000)) == nil,
+          "purgeable: absent when not read or when nothing is purgeable")
 }
