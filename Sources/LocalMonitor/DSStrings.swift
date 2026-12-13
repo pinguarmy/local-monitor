@@ -23,6 +23,7 @@ enum DSStrings {
     static var kindWired: String { tr(en: "Wired", zh: "联动") }
     static var kindCached: String { tr(en: "Cached", zh: "缓存") }
     static var kindFree: String { tr(en: "Free", zh: "空闲") }
+    static var kindReserved: String { tr(en: "Reserved", zh: "保留") }
     static var kindCompressedSpoken: String { tr(en: "Compressed", zh: "已压缩") }
     static var compositionLabel: String { tr(en: "Memory by kind", zh: "内存构成") }
     static func gigabytesSpoken(_ value: String) -> String { tr(en: "\(value) gigabytes", zh: "\(value) GB") }
@@ -79,6 +80,8 @@ enum DSStrings {
     // MARK: Chrome
 
     static var top: String { tr(en: "Top", zh: "最高") }
+    /// The key of a "Top" line of `count` items: "前三" says how many when it is three.
+    static func top(count: Int) -> String { count == 3 ? tr(en: "Top", zh: "前三") : top }
     static var viewList: String { tr(en: "list", zh: "列表") }
     /// The treemap view: "树图" is the usual Chinese name of a treemap.
     static var viewMap: String { tr(en: "map", zh: "树图") }
@@ -92,7 +95,8 @@ enum DSStrings {
     /// daemons, command-line tools), so it is headed "Name", not "App".
     static var columnApp: String { tr(en: "Name", zh: "名称") }
     static var columnProcesses: String { tr(en: "Proc", zh: "进程") }
-    static var columnCPU: String { "CPU %" }
+    /// Per core, as in Activity Monitor (100 is one core): "CORE %", "单核 %".
+    static var columnCPU: String { tr(en: "Core %", zh: "单核 %") }
     static var columnMemory: String { tr(en: "Memory", zh: "内存") }
     static var sortedDescending: String { tr(en: "sorted, largest first", zh: "已排序，从大到小") }
     static var sortedAscending: String { tr(en: "sorted, smallest first", zh: "已排序，从小到大") }
@@ -104,7 +108,7 @@ enum DSStrings {
     static func processesSpoken(_ count: Int) -> String {
         tr(en: count == 1 ? "1 process" : "\(count) processes", zh: "\(count) 个进程")
     }
-    static func cpuSpoken(_ value: String) -> String { tr(en: "\(value) percent CPU", zh: "CPU \(value)%") }
+    static func cpuSpoken(_ value: String) -> String { tr(en: "\(value) percent of a core", zh: "单核 \(value)%") }
     static var expanded: String { tr(en: "expanded", zh: "已展开") }
     static var collapsed: String { tr(en: "collapsed", zh: "已折叠") }
     /// The accessibility action of a row that can be expanded: named by what it does.

@@ -16,8 +16,11 @@ struct SystemPage: Equatable {
         var capacity: Int = SystemHistory.defaultCapacity
         var axis: DSTimeAxis = .twoMinutes
         var range: ChartRange = .twoMinutes
-        /// The per-core toggle's history label: the window the heat strip spans ("2 min").
+        /// The window the heat strip spans ("10 min"): 2 minutes at the 2-minute range, the
+        /// fine tier's 10 minutes at the others. Its legend says it ("last 10 min"); VoiceOver
+        /// reads `historySpoken` ("last 10 minutes").
         var historyLabel: String
+        var historySpoken: String = DSStrings.lastTwoMinutes
         var performance: [Double]
         var efficiency: [Double]
         var other: [Double]
@@ -31,6 +34,8 @@ struct SystemPage: Equatable {
 
     struct Memory: Equatable {
         var meta: [DSMetaItem]
+        /// "reserved 0.56", after the meta when the header has room for it.
+        var reserved: DSMetaItem?
         var composition: DSComposition?
         var top: [DSTopItem]
     }
@@ -153,8 +158,7 @@ enum SystemPageModel {
     /// The heat strip shows `coreHistory` (the per-core values are kept for 10 minutes at
     /// most), in its 60 columns: a longer window is averaged into them (`ChartWindow.bin`).
     static func cpu(_ cpu: CPUStats?, displayed: DeltaValues, history: SystemHistory,
-                    processes: ProcessSnapshot?, interval: TimeInterval = SamplingPolicy.systemSampleInterval,
-                    top: [DSTopItem]? = nil, range: ChartRange = .twoMinutes,
+                    processes: ProcessSnapshot?, top: [DSTopItem]? = nil, range: ChartRange = .twoMinutes,
                     coreHistory: SystemHistory? = nil) -> SystemPage.CPU? {
         guard let cpu else { return nil }
         let cores = (cpu.cores ?? []).sorted { $0.index < $1.index }
@@ -182,15 +186,26 @@ enum SystemPageModel {
         }
         let top = top ?? processes.map { cpuTop($0) } ?? []
         let times = history.cpuUsagePercent.timestamps
-        let window = ChartTime.windowSeconds(times: coreWindow.cpuUsagePercent.timestamps,
-                                             capacity: coreWindow.cpuUsagePercent.capacity, interval: interval)
+        // The window by construction (`SystemStore.coreWindow`), not from the samples' times:
+        // after a sleep those span hours that the strip does not show as such.
+        let heatMinutes = range == .twoMinutes ? 2 : 10
         return SystemPage.CPU(value: displayed.cpuUsagePercent.flatMap(MonitorFormat.wholeNumber),
                               load: load, samples: ChartTime.display(history.cpuUsagePercent.values), times: times,
                               capacity: history.cpuUsagePercent.capacity, axis: range.axis, range: range,
-                              historyLabel: MonitorFormat.window(seconds: window) ?? L10n.coresHistory,
+                              historyLabel: L10n.windowMinutes(heatMinutes), historySpoken: L10n.lastMinutes(heatMinutes),
                               performance: now(.performance), efficiency: now(.efficiency), other: now(.unknown),
                               heatPerformance: heat(.performance), heatEfficiency: heat(.efficiency), heatOther: heat(.unknown),
                               top: top)
+    }
+
+    /// When a chart's first reading was taken, if that is more than a twentieth of the range
+    /// after the window's start: the recording does not reach back over the range yet (just
+    /// launched, or the recorder just turned on). Nil when the readings fill the window.
+    static func since(times: [Date], values: [Double?], range: ChartRange) -> Date? {
+        guard let newest = times.last, let index = values.firstIndex(where: { $0 != nil }), index < times.count else { return nil }
+        let first = times[index]
+        let start = newest.addingTimeInterval(-range.seconds)
+        return first.timeIntervalSince(start) > range.seconds / 20 ? first : nil
     }
 
     // MARK: Memory
@@ -222,20 +237,33 @@ enum SystemPageModel {
     /// The parts are rounded to what the legend prints (0.01 GB; the bar moves by under half a
     /// point per step), so the Equatable bar is redrawn only when something it shows changed,
     /// not for the few pages that move between two samples of an idle Mac.
+    ///
+    /// The bar's whole is the installed RAM, as in the header ("6.02 / 8.00 GB"): the five
+    /// kernel parts add up to the RAM the kernel manages, and the rest is its own part,
+    /// reserved by the firmware at boot (absent when the kernel does not say what it manages).
     static func composition(_ memory: MemoryStats) -> DSComposition? {
         guard let parts = memory.composition else { return nil }
-        let total = Double(parts.usableBytes ?? memory.totalBytes)
+        let installed = Double(memory.totalBytes)
         func shown(_ bytes: UInt64) -> Double { (Double(bytes) / compositionStep).rounded() * compositionStep }
+        let reserved = parts.usableBytes.flatMap { $0 < memory.totalBytes ? shown(memory.totalBytes - $0) : nil }
         return DSComposition(app: shown(parts.appBytes), compressed: shown(parts.compressedBytes),
                              wired: shown(parts.wiredBytes), cached: shown(parts.cachedFilesBytes),
-                             free: shown(parts.freeBytes), total: total > 0 ? total : nil)
+                             free: shown(parts.freeBytes), reserved: reserved.flatMap { $0 > 0 ? $0 : nil },
+                             total: installed > 0 ? installed : nil)
+    }
+
+    /// "reserved 0.56": the part of the bar the legend has no room for, in the header's GB.
+    static func reservedItem(_ composition: DSComposition?) -> DSMetaItem? {
+        guard let bytes = composition?.reserved, let text = DSFormat.gigabytes(bytes) else { return nil }
+        return .reading(L10n.reservedKey, text)
     }
 
     static func memory(_ memory: MemoryStats?, processes: ProcessSnapshot?, top: [DSTopItem]? = nil) -> SystemPage.Memory? {
         guard let memory else { return nil }
         let top = top ?? processes.map { memoryTop($0) } ?? []
+        let byKind = composition(memory)
         return SystemPage.Memory(meta: [pressureItem(memory.pressure), usedOfTotal(memory)].compactMap { $0 },
-                                 composition: composition(memory), top: top)
+                                 reserved: reservedItem(byKind), composition: byKind, top: top)
     }
 
     // MARK: Network
@@ -286,7 +314,7 @@ enum SystemPageModel {
         var items: [DSMetaItem] = []
         if let rssi = wifi.rssiDBm { items.append(.reading(nil, MonitorFormat.signedInteger(rssi) + " dBm")) }
         if let rate = wifi.transmitRateMbps, rate.isFinite, rate > 0 {
-            items.append(.reading(nil, String(format: "%.0f", rate) + " Mbps"))
+            items.append(.reading(nil, MonitorFormat.grouped(Int(min(rate, 1e9).rounded())) + " Mbps"))
         }
         if let channel = wifi.channel { items.append(.reading(L10n.channelKey, "\(channel)")) }
         return items

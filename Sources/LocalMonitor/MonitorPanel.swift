@@ -58,13 +58,16 @@ struct MonitorPanel: View {
             } else {
                 ScrollView {
                     page.frame(maxWidth: .infinity, alignment: .topLeading)
+                        .background(ScrollPositionKeeper(page: monitor.page, positions: pages.scroll))
                 }
-                // A new identity per tab: the scroll view starts at the top on every switch.
+                // A new identity per tab (each tab's own scroll view), put back where that tab
+                // was left by the keeper.
                 .id(monitor.page)
                 .frame(height: Self.viewportHeight)
             }
             PanelFooter(page: monitor.page, monitor: monitor, battery: battery, launchAtLogin: launchAtLogin,
-                        menuBar: menuBar, ui: ui, togglePin: togglePin, quit: quit, custom: pages.custom)
+                        menuBar: menuBar, ui: ui, togglePin: togglePin, quit: quit, custom: pages.custom,
+                        devices: monitor.deviceStore)
                 .frame(height: Self.footerHeight)
         }
         .frame(width: Self.size.width, height: fullHeight ? nil : Self.size.height)
@@ -123,15 +126,100 @@ final class PanelPageStates {
     let hover = ChartHoverState()
     /// The chart range of the System and Memory tabs.
     let range = ChartRangeState()
+    /// Where each tab was scrolled to.
+    let scroll = PanelScrollPositions()
     /// Developer mode and its custom layout.
     let custom = CustomPanelState()
 
     /// The pointer is no longer over what it was over: the panel closed or the tab changed.
-    /// Hover read-outs and the hovered table row are cleared (the views get no "ended" event
-    /// for a pointer that rests while its chart or row leaves the screen).
+    /// Hover read-outs and the hovered table row are cleared, and the table's frozen order is
+    /// released (the views get no "ended" event for a pointer that rests while its chart or
+    /// row leaves the screen).
     func pointerLeft() {
         hover.clear()
         memory.setHovered(nil)
+        memory.releaseOrder()
+    }
+}
+
+/// How far each tab was scrolled, kept while the app runs: a tab switch builds the tab's scroll
+/// view anew, and it goes back to where the tab was left.
+@MainActor
+final class PanelScrollPositions {
+    private var offsets: [MonitorPage: CGFloat] = [:]
+
+    func offset(_ page: MonitorPage) -> CGFloat { offsets[page] ?? 0 }
+    func set(_ offset: CGFloat, for page: MonitorPage) { offsets[page] = max(0, offset) }
+}
+
+/// Behind a page in its scroll view: records how far the page is scrolled and, when the page's
+/// scroll view appears, scrolls it back there (once the page is laid out, clamped to its length).
+private struct ScrollPositionKeeper: NSViewRepresentable {
+    let page: MonitorPage
+    let positions: PanelScrollPositions
+
+    func makeNSView(context: Context) -> KeeperView {
+        let view = KeeperView()
+        view.page = page
+        view.positions = positions
+        return view
+    }
+
+    func updateNSView(_ view: KeeperView, context: Context) {
+        view.page = page
+        view.positions = positions
+    }
+
+    final class KeeperView: NSView {
+        var page = MonitorPage.system
+        var positions: PanelScrollPositions?
+        /// The offset to go back to, until the page has been laid out.
+        private var pending: CGFloat?
+        private var observer: NSObjectProtocol?
+
+        /// Leaving the window (a tab switch): stop recording before the scroll view is torn down.
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil { stopRecording() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopRecording()
+            guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+            let saved = positions?.offset(page) ?? 0
+            pending = saved > 0 ? saved : nil
+            restore()
+            clip.postsBoundsChangedNotifications = true
+            observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
+                                                              queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.record() }
+            }
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            restore()
+        }
+
+        private func restore() {
+            guard let target = pending, frame.height > 0, let scroll = enclosingScrollView else { return }
+            pending = nil
+            let clip = scroll.contentView
+            let room = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(target, room)))
+            scroll.reflectScrolledClipView(clip)
+        }
+
+        private func record() {
+            guard pending == nil, let clip = enclosingScrollView?.contentView else { return }
+            positions?.set(clip.bounds.origin.y, for: page)
+        }
+
+        private func stopRecording() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+        }
     }
 }
 
@@ -161,8 +249,7 @@ struct PanelHeader: View {
                 DSType.text(chip, .meta, .ink2, in: palette)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .copyOnClick(PanelChromeModel.copySummary(facts: .current, host: host), ui)
-                    .help(L10n.copyMachineSummary)
+                    .copyOnClick(PanelChromeModel.copySummary(facts: .current, host: host), ui, help: L10n.copyMachineSummary)
             }
             Spacer(minLength: 4)
             LiveStateView(page: page, lowPower: lowPower, sampling: system.sampling, battery: battery, devices: devices,
@@ -259,6 +346,9 @@ struct PanelFooter: View {
     /// tooltip.
     var caption: [String]? = nil
     var custom: CustomPanelState? = nil
+    /// The Devices tab's reads: while one shows progress (⌘R, the first read) the caption says
+    /// "Reading…", also when no section of the tab has a header to say it.
+    var devices: DeviceStore? = nil
     @DSTheme() private var palette
 
     var body: some View {
@@ -277,16 +367,33 @@ struct PanelFooter: View {
                     }
                 }
                 .help(first)
-            } else {
-                DSType.text(ui.copied.map { L10n.copied($0) } ?? L10n.panelBadge, .meta, .ink3, in: palette)
+            } else if let copied = ui.copied {
+                DSType.text(L10n.copied(copied), .meta, .ink1, in: palette)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+            } else if page == .devices, let devices {
+                DevicesReadingCaption(devices: devices)
+            } else {
+                DSType.text(L10n.panelBadge, .meta, .ink3, in: palette).lineLimit(1)
             }
-            MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: monitor.recorderSettings, custom: custom)
+            MoreMenuButton(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: monitor.recorderSettings, custom: custom,
+                           hasBattery: battery.snapshot.availability != .absent)
         }
         .padding(.horizontal, DSGrid.inset)
         .frame(maxHeight: .infinity)
         .background(alignment: .top) { DSRule() }
+    }
+}
+
+/// "local · read-only", or "Reading…" while a device read shows progress. Observes only the
+/// device store, which publishes on its reads, not on every sample.
+@MainActor
+private struct DevicesReadingCaption: View {
+    @ObservedObject var devices: DeviceStore
+    @DSTheme() private var palette
+
+    var body: some View {
+        DSType.text(devices.showsProgress ? L10n.reading : L10n.panelBadge, .meta, .ink3, in: palette).lineLimit(1)
     }
 }
 
@@ -298,11 +405,13 @@ private struct MoreMenuButton: View {
     let menuBar: MenuBarSettings
     let recorder: RecorderSettings?
     var custom: CustomPanelState? = nil
+    var hasBattery = true
     @DSTheme() private var palette
 
     var body: some View {
         Button {
-            MoreMenu.shared.popUp(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder, custom: custom)
+            MoreMenu.shared.popUp(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder, custom: custom,
+                                  hasBattery: hasBattery)
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15))
@@ -324,9 +433,10 @@ final class MoreMenu: NSObject {
     private weak var recorder: RecorderSettings?
     private weak var custom: CustomPanelState?
 
-    /// The menu for the current state; exposed so the checks can read its items.
+    /// The menu for the current state; exposed so the checks can read its items. A Mac without
+    /// a battery is not offered the Battery style (unless it is the one chosen).
     func makeMenu(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings? = nil,
-                  custom: CustomPanelState? = nil) -> NSMenu {
+                  custom: CustomPanelState? = nil, hasBattery: Bool = true) -> NSMenu {
         self.launchAtLogin = launchAtLogin
         self.menuBar = menuBar
         self.recorder = recorder
@@ -336,7 +446,7 @@ final class MoreMenu: NSObject {
         let title = NSMenuItem(title: L10n.menuBarShows, action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
-        for metric in MenuBarMetric.allCases {
+        for metric in MenuBarMetric.allCases where metric != .battery || hasBattery || menuBar.metric == .battery {
             let item = NSMenuItem(title: metric.label, action: #selector(selectMetric(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = metric.rawValue
@@ -365,6 +475,7 @@ final class MoreMenu: NSObject {
         }
         if let custom { addDeveloperItems(to: menu, custom: custom) }
         if let version = AppInfo.version {
+            menu.addItem(.separator())
             let item = NSMenuItem(title: L10n.version(version), action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
@@ -373,8 +484,8 @@ final class MoreMenu: NSObject {
     }
 
     func popUp(launchAtLogin: LaunchAtLogin, menuBar: MenuBarSettings, recorder: RecorderSettings?,
-               custom: CustomPanelState? = nil) {
-        makeMenu(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder, custom: custom)
+               custom: CustomPanelState? = nil, hasBattery: Bool = true) {
+        makeMenu(launchAtLogin: launchAtLogin, menuBar: menuBar, recorder: recorder, custom: custom, hasBattery: hasBattery)
             .popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 

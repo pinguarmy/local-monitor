@@ -37,24 +37,25 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     } else {
         check(false, "ds single cluster is drawn as bars")
     }
-    // More than 8 rows in a column: 12 pt rows.
-    let m3 = Layout.make(performance: Array(repeating: 50, count: 10), efficiency: [1, 2, 3, 4])
-    if case .bars(let left, let right, let rowHeight) = m3 {
-        check(left.count == 10 && right.count == 4 && rowHeight == 12, "ds more than 8 rows shrink to 12 pt")
+    // A cluster longer than five rows: the cores are balanced over both columns, five rows of 12 pt.
+    let m4 = Layout.make(performance: [1, 2, 3, 4], efficiency: [5, 6, 7, 8, 9, 10])
+    if case .bars(let left, let right, let rowHeight) = m4 {
+        check(left.map { $0.label } == ["P1", "P2", "P3", "P4", "E1"] && right.map { $0.label } == ["E2", "E3", "E4", "E5", "E6"]
+                && rowHeight == 12, "ds 4P+6E balances 5 + 5 at 12 pt")
     } else {
-        check(false, "ds 10P+4E is drawn as bars")
+        check(false, "ds 4P+6E is drawn as bars")
     }
-    check(m3.size.height == 120, "ds 10 rows of 12 pt")
-    if case .bars(_, _, let rowHeight) = Layout.make(performance: Array(repeating: 1, count: 8), efficiency: Array(repeating: 1, count: 8)) {
-        check(rowHeight == 14, "ds exactly 8 rows keep 14 pt")
-    } else {
-        check(false, "ds 16 cores are still bars")
+    check(m4.size.height == 60 && Layout.make(performance: Array(repeating: 1, count: 8), efficiency: [1, 2]).size.height == 60,
+          "ds ten cores take five rows of 12 pt")
+    // More than ten cores: cells per cluster, so the page keeps within the viewport.
+    for (p, e) in [(5, 6), (10, 4), (12, 4), (5, 10), (8, 8)] {
+        let layout = Layout.make(performance: Array(repeating: 40, count: p), efficiency: Array(repeating: 10, count: e))
+        check(layout == .cells([DSCoreCluster(label: "P", percents: Array(repeating: 40, count: p)),
+                                DSCoreCluster(label: "E", percents: Array(repeating: 10, count: e))])
+                && layout.size == CGSize(width: 388, height: 24), "ds \(p)P+\(e)E: a row of cells per cluster")
     }
-    // More than 16 logical cores: cells per cluster.
     let big = Layout.make(performance: Array(repeating: 40, count: 16), efficiency: Array(repeating: 10, count: 8))
-    check(big == .cells([DSCoreCluster(label: "P", percents: Array(repeating: 40, count: 16)),
-                         DSCoreCluster(label: "E", percents: Array(repeating: 10, count: 8))]), "ds 24 cores become cells per cluster")
-    check(big.size == CGSize(width: 388, height: 24), "ds two cluster rows of 12 pt")
+    check(big.size == CGSize(width: 388, height: 24), "ds 24 cores: two cluster rows of 12 pt")
     if case .cells(let clusters) = Layout.make(performance: Array(repeating: 1, count: 17), efficiency: []) {
         check(clusters.count == 1 && clusters[0].label == "P", "ds 17 cores of one kind are one cluster")
     } else {
@@ -160,6 +161,14 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(composition.parts.map { $0.label } == ["应用", "已压缩", "联动", "缓存", "空闲"], "ds composition labels zh")
     L10n.language = .english
     check(DSCompositionBar.barHeight + DSCompositionBar.legendGap + DSCompositionBar.legendHeight == 29, "ds composition block is 29 pt high")
+    // Reserved: the installed RAM the kernel never manages is the bar's last part, out of the legend.
+    let installed = DSComposition(app: 2.34 * gb, compressed: 2.23 * gb, wired: 1.45 * gb, cached: 1.34 * gb, free: 0.08 * gb,
+                                  reserved: 0.56 * gb, total: 8 * gb)
+    check(installed.parts.last?.fill == .unreadable && installed.parts.last?.label == "Reserved"
+            && installed.legendParts.map { $0.label } == ["App", "Compr.", "Wired", "Cached", "Free"],
+          "ds reserved is the bar's last part, not in the legend")
+    check(abs(installed.parts.reduce(0) { $0 + $1.bytes } - 8 * gb) < 0.001 * gb, "ds the parts add up to the installed RAM")
+    check(installed.spoken.hasSuffix("Reserved 0.56 gigabytes"), "ds reserved is read aloud: \(installed.spoken)")
 
     // Attribution: scaled to the sum it is given; no remainder, no system segment.
     let footprints: [Double] = [1020, 870, 610, 380, 310, 120, 100, 80]

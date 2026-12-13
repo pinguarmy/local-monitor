@@ -60,7 +60,8 @@ extension DSStrings {
     // MARK: GPU and cores
 
     static var gpuUsage: String { tr(en: "GPU usage", zh: "GPU 使用率") }
-    static var coreHistory: String { tr(en: "CPU cores, last 2 minutes", zh: "CPU 核心，最近 2 分钟") }
+    /// "CPU cores, last 10 minutes": the heat strip, named with the window it spans.
+    static func coreHistory(_ window: String) -> String { tr(en: "CPU cores, \(window)", zh: "CPU 核心，\(window)") }
     static var heatLegend: String { tr(en: "Load scale, 0 to 100 percent in eight steps", zh: "负载刻度，0 至 100%，共八级") }
 
     // MARK: Battery power
@@ -109,10 +110,11 @@ extension DSStrings {
     static var menuBarCPU: String { "CPU" }
     /// Chinese has no three-letter abbreviation that reads at 6.5 pt, so the label is the word.
     static var menuBarMemory: String { tr(en: "MEM", zh: "内存") }
-    /// What an expanded app row adds after its name: "≈ 1.8 W"; nil without a positive reading.
+    /// What an expanded app row adds after its name: "≈ 1.8 W energy" (the system's energy
+    /// estimate for the app, not a measured draw); nil without a positive reading.
     static func approximatePower(_ watts: Double?) -> String? {
         guard let watts, watts.isFinite, watts > 0, let text = DSFormat.watts(watts) else { return nil }
-        return tr(en: "≈ \(text) W", zh: "约 \(text) W")
+        return tr(en: "≈ \(text) W energy", zh: "能耗约 \(text) W")
     }
 }
 

@@ -292,13 +292,17 @@ struct DSHeatStrip: View, Equatable {
     var width: CGFloat = DSHeatStripLayout.width
     var averaged = false
     var compact = false
+    /// The window the strip spans, as VoiceOver names it ("last 10 minutes").
+    var spokenWindow: String
     @DSTheme() private var palette
 
-    init(performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [], capacity: Int = 60) {
+    init(performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [], capacity: Int = 60,
+         spokenWindow: String = DSStrings.lastTwoMinutes) {
         self.performance = performance
         self.efficiency = efficiency
         self.other = other
         self.capacity = capacity
+        self.spokenWindow = spokenWindow
     }
 
     /// The layout this strip draws.
@@ -322,7 +326,7 @@ struct DSHeatStrip: View, Equatable {
                 Self.draw(&context, layout: strip, colors: colors)
             }
             .frame(width: strip.size.width, height: strip.size.height)
-            .dsInstrument(label: DSStrings.coreHistory, value: strip.spoken)
+            .dsInstrument(label: DSStrings.coreHistory(spokenWindow), value: strip.spoken)
         }
     }
 
@@ -362,8 +366,10 @@ struct DSHeatStrip: View, Equatable {
     }
 }
 
-/// The key of the heat strip for a section header: "0", the eight steps, "100%".
+/// The key of the heat strip: "0", the eight steps, "100%", and with a `window` the time the
+/// strip spans ("· last 10 min"), so its columns are not read as the chart range above.
 struct DSHeatLegend: View, Equatable {
+    var window: String? = nil
     @DSTheme() private var palette
 
     static let swatch = CGSize(width: 9, height: 7)
@@ -385,8 +391,11 @@ struct DSHeatLegend: View, Equatable {
             }
             .frame(width: width, height: Self.swatch.height)
             DSType.text("100%", .tick, .ink3, in: palette).dsSingleLine()
+            if let window {
+                DSType.text(DSStrings.separator + window, .tick, .ink3, in: palette).dsSingleLine()
+            }
         }
         .frame(height: 16)
-        .dsInstrument(label: DSStrings.heatLegend, value: "")
+        .dsInstrument(label: DSStrings.heatLegend, value: window ?? "")
     }
 }

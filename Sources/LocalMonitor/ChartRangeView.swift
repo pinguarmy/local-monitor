@@ -18,10 +18,14 @@ final class ChartRangeState: ObservableObject {
 }
 
 /// "History  recorded in background  [2m | 10m | 1h | 24h]": the row above the charts of the
-/// System and Memory tabs, in the grammar of a section header with its view toggle.
+/// System and Memory tabs, in the grammar of a section header with its view toggle. While the
+/// recorded history does not reach back over the whole range yet, the note says since when
+/// ("recorded since 00:58"), so a chart that is empty on its left is not read as idle.
 @MainActor
 struct ChartRangeRow: View {
     @ObservedObject var state: ChartRangeState
+    /// The time of the chart's first reading when it is later than the window's start.
+    var since: Date? = nil
     /// Called after a new range was chosen (the pages forget the hovered chart positions).
     var changed: () -> Void = {}
 
@@ -29,8 +33,7 @@ struct ChartRangeRow: View {
     static let bottomGap: CGFloat = 8
 
     var body: some View {
-        DSSectionHeader(L10n.historySection,
-                        meta: [.note(state.recording ? L10n.historyRecorded : L10n.historyPanelOnly)],
+        DSSectionHeader(L10n.historySection, meta: [.note(Self.note(recording: state.recording, since: since))],
                         bottomGap: Self.bottomGap) {
             DSViewToggle(labels: ChartRange.allCases.map { $0.label }, selection: state.range.rawValue,
                          spoken: ChartRange.allCases.map { L10n.chartRangeSpoken($0) }) { index in
@@ -39,5 +42,11 @@ struct ChartRangeRow: View {
                 changed()
             }
         }
+    }
+
+    /// "recorded in background", "recorded since 00:58" or "while the panel is open".
+    static func note(recording: Bool, since: Date?) -> String {
+        guard recording else { return L10n.historyPanelOnly }
+        return since.map { L10n.historyRecordedSince(MonitorFormat.shortClock($0)) } ?? L10n.historyRecorded
     }
 }

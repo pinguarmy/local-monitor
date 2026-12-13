@@ -37,8 +37,8 @@ enum PanelChromeModel {
     /// tab stops being sampled; that value is not current, so it is not shown (FINAL-SPEC O7)
     /// instead of an hours-old CPU % next to a live battery value. While the system is not
     /// sampled, CPU % and memory % come from `light`, the light read of the tab shown.
-    /// The Devices count is every device the tab shows: iPhones and iPads plus
-    /// `peripheralCount`, its other rows (Bluetooth, USB, displays, audio, controllers).
+    /// The Devices count is the connected external devices: iPhones and iPads plus
+    /// `peripheralCount` (`DevicesPageModel.peripheralRowCount`); with none there is no number.
     static func tabValues(system: SystemSnapshot?, carried: DeltaValues, battery: BatterySnapshot?,
                           devices: DeviceSnapshot?, peripheralCount: Int? = nil, systemLive: Bool = true,
                           devicesLive: Bool = true, light: LightLoad? = nil) -> PanelTabValues {
@@ -59,15 +59,20 @@ enum PanelChromeModel {
             case .requiresUnlockAndTrust, .unavailable, .timedOut: return snapshot.devices.isEmpty ? nil : snapshot.devices.count
             }
         }
-        let deviceCount: Int? = phoneCount == nil && peripheralCount == nil ? nil : (phoneCount ?? 0) + (peripheralCount ?? 0)
+        let devicesTotal = (phoneCount ?? 0) + (peripheralCount ?? 0)
+        let deviceCount: Int? = devicesTotal > 0 ? devicesTotal : nil
         return PanelTabValues(cpuPercent: StatusItemPresentation.wholePercentValue(displayed.cpuUsagePercent ?? light?.cpuPercent),
                               memoryPercent: StatusItemPresentation.wholePercentValue(memory),
                               batteryPercent: batteryPercent.map { min(100, max(0, $0)) },
                               deviceCount: deviceCount)
     }
 
+    /// The four tabs; each keeps the room of its value ("100%", the device count's two digits)
+    /// while it has none, so no label moves when a value appears.
     static func tabs(_ values: PanelTabValues) -> [DSTabItem] {
-        MonitorPage.allCases.map { DSTabItem(id: $0.index, label: $0.label, value: values.value(for: $0)) }
+        MonitorPage.allCases.map { page in
+            DSTabItem(id: page.index, label: page.label, value: values.value(for: page), valueField: page == .devices ? 2 : 4)
+        }
     }
 
     /// "4P+4E" (or "8 cores" without a P/E split).

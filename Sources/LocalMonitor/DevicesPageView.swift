@@ -17,7 +17,8 @@ struct DevicesPageView: View {
     var body: some View {
         let page = DevicesPageModel.make(snapshot: store.snapshot, showsProgress: store.showsProgress,
                                          accessories: extras.readings.accessories, peripherals: peripherals.readings,
-                                         hidesNames: settings.hidesNames, showsAllBluetooth: settings.showsAllBluetooth)
+                                         hidesNames: settings.hidesNames, showsAllBluetooth: settings.showsAllBluetooth,
+                                         waitsForFirstRead: true)
         let sections = page.visibleSections
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.element) { index, section in

@@ -10,9 +10,10 @@ import Combine
 final class PanelUIState: ObservableObject {
     /// The popover stays open when it loses focus (`AppDelegate` applies it).
     @Published private(set) var pinned = false
-    /// What was copied last, shown in the footer for `feedbackDuration`.
+    /// What was copied last, shown in the footer for `feedbackDuration`: long enough to read
+    /// a value of a few words.
     @Published private(set) var copied: String?
-    static let feedbackDuration: TimeInterval = 1
+    static let feedbackDuration: TimeInterval = 1.8
     private let pasteboard: (String) -> Void
     private var feedbackReset: DispatchWorkItem?
 
@@ -28,7 +29,7 @@ final class PanelUIState: ObservableObject {
         if pinned != self.pinned { self.pinned = pinned }
     }
 
-    /// Copies "label value" as plain text and says so in the footer for a second.
+    /// Copies "label value" as plain text and says so in the footer for `feedbackDuration`.
     func copy(_ text: String) {
         guard !text.isEmpty else { return }
         pasteboard(text)
@@ -127,22 +128,14 @@ final class MemoryPageState: ObservableObject {
         case list, map
     }
 
-    /// The order stays frozen at most this long under a resting pointer.
-    nonisolated static let freezeLimit: TimeInterval = 6
     @Published private(set) var list = DSProcessListState()
     @Published private(set) var mode = ViewMode.list
     let highlight = MemoryHighlightState()
-    private var release: DispatchWorkItem?
-    private let freezeLimit: TimeInterval
     private var appsCache: (store: ObjectIdentifier, revision: Int, apps: [DSProcessApp])?
     private var tableCache: (store: ObjectIdentifier, revision: Int, list: DSProcessListState, content: DSProcessTableContent)?
     /// How many times the app list and the table were built (the checks count them).
     private(set) var appBuilds = 0
     private(set) var tableBuilds = 0
-
-    init(freezeLimit: TimeInterval = MemoryPageState.freezeLimit) {
-        self.freezeLimit = freezeLimit
-    }
 
     var hoveredID: String? { highlight.hoveredID }
     var selectedID: String? { highlight.selectedID }
@@ -187,18 +180,12 @@ final class MemoryPageState: ObservableObject {
         highlight.setHovered(id)
     }
 
-    /// The pointer entered or left the table. Entering freezes the order for at most
-    /// `freezeLimit`; leaving releases it at once.
+    /// The pointer entered or left the table. The order is frozen while the pointer is over the
+    /// table, however long it rests there (a row never moves from under it), and the new
+    /// order applies as it leaves.
     func tableHover(_ inside: Bool, apps: [DSProcessApp]) {
-        release?.cancel()
-        release = nil
         if inside {
             if !list.isFrozen { list.freeze(apps: apps) }
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated { self?.releaseOrder() }
-            }
-            release = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + freezeLimit, execute: work)
         } else {
             releaseOrder()
             setHovered(nil)
@@ -206,8 +193,6 @@ final class MemoryPageState: ObservableObject {
     }
 
     func releaseOrder() {
-        release?.cancel()
-        release = nil
         if list.isFrozen { list.release() }
     }
 

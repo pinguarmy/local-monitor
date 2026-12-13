@@ -224,6 +224,10 @@ private func runPeripheralEmptyStateChecks(_ check: (Bool, String) -> Void) {
         // Before the first reads.
         let reading = DevicesPageModel.make(snapshot: nil, showsProgress: true, accessories: nil, peripherals: nil)
         check(reading.phoneSection == .reading, "before the iPhone read: reading (\(tag))")
+        let firstRead = DevicesPageModel.make(snapshot: nil, showsProgress: true, accessories: AccessoryReading.make(PreviewFixtures.accessories),
+                                              peripherals: PreviewFixtures.peripherals, showsAllBluetooth: true, waitsForFirstRead: true)
+        check(firstRead.visibleSections == [DevicesPage.Section.phone] && firstRead.phoneSection == .reading,
+              "the tab's first read is one statement: no section comes before it is back (\(tag))")
         let notRead = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: nil, peripherals: nil)
         check(notRead.phoneSection == .notRead, "before the iPhone read: not read (\(tag))")
         let early = DevicesPageModel.make(snapshot: nil, showsProgress: false, accessories: nil, peripherals: PreviewFixtures.peripherals)
@@ -277,10 +281,10 @@ private func runPeripheralFormatChecks(_ check: (Bool, String) -> Void) {
     check(limit == DSMetaItem.reading("max", "900 mA"), "bus current: the port's limit only")
     check(PeripheralFormat.busCurrent(drawn: nil, available: nil) == nil, "bus current: nothing")
 
-    // The tab strip counts every device the tab shows.
+    // The tab strip counts the connected external devices, each once.
     let devices = PreviewFixtures.devices
-    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: devices, peripheralCount: 15).deviceCount == 17,
-          "tab value: iPhone and iPad plus every other row")
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: devices, peripheralCount: 9).deviceCount == 11,
+          "tab value: iPhone and iPad plus the other external devices")
     check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: nil, peripheralCount: 3).deviceCount == 3,
           "tab value: peripherals alone")
     check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil, devices: DeviceSnapshot(status: .timedOut, message: ""),
@@ -291,9 +295,37 @@ private func runPeripheralFormatChecks(_ check: (Bool, String) -> Void) {
           "tab value: nothing read, nothing shown")
     let fixtureCount = DevicesPageModel.peripheralRowCount(accessories: AccessoryReading.make(PreviewFixtures.accessories),
                                                            peripherals: PreviewFixtures.peripherals)
-    check(fixtureCount == 15, "the rows the tab strip counts: the fixture's 15")
+    // 3 accessories, 2 more Bluetooth devices, the drive and the keyboard (not the hub), the
+    // external display and the controller; no audio endpoint and not the built-in display.
+    check(fixtureCount == 9, "the devices the tab strip counts: the fixture's 9, not its 15 rows")
     check(DevicesPageModel.peripheralRowCount(accessories: nil, peripherals: nil) == nil, "nothing read: no count")
     check(DevicesPageModel.peripheralRowCount(accessories: [], peripherals: nil) == 0, "read, none found: zero")
+    // Nothing plugged in: the built-in display, speakers, microphone and a Continuity
+    // microphone are no device to count, and the tab shows no number.
+    let builtIn = PeripheralSnapshot(usb: [], displays: [PreviewFixtures.displays[0]], audio: [
+        AudioDeviceInfo(id: "audio-1", name: "Speakers", transport: .builtIn, outputChannels: 2),
+        AudioDeviceInfo(id: "audio-2", name: "Microphone", transport: .builtIn, inputChannels: 1),
+        AudioDeviceInfo(id: "audio-3", name: "Phone Microphone", transport: .continuity, inputChannels: 1)], controllers: [])
+    let quiet = DevicesPageModel.peripheralRowCount(accessories: [], peripherals: PeripheralReadings(snapshot: builtIn))
+    check(quiet == 0, "built-in and Continuity devices are not counted")
+    check(PanelChromeModel.tabValues(system: nil, carried: .none, battery: nil,
+                                     devices: DeviceSnapshot(status: .noDevice, message: ""), peripheralCount: quiet).deviceCount == nil,
+          "tab value: nothing connected, no number")
+    // One device in two lists is one device: earbuds with their audio, a display with its USB
+    // parts and its audio, a keyboard on a cable with its battery, an iPhone on USB.
+    let earbuds = AccessoryReading(id: "headphones-1", kind: "headphones",
+                                   parts: [AccessoryReading.Part(key: "L", percent: 80)], name: "Travel Earbuds")
+    let twice = PeripheralSnapshot(
+        usb: [USBDeviceInfo(id: "usb-1", name: "27-inch Display Audio", kind: .audio),
+              USBDeviceInfo(id: "usb-2", name: "Travel Earbuds", kind: .audio),
+              USBDeviceInfo(id: "usb-3", name: "iPhone", vendor: "Apple Inc.", kind: .other),
+              USBDeviceInfo(id: "usb-4", kind: .storage)],
+        displays: PreviewFixtures.displays,
+        audio: [AudioDeviceInfo(id: "audio-1", name: "Travel Earbuds", transport: .bluetooth, outputChannels: 2),
+                AudioDeviceInfo(id: "audio-2", name: "27-inch Display", transport: .displayPort, outputChannels: 2)],
+        controllers: [])
+    check(DevicesPageModel.peripheralRowCount(accessories: [earbuds], peripherals: PeripheralReadings(snapshot: twice)) == 3,
+          "earbuds, the external display and an unnamed drive: three, each once")
 }
 
 // MARK: - Settings and the ⋯ menu
@@ -490,7 +522,7 @@ private func runPeripheralModelChecks(_ check: (Bool, String) -> Void) {
     monitor.select(.devices)
     check(monitor.isWatchingPeripherals && monitor.isMonitoringDevices && world.watches == 1, "the Devices tab watches")
     check(pumpMainRunLoop { monitor.peripheralStore.readings.snapshot != nil }, "and reads")
-    check(pumpMainRunLoop { monitor.tabValues.values.deviceCount == 10 },
+    check(pumpMainRunLoop { monitor.tabValues.values.deviceCount == 4 },
           "the tab value counts the peripherals: \(String(describing: monitor.tabValues.values.deviceCount))")
     monitor.refreshVisiblePage()
     check(monitor.peripheralReadCount == 2, "⌘R reads the peripherals too")
@@ -511,6 +543,6 @@ private func runPeripheralModelChecks(_ check: (Bool, String) -> Void) {
     let preview = MonitorModel(initialDevices: PreviewFixtures.devices, extras: PreviewFixtures.extras,
                                usesDeviceMonitor: false, previewSampling: true)
     preview.seedPeripherals(PreviewFixtures.peripherals)
-    check(preview.tabValues.values.deviceCount == 17 && !preview.isWatchingPeripherals && preview.peripheralReadCount == 0,
-          "a preview counts the fixture's 17 devices without reading: \(String(describing: preview.tabValues.values.deviceCount))")
+    check(preview.tabValues.values.deviceCount == 11 && !preview.isWatchingPeripherals && preview.peripheralReadCount == 0,
+          "a preview counts the fixture's 11 devices without reading: \(String(describing: preview.tabValues.values.deviceCount))")
 }

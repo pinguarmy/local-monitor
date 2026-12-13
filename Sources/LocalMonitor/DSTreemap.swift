@@ -9,6 +9,8 @@ struct DSTreemapCell: Equatable {
     let index: Int
     let rect: CGRect
     let value: Double
+    /// The "other apps" strip along the map's bottom (`DSTreemap.cells`), not an area.
+    var isStrip = false
 }
 
 enum DSTreemapLayout {
@@ -326,23 +328,41 @@ struct DSTreemapItem: Equatable, Identifiable {
 }
 
 /// The treemap "By app": one cell per app with an area proportional to its footprint, accent
-/// tints by rank, the other apps in an ink3 tint (always last: bottom-right), 1 pt gaps and
-/// 2 pt corners. A cell shows its name, size and share only where they fit, else a truncated
-/// name, else its rank key. The whole map is the sum of the items it is given (not RAM:
-/// footprints include compressed and swapped pages). `hoveredID` outlines a cell; the outline
-/// is a separate small view, so moving the pointer does not redraw the map. Pass the apps in
-/// the table's order: the keys are their positions, as in the attribution bar. With nothing
-/// to show nothing is drawn.
+/// tints by rank, 1 pt gaps and 2 pt corners, and the other apps in an ink3 tint as a strip
+/// along the bottom with their size and share (see `cells`). A cell shows its name, size and
+/// share only where they fit, else a truncated name, else its rank key. Shares are of the sum
+/// of all the items, the strip's included (not RAM: footprints include compressed and swapped
+/// pages). `hoveredID` outlines a cell; the outline is a separate small view, so moving the
+/// pointer does not redraw the map. Pass the apps in the table's order: the keys are their
+/// positions, as in the attribution bar. With nothing to show nothing is drawn.
 struct DSTreemap: View, Equatable {
     let items: [DSTreemapItem]
     var size = CGSize(width: DSGrid.column, height: 300)
     var hoveredID: String? = nil
 
-    /// Cells for the items in a map of `size`, in drawing order (largest first, the "other
-    /// apps" bucket last).
+    /// Height of the "other apps" strip, and the least map height that has one.
+    static let stripHeight: CGFloat = 22
+    static let stripMinMapHeight: CGFloat = 100
+    /// Baseline of the strip's one line of labels, from the top of its painted rectangle.
+    static let stripBaseline: CGFloat = 14.5
+
+    /// Cells for the items in a map of `size`, in drawing order (largest first). The "other
+    /// apps" bucket holds a few hundred processes and outweighs any app several times over: as
+    /// an area it would take most of the map and leave the apps rank keys. It is a strip along
+    /// the bottom instead, so the area above is the named apps; a map lower than
+    /// `stripMinMapHeight` keeps it as its last cell, bottom-right.
     static func cells(_ items: [DSTreemapItem], size: CGSize) -> [DSTreemapCell] {
         let others = Set(items.indices.filter { items[$0].isOther })
-        return DSTreemapLayout.squarify(values: items.map { $0.bytes }, in: CGRect(origin: .zero, size: size), last: others)
+        let bounds = CGRect(origin: .zero, size: size)
+        guard let other = others.min(), items[other].bytes.isFinite, items[other].bytes > 0,
+              size.height >= stripMinMapHeight else {
+            return DSTreemapLayout.squarify(values: items.map { $0.bytes }, in: bounds, last: others)
+        }
+        let apps = items.indices.map { others.contains($0) ? 0 : items[$0].bytes }
+        let area = CGRect(x: 0, y: 0, width: size.width, height: size.height - stripHeight)
+        let strip = CGRect(x: 0, y: size.height - stripHeight, width: size.width, height: stripHeight)
+        return DSTreemapLayout.squarify(values: apps, in: area)
+            + [DSTreemapCell(index: other, rect: strip, value: items[other].bytes, isStrip: true)]
     }
 
     /// The id of the item under a point of a map of `size`.
@@ -426,10 +446,23 @@ struct DSTreemapCells: View, Equatable {
                 if !item.isOther { rank += 1 }
                 guard rect.width > 0, rect.height > 0 else { continue }
                 context.fill(Path.dsRounded(rect, radius: 2), with: .color(DSTreemapStyle.cellPaint(rank: cellRank, palette: colors)))
-                Self.drawLabels(&context, item: item, key: keys[cell.index], rank: cellRank, rect: rect,
-                                total: total, value: cell.value, colors: colors)
+                if cell.isStrip {
+                    Self.drawStrip(&context, item: item, rect: rect, total: total, value: cell.value, colors: colors)
+                } else {
+                    Self.drawLabels(&context, item: item, key: keys[cell.index], rank: cellRank, rect: rect,
+                                    total: total, value: cell.value, colors: colors)
+                }
             }
         }
+    }
+
+    /// The "other apps" strip: its name, size and share on one line ("Others  3.03 GB  41.8%").
+    private static func drawStrip(_ context: inout GraphicsContext, item: DSTreemapItem, rect: CGRect, total: Double,
+                                  value: Double, colors: DSPalette) {
+        let ink = colors.color(.ink1)
+        let readings = [DSFormat.memory(value)?.spaced, DSTreemap.share(value, of: total)].compactMap { $0 }
+        let text = DSType.text(item.name, .cellName, ink) + DSType.text(readings.map { "  " + $0 }.joined(), .unit, ink)
+        context.dsDraw(text, x: rect.minX + DSTreemapLabels.padding, baseline: rect.minY + DSTreemap.stripBaseline)
     }
 
     /// Each text is resolved once and measured only when the cell is tall enough to show it.
@@ -501,7 +534,7 @@ struct DSTreemapCells: View, Equatable {
 /// hovered id and passes it back in.
 /// - `onHover`: the pointer moved onto the cell with that id, or off the cells (nil). It is
 ///   called only when the id changes, not for every pointer move.
-/// - `onSelect`: a cell was clicked (the page then switches to the list with that app expanded).
+/// - `onSelect`: a cell was clicked (the page selects that app; the map stays the map).
 struct DSTreemapPanel: View {
     let items: [DSTreemapItem]
     var size = CGSize(width: DSGrid.column, height: 300)

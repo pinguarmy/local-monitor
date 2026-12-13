@@ -85,7 +85,7 @@ struct DSProcessListState: Equatable {
         frozenOrder = DSProcessList.ordered(apps, state: self).map { $0.id }
     }
 
-    /// The pointer left the table (or the page's 6 s limit passed): rows sort again.
+    /// The pointer left the table (or the tab or the panel closed): rows sort again.
     mutating func release() {
         frozenOrder = nil
     }

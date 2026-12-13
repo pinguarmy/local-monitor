@@ -234,8 +234,6 @@ enum MemoryPageModel {
     struct CopyTarget: Equatable {
         var name: String
         var pids: [Int32]
-        /// The app's estimated power, for an app row.
-        var watts: Double?
     }
 
     static func copyTarget(rowID: String, kind: DSProcessRow.Kind, snapshot: ProcessSnapshot?) -> CopyTarget? {
@@ -243,12 +241,12 @@ enum MemoryPageModel {
         switch kind {
         case .app:
             guard let group = snapshot.groups.first(where: { $0.id == rowID }) else { return nil }
-            return CopyTarget(name: group.name, pids: group.processes.map { $0.pid }, watts: group.powerWatts)
+            return CopyTarget(name: group.name, pids: group.processes.map { $0.pid })
         case .group:
             for group in snapshot.groups where rowID.hasPrefix(group.id + "/") {
                 let name = String(rowID.dropFirst(group.id.count + 1))
                 let pids = group.processes.filter { $0.name == name }.map { $0.pid }
-                if !pids.isEmpty { return CopyTarget(name: name, pids: pids, watts: nil) }
+                if !pids.isEmpty { return CopyTarget(name: name, pids: pids) }
             }
             return nil
         case .groupMore, .other:

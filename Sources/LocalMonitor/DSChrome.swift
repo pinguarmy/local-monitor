@@ -594,6 +594,8 @@ struct DSTabItem: Equatable, Identifiable {
     let label: String
     /// The tab's live value ("23%"); nil when there is none (a Mac without a battery).
     var value: String? = nil
+    /// See `DSTabCell.valueField`.
+    var valueField: Int? = nil
 }
 
 /// One cell of the tab strip: label and live value, 30 pt high. The selected cell has its
@@ -602,6 +604,10 @@ struct DSTabCell: View, Equatable {
     let label: String
     var value: String? = nil
     var selected = false
+    /// Characters kept for the value whether there is one or not (4 for a percentage, 2 for a
+    /// count), so the label never moves when a value comes or goes; nil keeps room only for a
+    /// value that is there (tabs that never have one).
+    var valueField: Int? = nil
     @DSTheme() private var palette
 
     /// What VoiceOver reads: "Memory, 71%".
@@ -620,10 +626,10 @@ struct DSTabCell: View, Equatable {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             DSType.text(label, selected ? .tabLabelSelected : .tabLabel, selected ? .ink1 : .ink2, in: palette)
                 .dsSingleLine()
-            if let value {
-                DSType.text(value, .meta, selected ? .ink2 : .ink3, in: palette)
+            if let field = valueField ?? value.map(Self.valueFieldCharacters) {
+                DSType.text(value ?? "", .meta, selected ? .ink2 : .ink3, in: palette)
                     .dsSingleLine()
-                    .frame(width: DSMono.width(characters: Self.valueFieldCharacters(value), role: .meta), alignment: .leading)
+                    .frame(width: DSMono.width(characters: max(field, value?.count ?? 0), role: .meta), alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity)
@@ -650,7 +656,7 @@ struct DSTabStrip: View {
                 Button {
                     onSelect(tab.id)
                 } label: {
-                    DSTabCell(label: tab.label, value: tab.value, selected: tab.id == selection)
+                    DSTabCell(label: tab.label, value: tab.value, selected: tab.id == selection, valueField: tab.valueField)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: DSTabCell.spoken(label: tab.label, value: tab.value)))
@@ -752,7 +758,8 @@ struct DSTopItem: Equatable, Identifiable {
 }
 
 /// The "Top" status line: a key and up to three consumers. Names truncate, values never do.
-/// With `showsChevron` the line ends in a chevron: the page wraps it in a button to a tab.
+/// With `showsChevron` the line ends in a chevron: the page wraps it in a button to a tab;
+/// with a `note` it ends in that note, in ink3 ("per core": what the values are of).
 /// Without items nothing is drawn.
 ///
 /// Layout (`DSTopLineFlow`): after the key the items flow at 16 pt gaps, each its name
@@ -763,6 +770,7 @@ struct DSTopItem: Equatable, Identifiable {
 struct DSTopLine: View, Equatable {
     let items: [DSTopItem]
     var showsChevron = false
+    var note: String? = nil
     @DSTheme() private var palette
 
     /// Consumers shown at most.
@@ -817,8 +825,9 @@ struct DSTopLine: View, Equatable {
     var body: some View {
         if !items.isEmpty {
             let shown = Array(items.prefix(Self.slots))
+            let key = DSStrings.top(count: shown.count)
             HStack(alignment: .firstTextBaseline, spacing: Self.keyGap) {
-                DSType.text(DSStrings.top, .tileLabel, .ink3, in: palette)
+                DSType.text(key, .tileLabel, .ink3, in: palette)
                     .dsSingleLine()
                 DSTopLineFlow(gap: Self.slotGap) {
                     ForEach(Array(shown.enumerated()), id: \.offset) { _, entry in
@@ -826,6 +835,9 @@ struct DSTopLine: View, Equatable {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if let note {
+                    DSType.text(note, .meta, .ink3, in: palette).dsSingleLine()
+                }
             }
             .padding(.trailing, showsChevron ? Self.chevronRoom : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -833,7 +845,7 @@ struct DSTopLine: View, Equatable {
             .overlay(alignment: .trailing) {
                 if showsChevron { DSChevronMark(direction: .right) }
             }
-            .dsInstrument(label: DSStrings.top, value: Self.spoken(items))
+            .dsInstrument(label: key, value: [Self.spoken(items), note].compactMap { $0 }.joined(separator: DSStrings.listSeparator))
         }
     }
 }

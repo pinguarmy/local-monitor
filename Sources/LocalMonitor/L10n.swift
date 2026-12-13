@@ -147,8 +147,6 @@ enum L10n {
     static var gpuSection: String { "GPU" }
     static var diskSection: String { tr(en: "Disk", zh: "磁盘") }
     static var cpuUsageChart: String { tr(en: "CPU usage", zh: "CPU 使用率") }
-    static var coresNow: String { tr(en: "now", zh: "当前") }
-    static var coresHistory: String { tr(en: "2 min", zh: "2 分钟") }
     static var showMemoryTab: String { tr(en: "Shows the Memory tab", zh: "打开内存页") }
     /// "load 1·5·15 m" for the windows that were read.
     static func loadKey(windows: [String]) -> String {
@@ -237,7 +235,6 @@ enum L10n {
     static var footprintKey: String { tr(en: "footprint", zh: "占用合计") }
     static var copyName: String { tr(en: "Copy Name", zh: "拷贝名称") }
     static var copyPIDs: String { tr(en: "Copy PIDs", zh: "拷贝进程号") }
-    static func approximatePower(_ watts: String) -> String { tr(en: "≈ \(watts) W", zh: "约 \(watts) W") }
     static var openActivityMonitor: String { tr(en: "Open Activity Monitor", zh: "打开活动监视器") }
 
     // MARK: Power tab
@@ -398,9 +395,9 @@ enum L10n {
         }
     }
     static var externalPowerShort: String { tr(en: "external power", zh: "外接电源") }
-    /// Full charge over design capacity: the Mac's "容量比" in Chinese. The English label stays
-    /// short: "Capacity ratio" is wider than the fourth tile of a device card.
-    static var ofDesignTile: String { tr(en: "Of design", zh: "容量比") }
+    /// Full charge over design capacity, named as on the Mac ("capacity ratio"). It is the first
+    /// tile of a device card: wider than the 84 pt of the others in English.
+    static var capacityRatioTile: String { tr(en: "Capacity ratio", zh: "容量比") }
     static func lastRead(_ time: String) -> String { tr(en: "last read \(time)", zh: "最后读取 \(time)") }
     static var notRefreshed: String { tr(en: "not refreshed", zh: "未能刷新") }
     /// An accessory's kind as the accessory reader reports it; never a user-given name.

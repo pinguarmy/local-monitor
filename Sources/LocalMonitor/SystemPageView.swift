@@ -66,7 +66,10 @@ struct SystemSectionView: View {
                 DSSection(showsRule: false) { PageStatement(title: store.isSampling ? L10n.sampling : L10n.systemNotSampled) }
             }
             if showsRange {
-                DSSection(showsRule: false, bottomPadding: 0) { ChartRangeRow(state: range) { [hover] in hover.clear() } }
+                let since = page.cpu.flatMap { SystemPageModel.since(times: $0.times, values: $0.samples, range: $0.range) }
+                DSSection(showsRule: false, bottomPadding: 0) {
+                    ChartRangeRow(state: range, since: since) { [hover] in hover.clear() }
+                }
             }
             if let cpu = page.cpu {
                 CPUSectionView(cpu: cpu, state: state, hover: hover, ui: ui, underRange: showsRange)
@@ -74,7 +77,12 @@ struct SystemSectionView: View {
         case .memory:
             if let memory = page.memory {
                 DSSection(showsRule: ruled && page.cpu != nil) {
-                    DSSectionHeader(L10n.memorySection, meta: memory.meta)
+                    // With "reserved 0.56" when it fits beside the rest (an English header
+                    // with an elevated pressure has no room for it; the bar still shows it).
+                    ViewThatFits(in: .horizontal) {
+                        DSSectionHeader(L10n.memorySection, meta: memory.meta + [memory.reserved].compactMap { $0 })
+                        DSSectionHeader(L10n.memorySection, meta: memory.meta)
+                    }
                     if let composition = memory.composition {
                         DSCompositionBar(composition: composition).equatable()
                     }
@@ -85,6 +93,8 @@ struct SystemSectionView: View {
                         .buttonStyle(.plain)
                         .padding(.top, 7)
                         .accessibilityHint(Text(verbatim: L10n.showMemoryTab))
+                    } else {
+                        TopLineRoom()
                     }
                 }
             }
@@ -124,7 +134,7 @@ private struct CPUSectionView: View {
                                    ChartTime.readoutItems($0, times: cpu.times, unit: .percent, range: cpu.range)
                                }) {
                 if cpu.hasCores && cpu.hasHeat {
-                    DSViewToggle(labels: [L10n.coresNow, cpu.historyLabel], selection: state.showsCoreHistory ? 1 : 0) {
+                    DSViewToggle(labels: [L10n.coresBars, L10n.coresHeat], selection: state.showsCoreHistory ? 1 : 0) {
                         state.setCoreHistory($0 == 1)
                     }
                 }
@@ -146,9 +156,10 @@ private struct CPUSectionView: View {
                 Group {
                     if state.showsCoreHistory && cpu.hasHeat {
                         VStack(alignment: .leading, spacing: 4) {
-                            DSHeatStrip(performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther)
+                            DSHeatStrip(performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther,
+                                        spokenWindow: cpu.historySpoken)
                                 .equatable()
-                            DSHeatLegend().equatable()
+                            DSHeatLegend(window: L10n.lastWindow(cpu.historyLabel)).equatable()
                         }
                     } else {
                         DSCoreStrip(performance: cpu.performance, efficiency: cpu.efficiency, other: cpu.other).equatable()
@@ -159,7 +170,9 @@ private struct CPUSectionView: View {
                 .onTapGesture { if cpu.hasHeat { state.setCoreHistory(!state.showsCoreHistory) } }
             }
             if !cpu.top.isEmpty {
-                DSTopLine(items: cpu.top).equatable().padding(.top, 7)
+                DSTopLine(items: cpu.top, note: L10n.perCore).equatable().padding(.top, 7)
+            } else {
+                TopLineRoom()
             }
         }
     }
@@ -167,6 +180,14 @@ private struct CPUSectionView: View {
     static func crosshair(_ cpu: SystemPage.CPU, slot: Int?,
                           onHover: @escaping (DSChartReading?) -> Void = { _ in }) -> DSChartCrosshair {
         DSChartCrosshair.scope(samples: cpu.samples, capacity: cpu.capacity, hoveredSlot: slot, onHover: onHover)
+    }
+}
+
+/// The room of a "Top" line before the processes are read (the CPU line needs a second read,
+/// about a second after the first), so the sections below do not move down when it comes.
+private struct TopLineRoom: View {
+    var body: some View {
+        Color.clear.frame(height: 14).padding(.top, 7).accessibilityHidden(true)
     }
 }
 
@@ -304,9 +325,9 @@ struct DiskCell: View {
                     DSType.text(DSStrings.more(disk.moreVolumes), .meta, .ink3, in: palette)
                 }
                 if !compact && (disk.read != nil || disk.write != nil) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 0) {
                         if let read = disk.read { rate(L10n.readKey, read) }
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 8)
                         if let write = disk.write { rate(L10n.writeKey, write) }
                     }
                 }

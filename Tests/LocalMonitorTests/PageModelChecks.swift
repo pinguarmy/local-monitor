@@ -97,12 +97,27 @@ private func runDevicesPageChecks(_ check: (Bool, String) -> Void) {
     check(card.title != L10n.deviceKind(.iPhone) || DeviceNames.marketingName(productType: "iPhone16,1") == nil,
           "a known product type gives the marketing name")
     check(card.detail?.contains("iPhone16,1") == true && card.detail?.contains("18.1") == true, "detail line: model and OS")
-    check(card.percent == 64 && card.isCharging && card.state?.contains(L10n.chargingState(.charging)) == true
-            && card.state?.contains(L10n.externalPowerShort) == true, "charging state line")
-    check(card.tiles.map { $0.label } == [L10n.temperatureTile, L10n.cyclesTile, L10n.fullChargeTile, L10n.ofDesignTile],
-          "device tiles in order")
-    check(card.tiles.map { $0.value } == [.number("30.5", unit: "°C"), .number("1,234"), .number("3,600", unit: "mAh"),
-                                         .number("90.0", unit: "%")], "device tile values")
+    check(card.percent == 64 && card.isCharging && card.state == L10n.chargingState(.charging),
+          "charging state line: Charging, without \"external power\" after it")
+    let plugged = DevicesPageModel.device(ConnectedDeviceSnapshot(id: "5", kind: .iPhone, batteryPercentage: 80,
+                                                                  chargingState: .notCharging, externalPowerConnected: true))
+    check(plugged.state == L10n.chargingState(.notCharging) + " · " + L10n.externalPowerShort,
+          "not charging on external power says so")
+    check(card.tiles.map { $0.label } == [L10n.capacityRatioTile, L10n.fullChargeTile, L10n.cyclesTile, L10n.temperatureTile],
+          "device tiles in order, the capacity ratio first")
+    check(card.tiles.map { $0.value } == [.number("90.0", unit: "%"), .number("3,600", unit: "mAh"), .number("1,234"),
+                                         .number("30.5", unit: "°C")], "device tile values")
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let label = DSTextRole.tileLabel.style.width(of: L10n.capacityRatioTile)
+        check(label <= DSGrid.tilePitch, "the capacity ratio label fits the first tile (\(language.rawValue): \(label) pt)")
+    }
+    L10n.language = .english
+    check(PeripheralFormat.busCurrent(drawn: nil, available: 3_000) == .reading(L10n.busLimitKey, "3,000 mA")
+            && PeripheralFormat.busCurrent(drawn: 896, available: 900) == .reading(L10n.busCurrentKey, "896 / 900 mA"),
+          "bus current groups its thousands")
+    check(SystemPageModel.wifiItems(WiFiLinkReading(rssiDBm: -40, transmitRateMbps: 1201, channel: nil))
+            .contains(.reading(nil, "1,201 Mbps")), "a Wi-Fi rate groups its thousands")
     check(card.staleNote == nil, "a fresh card has no stale note")
     let bare = DevicesPageModel.device(ConnectedDeviceSnapshot(id: "2", kind: .iPad, batteryPercentage: 140))
     check(bare.tiles.isEmpty && bare.detail == nil && bare.title == L10n.deviceKind(.iPad) && bare.percent == 100
@@ -360,6 +375,35 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
     check(MonitorFormat.cellRate(3_100_000)?.hasPrefix("3.") == true && MonitorFormat.cellRate(3_100_000)?.count ?? 99 <= 8,
           "small rates fit the half column")
     check(MonitorFormat.cellRate(.nan) == nil, "invalid rate hidden")
+    check(MonitorFormat.cellRate(66_200) == "66 KB/s" && MonitorFormat.cellRate(23_700) == "24 KB/s"
+            && MonitorFormat.cellRate(3_100_000) == "3.1 MB/s" && MonitorFormat.cellRate(999_600) == "1.0 MB/s"
+            && MonitorFormat.cellRate(512) == "512 B/s", "disk rates: decimal units like the sizes, whole numbers from 10 up")
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let meta = DSTextRole.meta.style
+        let widest = meta.width(of: L10n.readKey + " 999 KB/s") + 8 + meta.width(of: L10n.writeKey + " 999 KB/s")
+        check(widest <= DSGrid.halfColumn, "the widest disk rates fit the half column (\(language.rawValue): \(widest) pt)")
+    }
+    L10n.language = .english
+
+    // By kind adds up to the header's installed RAM: the rest of the kernel's parts is reserved.
+    let hundredth = gib / 100
+    let kernel = MemoryComposition(usableBytes: 744 * hundredth, appBytes: 234 * hundredth, wiredBytes: 145 * hundredth,
+                                   compressedBytes: 223 * hundredth, cachedFilesBytes: 134 * hundredth, freeBytes: 8 * hundredth)
+    let installed = MemoryStats(totalBytes: 8 * gib, usedBytes: 602 * hundredth, availableBytes: 142 * hundredth,
+                                compressedBytes: 223 * hundredth, swapUsedBytes: nil, pressure: .normal, composition: kernel)
+    let byKind = SystemPageModel.composition(installed)
+    check(byKind?.total == Double(8 * gib) && byKind?.reserved.flatMap(DSFormat.gigabytes) == "0.56",
+          "the bar spans the installed 8.00 GB with 0.56 GB reserved")
+    check(SystemPageModel.reservedItem(byKind) == .reading(L10n.reservedKey, "0.56")
+            && SystemPageModel.memory(installed, processes: nil)?.reserved == .reading(L10n.reservedKey, "0.56"),
+          "the header states the reserved part")
+    let unknownUsable = MemoryComposition(usableBytes: nil, appBytes: gib, wiredBytes: gib, compressedBytes: 0,
+                                          cachedFilesBytes: gib, freeBytes: gib)
+    let noUsable = MemoryStats(totalBytes: 8 * gib, usedBytes: 2 * gib, availableBytes: 2 * gib, compressedBytes: 0,
+                               swapUsedBytes: nil, pressure: .normal, composition: unknownUsable)
+    check(SystemPageModel.composition(noUsable)?.reserved == nil && SystemPageModel.reservedItem(SystemPageModel.composition(noUsable)) == nil,
+          "no reserved part when the kernel does not say what it manages")
 
     // The fixture fills every section.
     let fixture = SystemPageModel.make(snapshot: PreviewFixtures.system, carried: .none, history: PreviewFixtures.history,
@@ -428,10 +472,10 @@ private func runChromeChecks(_ check: (Bool, String) -> Void) {
                                            devices: DeviceSnapshot(status: .timedOut, message: ""))
     check(blank == PanelTabValues(), "no reading, no tab value")
     check(PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: nil), carried: DeltaValues(cpuUsagePercent: 9),
-                                     battery: nil, devices: DeviceSnapshot(status: .noDevice, message: "")).deviceCount == 0
+                                     battery: nil, devices: DeviceSnapshot(status: .noDevice, message: "")).deviceCount == nil
             && PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: nil), carried: DeltaValues(cpuUsagePercent: 9),
                                           battery: nil, devices: nil).cpuPercent == 9,
-          "carried CPU value and a zero device count")
+          "carried CPU value, and no device count without a device")
     let tabs = PanelChromeModel.tabs(values)
     check(tabs.map { $0.id } == [0, 1, 2, 3] && tabs.map { $0.label } == ["System", "Memory", "Power", "Devices"]
             && tabs[2].value == "82%", "four tabs with live values")
@@ -484,16 +528,21 @@ private func runPanelStateChecks(_ check: (Bool, String) -> Void) {
     check(hover.slot(.cpu) == nil, "leaving the chart clears it")
     observer.cancel()
 
-    // Frozen order: frozen while the pointer is over the table, released on exit or after the limit.
+    // Frozen order: frozen while the pointer is over the table, however long, released on exit.
     let apps = MemoryPageModel.apps(PreviewFixtures.processes)
-    let state = MemoryPageState(freezeLimit: 0.05)
+    let state = MemoryPageState()
     state.tableHover(true, apps: apps)
     check(state.list.isFrozen, "hovering the table freezes the order")
     state.tableHover(false, apps: apps)
     check(!state.list.isFrozen && state.hoveredID == nil, "leaving the table releases it")
     state.tableHover(true, apps: apps)
-    check(pumpMainRunLoop(timeout: 2) { !state.list.isFrozen }, "the order is released after the limit")
-    check(MemoryPageState.freezeLimit == 6, "the limit is six seconds")
+    pumpMainRunLoop(timeout: 0.3) { false }
+    check(state.list.isFrozen, "a resting pointer keeps the order frozen")
+    let pages = PanelPageStates()
+    pages.memory.tableHover(true, apps: apps)
+    pages.pointerLeft()
+    check(!pages.memory.list.isFrozen, "a tab switch or a closed panel releases the order")
+    state.releaseOrder()
     state.setMode(.map)
     check(state.mode == .map, "list or map")
 

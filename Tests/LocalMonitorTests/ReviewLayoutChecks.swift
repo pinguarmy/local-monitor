@@ -166,14 +166,15 @@ private func runExpandedRowChecks(_ check: (Bool, String) -> Void) {
     var state = DSProcessListState()
     check(DSProcessList.content(apps: [app], state: state).rows.first?.detail == nil, "a collapsed row has no power note")
     state.expanded = ["app:x"]
-    check(DSProcessList.content(apps: [app], state: state).rows.first?.detail == "≈ 1.8 W", "an expanded row adds ≈ W")
+    check(DSProcessList.content(apps: [app], state: state).rows.first?.detail == "≈ 1.8 W energy",
+          "an expanded row adds its energy estimate")
     var quiet = app
     quiet.watts = nil
     check(DSProcessList.content(apps: [quiet], state: state).rows.first?.detail == nil
             && DSStrings.approximatePower(0) == nil && DSStrings.approximatePower(.nan) == nil,
           "no power reading, no note")
     L10n.language = .simplifiedChinese
-    check(DSProcessList.content(apps: [app], state: state).rows.first?.detail == "约 1.8 W", "the power note in zh")
+    check(DSProcessList.content(apps: [app], state: state).rows.first?.detail == "能耗约 1.8 W", "the power note in zh")
     check(DSStrings.disclosureAction(isExpanded: false) == "展开" && DSStrings.disclosureAction(isExpanded: true) == "收起",
           "row actions in zh")
     L10n.language = .english

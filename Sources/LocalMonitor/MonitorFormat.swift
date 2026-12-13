@@ -81,14 +81,20 @@ enum MonitorFormat {
         DSFormat.rate(bytesPerSecond)?.spaced
     }
 
-    /// A rate for a half-column cell: at most two significant digits below 10 ("3.1 MB/s"),
-    /// otherwise the instrument format ("12.4 MB/s", "184 KB/s").
+    /// A disk rate for a half-column cell, in decimal units like the volume sizes beside it
+    /// (and Finder): one decimal below 10 ("3.1 MB/s"), whole numbers from 10 up ("66 KB/s",
+    /// "184 KB/s"), so a value never needs more than eight characters.
     static func cellRate(_ bytesPerSecond: Double) -> String? {
-        guard let quantity = DSFormat.rate(bytesPerSecond) else { return nil }
-        if quantity.number.contains("."), let value = Double(quantity.number), value < 9.95 {
-            return String(format: "%.1f", value) + " " + quantity.unit
+        guard bytesPerSecond.isFinite, bytesPerSecond >= 0 else { return nil }
+        let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]
+        var value = bytesPerSecond
+        var index = 0
+        while index < units.count - 1, value >= 999.5 {
+            value /= 1000
+            index += 1
         }
-        return quantity.spaced
+        let number = index > 0 && value < 9.95 ? String(format: "%.1f", value) : String(format: "%.0f", value)
+        return number + " " + units[index]
     }
 
     /// "14:32:08" in the user's 24-hour or 12-hour style.

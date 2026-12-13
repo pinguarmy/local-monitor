@@ -22,6 +22,7 @@ func runPanelReviewChecks(_ check: (Bool, String) -> Void) {
     runPowerHistoryChecks(check)
     runTabSwitchSessionChecks(check)
     runPanelLayoutChecks(check)
+    runReviewTwoChecks(check)
     L10n.language = .english
 }
 
@@ -176,7 +177,7 @@ private func runMemoryTableChecks(_ check: (Bool, String) -> Void) {
           "an app row copies the app's name and every PID")
     let groupTarget = MemoryPageModel.copyTarget(rowID: "app:com.apple.Safari/Safari Web Content", kind: .group,
                                                  snapshot: snapshot)
-    check(groupTarget?.name == "Safari Web Content" && groupTarget?.pids.count == 12 && groupTarget?.watts == nil,
+    check(groupTarget?.name == "Safari Web Content" && groupTarget?.pids.count == 12,
           "a group row copies its process name and only those PIDs")
     check(MemoryPageModel.copyTarget(rowID: "app:com.apple.Safari/more", kind: .groupMore, snapshot: snapshot) == nil
             && MemoryPageModel.copyTarget(rowID: DSProcessList.otherID, kind: .other, snapshot: snapshot) == nil,

@@ -43,7 +43,7 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("copyMachineSummary", { L10n.copyMachineSummary }), ("chargingIndicator", { L10n.chargingIndicator }), ("menuBarShows", { L10n.menuBarShows }),
         ("sampling", { L10n.sampling }), ("systemNotSampled", { L10n.systemNotSampled }), ("memorySection", { L10n.memorySection }),
         ("networkSection", { L10n.networkSection }), ("diskSection", { L10n.diskSection }), ("cpuUsageChart", { L10n.cpuUsageChart }),
-        ("coresNow", { L10n.coresNow }), ("coresHistory", { L10n.coresHistory }), ("showMemoryTab", { L10n.showMemoryTab }),
+        ("coresBars", { L10n.coresBars }), ("coresHeat", { L10n.coresHeat }), ("showMemoryTab", { L10n.showMemoryTab }),
         ("pressureKey", { L10n.pressureKey }), ("totalKey", { L10n.totalKey }), ("channelKey", { L10n.channelKey }),
         ("rootVolume", { L10n.rootVolume }), ("readKey", { L10n.readKey }), ("writeKey", { L10n.writeKey }),
         ("thermalTile", { L10n.thermalTile }), ("socTemperatureTile", { L10n.socTemperatureTile }), ("lowPowerTile", { L10n.lowPowerTile }),
@@ -73,7 +73,7 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("noDeviceDetail", { L10n.noDeviceDetail }), ("unavailableDetail", { L10n.unavailableDetail }), ("timedOutDetail", { L10n.timedOutDetail }),
         ("stepConnectCable", { L10n.stepConnectCable }), ("stepUnlockAndTrustYourself", { L10n.stepUnlockAndTrustYourself }), ("stepKeepConnectedAndUnlock", { L10n.stepKeepConnectedAndUnlock }),
         ("stepConfirmTrust", { L10n.stepConfirmTrust }), ("stepClickRefresh", { L10n.stepClickRefresh }), ("externalPowerShort", { L10n.externalPowerShort }),
-        ("ofDesignTile", { L10n.ofDesignTile }), ("notRefreshed", { L10n.notRefreshed }),
+        ("capacityRatioTile", { L10n.capacityRatioTile }), ("notRefreshed", { L10n.notRefreshed }),
     ]
     // Entries with arguments, and the per-case labels.
     var translatedCalls: [(String, () -> String)] = [

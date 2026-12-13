@@ -3,10 +3,12 @@ import SwiftUI
 // Pieces the four pages share, composed from the DS components.
 
 extension View {
-    /// Clicking copies `text` ("CPU 23%") and the footer says so for a second.
-    func copyOnClick(_ text: String?, _ ui: PanelUIState) -> some View {
+    /// Clicking copies `text` ("CPU 23%") and the footer says so; the tooltip says the click
+    /// copies (`help`, "Click to copy" unless the value says what it copies).
+    func copyOnClick(_ text: String?, _ ui: PanelUIState, help: String = L10n.clickToCopy) -> some View {
         contentShape(Rectangle())
             .onTapGesture { if let text { ui.copy(text) } }
+            .help(text == nil ? "" : help)
             .accessibilityAction(named: Text(verbatim: L10n.copy)) { if let text { ui.copy(text) } }
     }
 }

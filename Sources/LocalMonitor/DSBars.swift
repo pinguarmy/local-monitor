@@ -41,12 +41,16 @@ enum DSCoreStripLayout: Equatable {
     /// Cells per line: what fits between the label and the value field of the 388 pt column.
     static let cellsPerLine = 32
 
-    /// - Performance and efficiency cores get columns of their own (P left, E right).
-    /// - Without that split the cores are labelled C1…Cn and balanced over two columns; so is
-    ///   a single cluster, which would otherwise leave one column empty.
-    /// - More than 8 rows in a column: rows shrink from 14 to 12 pt.
-    /// - More than 16 logical cores: bars would not fit, so each cluster becomes a row of cells.
+    /// - Performance and efficiency cores get columns of their own (P left, E right) while
+    ///   neither needs more than `maxRows` rows.
+    /// - Otherwise (and without a P/E split, cores labelled C1…Cn) they are balanced over the
+    ///   two columns in order, so no column stands half empty.
+    /// - Five rows are 12 pt high, fewer 14 pt: the block stays within what the System tab
+    ///   has for it in the 550 pt viewport (four rows of 14 pt, and a few points to spare).
+    /// - More than ten cores need more rows than that: each cluster becomes a row of cells.
     /// Loads are clamped to 0…100; a load that is not a number is dropped, not drawn as zero.
+    static let maxRows = 5
+
     static func make(performance: [Double], efficiency: [Double], other: [Double] = []) -> DSCoreStripLayout {
         func clean(_ values: [Double]) -> [Double] {
             values.filter { $0.isFinite }.map { min(100, max(0, $0)) }
@@ -56,7 +60,7 @@ enum DSCoreStripLayout: Equatable {
         let c = clean(other)
         let total = p.count + e.count + c.count
         guard total > 0 else { return .none }
-        if total > 16 {
+        if total > 2 * maxRows {
             return .cells([("P", p), ("E", e), ("C", c)].filter { !$0.1.isEmpty }
                 .map { DSCoreCluster(label: $0.0, percents: $0.1) })
         }
@@ -65,7 +69,7 @@ enum DSCoreStripLayout: Equatable {
         }
         let left: [DSCoreRow]
         let right: [DSCoreRow]
-        if !p.isEmpty, !e.isEmpty {
+        if !p.isEmpty, !e.isEmpty, max(p.count, e.count + c.count) <= maxRows {
             left = rows("P", p)
             right = rows("E", e) + rows("C", c)
         } else {
@@ -74,7 +78,7 @@ enum DSCoreStripLayout: Equatable {
             left = Array(all[..<split])
             right = Array(all[split...])
         }
-        let rowHeight: CGFloat = max(left.count, right.count) > 8 ? 12 : 14
+        let rowHeight: CGFloat = max(left.count, right.count) > 4 ? 12 : 14
         return .bars(left: left, right: right, rowHeight: rowHeight)
     }
 
@@ -145,8 +149,9 @@ enum DSCoreStripLayout: Equatable {
 }
 
 /// The per-core block of the System tab: a 25-segment bar per core (one segment is 4 %), P
-/// cores in the left column and E cores in the right. Loads are in percent, 0…100.
-/// With no cores at all nothing is drawn.
+/// cores in the left column and E cores in the right where each fits five rows, else
+/// balanced over both; beyond ten cores a row of cells per cluster (`DSCoreStripLayout`).
+/// Loads are in percent, 0…100. With no cores at all nothing is drawn.
 struct DSCoreStrip: View, Equatable {
     let performance: [Double]
     let efficiency: [Double]
@@ -367,7 +372,10 @@ struct DSComposition: Equatable {
     var wired: Double? = nil
     var cached: Double? = nil
     var free: Double? = nil
-    /// Usable RAM: the full width of the bar. Without it the parts fill the bar.
+    /// Installed RAM the kernel never manages (the firmware keeps it): the last part of the
+    /// bar, left out of the legend (a sixth item does not fit 388 pt), so the page states it.
+    var reserved: Double? = nil
+    /// The full width of the bar: installed RAM. Without it the parts fill the bar.
     var total: Double? = nil
 
     struct Part: Equatable {
@@ -377,7 +385,7 @@ struct DSComposition: Equatable {
         let bytes: Double
     }
 
-    /// The parts that were read, in the fixed order App, Compressed, Wired, Cached, Free.
+    /// The parts that were read, in the fixed order App, Compressed, Wired, Cached, Free, Reserved.
     var parts: [Part] {
         let all: [(String, String, DSFill, Double?)] = [
             (DSStrings.kindApp, DSStrings.kindApp, .app, app),
@@ -385,12 +393,16 @@ struct DSComposition: Equatable {
             (DSStrings.kindWired, DSStrings.kindWired, .wired, wired),
             (DSStrings.kindCached, DSStrings.kindCached, .cached, cached),
             (DSStrings.kindFree, DSStrings.kindFree, .free, free),
+            (DSStrings.kindReserved, DSStrings.kindReserved, .unreadable, reserved),
         ]
         return all.compactMap { entry in
             guard let bytes = entry.3, bytes.isFinite, bytes >= 0 else { return nil }
             return Part(label: entry.0, spokenLabel: entry.1, fill: entry.2, bytes: bytes)
         }
     }
+
+    /// The parts the legend lists: all but the reserved one.
+    var legendParts: [Part] { parts.filter { $0.fill != .unreadable } }
 
     /// "App 3.59 gigabytes, Compressed 0.72 gigabytes, …"
     var spoken: String {
@@ -401,9 +413,10 @@ struct DSComposition: Equatable {
 }
 
 /// The composition bar "By kind" with its legend: App (accent solid), Compressed (accent
-/// hatch), Wired (strong solid), Cached (ink3 hatch) and Free (bare track) on the 0…RAM scale.
-/// 388 × 10 pt, or 388 × 29 pt with the legend, whose values are in GB (the page's header
-/// states the unit once). With no part read nothing is drawn.
+/// hatch), Wired (strong solid), Cached (ink3 hatch), Free (bare track) and Reserved (strong
+/// hatch, not in the legend) on the 0…installed RAM scale. 388 × 10 pt, or 388 × 29 pt with
+/// the legend, whose values are in GB (the page's header states the unit once). With no part
+/// read nothing is drawn.
 struct DSCompositionBar: View, Equatable {
     let composition: DSComposition
     var showsLegend = true
@@ -420,6 +433,7 @@ struct DSCompositionBar: View, Equatable {
             let colors = palette
             let total = composition.total
             let legend = showsLegend
+            let listed = composition.legendParts
             Canvas { context, size in
                 let bar = CGRect(x: 0, y: 0, width: size.width, height: Self.barHeight)
                 context.fill(.dsRounded(bar, radius: 1.5), with: .color(colors.track.color))
@@ -433,16 +447,16 @@ struct DSCompositionBar: View, Equatable {
                 let top = Self.barHeight + Self.legendGap
                 let baseline = top + 10
                 // Resolved once: each text is measured for the layout and then drawn.
-                let labels = parts.map { context.resolve(DSType.text($0.label, .legendLabel, colors.color(.ink2))) }
-                let values = parts.map { context.resolve(DSType.text(DSFormat.gigabytes($0.bytes) ?? "", .legendValue, colors.color(.ink1))) }
+                let labels = listed.map { context.resolve(DSType.text($0.label, .legendLabel, colors.color(.ink2))) }
+                let values = listed.map { context.resolve(DSType.text(DSFormat.gigabytes($0.bytes) ?? "", .legendValue, colors.color(.ink1))) }
                 let labelWidths = labels.map { context.dsMeasure($0).width }
                 let valueWidths = values.map { context.dsMeasure($0).width }
                 let widths = zip(labelWidths, valueWidths).map { 7 + 5 + $0 + 5 + $1 }
                 let origins = DSLegendLayout.origins(widths: widths, available: size.width)
-                for index in parts.indices {
+                for index in listed.indices {
                     let x = origins[index]
                     context.dsSwatch(CGRect(x: x, y: top + 3, width: 7, height: 7),
-                                     style: parts[index].fill.scaled(0.7), palette: colors)
+                                     style: listed[index].fill.scaled(0.7), palette: colors)
                     context.dsDraw(labels[index], x: x + 12, baseline: baseline)
                     context.dsDraw(values[index], x: x + 12 + labelWidths[index] + 5, baseline: baseline)
                 }

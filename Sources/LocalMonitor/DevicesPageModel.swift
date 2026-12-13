@@ -19,7 +19,7 @@ struct DevicesPage: Equatable {
         var detail: String?
         var percent: Int?
         var tone: DSTone
-        /// "Charging · External power", in words (SF Pro).
+        /// "Charging", "Not charging · external power", in words (SF Pro).
         var state: String?
         /// "6.0 W" while charging, a number set in SF Mono after the words.
         var watts: String?
@@ -129,11 +129,18 @@ enum DevicesPageModel {
     /// The page for the given readings. `peripherals` nil: the peripheral readers are not part
     /// of this model (the Bluetooth switch is not offered and nothing is listed besides
     /// accessories). `hidesNames` replaces every name with its kind, in what is shown and in
-    /// what is copied.
+    /// what is copied. `waitsForFirstRead` (the tab): during the first iPhone read the page is
+    /// one statement, and the whole page comes at once when it is back, instead of sections
+    /// appearing and the iPhone section going as the readers answer.
     static func make(snapshot: DeviceSnapshot?, showsProgress: Bool, accessories: [AccessoryReading]?,
                      peripherals: PeripheralReadings? = nil, hidesNames: Bool = false,
-                     showsAllBluetooth: Bool = false) -> DevicesPage {
+                     showsAllBluetooth: Bool = false, waitsForFirstRead: Bool = false) -> DevicesPage {
         var page = DevicesPage.empty
+        if snapshot == nil && showsProgress && waitsForFirstRead {
+            page.isReading = true
+            page.phoneSection = .reading
+            return page
+        }
         let accessoryReadings = accessories ?? []
         page.accessories = accessoryReadings.compactMap { accessory($0, hidesNames: hidesNames) }.map(laidOut)
         if let peripherals {
@@ -165,7 +172,8 @@ enum DevicesPageModel {
         page.issue = page.status == nil ? snapshot.issue.map { L10n.deviceIssue($0) } : nil
         var meta: [DSMetaItem] = []
         if !page.devices.isEmpty { meta.append(.reading(nil, L10n.connectedCount(page.devices.count))) }
-        meta.append(.note(L10n.updated(MonitorFormat.clock(snapshot.capturedAt))))
+        // While ⌘R reads again: "Reading…" in place of the time of the read before.
+        meta.append(.note(showsProgress ? L10n.reading : L10n.updated(MonitorFormat.clock(snapshot.capturedAt))))
         page.meta = meta
         if page.status == nil {
             page.phoneSection = .devices
@@ -185,12 +193,33 @@ enum DevicesPageModel {
         return page
     }
 
-    /// Rows the tab strip counts besides iPhones and iPads: what `make` lists outside the
-    /// iPhone section. Nil when neither accessories nor peripherals were read.
+    /// What the tab strip counts besides iPhones and iPads: the connected external devices, each
+    /// once. Bluetooth rows (an accessory's row already stands for its device), USB devices
+    /// other than hubs, external displays and game controllers. A controller or USB device named
+    /// like a device counted before it (a Bluetooth device, a display and its parts such as
+    /// "… Audio", an iPhone or iPad on a cable) is that device again. Audio is never counted:
+    /// an endpoint is built in, virtual, Continuity, or the sound of a device counted elsewhere.
+    /// Nil when neither accessories nor peripherals were read.
     static func peripheralRowCount(accessories: [AccessoryReading]?, peripherals: PeripheralReadings?) -> Int? {
         guard accessories != nil || peripherals?.snapshot != nil else { return nil }
-        let page = make(snapshot: nil, showsProgress: false, accessories: accessories, peripherals: peripherals)
-        return page.peripheralRowCount
+        let readings = accessories ?? []
+        let accessoryCount = readings.compactMap { accessory($0) }.count
+        let bluetoothCount = bluetoothRows(peripherals?.bluetooth ?? .off, accessories: readings, hidesNames: false).count
+        var bluetoothNames = Set(readings.compactMap { $0.name })
+        if case .listed(let devices)? = peripherals?.bluetooth { bluetoothNames.formUnion(devices.compactMap { $0.name }) }
+        let snapshot = peripherals?.snapshot
+        let displays = (snapshot?.displays ?? []).filter { !$0.isBuiltIn }
+        let controllers = (snapshot?.controllers ?? []).filter { !isNamed($0.name, after: bluetoothNames) }
+        let counted = bluetoothNames.union(displays.compactMap { $0.name }).union(controllers.compactMap { $0.name })
+            .union(["iPhone", "iPad"])
+        let usb = (snapshot?.usb ?? []).filter { $0.kind != .hub && !isNamed($0.name, after: counted) }
+        return accessoryCount + bluetoothCount + usb.count + displays.count + controllers.count
+    }
+
+    /// Whether `name` is one of `names`, alone or followed by more words ("Studio Display Audio").
+    private static func isNamed(_ name: String?, after names: Set<String>) -> Bool {
+        guard let name else { return false }
+        return names.contains { name == $0 || name.hasPrefix($0 + " ") }
     }
 
     /// No device and nothing wrong: a status that says only that nothing is connected.
@@ -256,7 +285,8 @@ enum DevicesPageModel {
         let tone = percent.map { DSTone.charge(percent: Double($0)) } ?? .normal
         var state: [String] = []
         if let charging = device.chargingState { state.append(L10n.chargingState(charging)) }
-        if device.externalPowerConnected == true { state.append(L10n.externalPowerShort) }
+        // Charging says it is on power; only another state needs the words.
+        if device.externalPowerConnected == true, device.chargingState != .charging { state.append(L10n.externalPowerShort) }
         var watts: String?
         if device.chargingState == .charging, let power = device.batteryPowerWatts, power > 0.05,
            let text = DSFormat.watts(power) {
@@ -264,19 +294,21 @@ enum DevicesPageModel {
         }
         // The word matches the tone: "very low" in the critical red, "low" in the warning one.
         if tone == .critical { state.append(DSStrings.veryLow) } else if tone != .normal { state.append(DSStrings.low) }
+        // The capacity ratio first: its label, the Mac's own name for it, needs the first tile's
+        // 97 pt (the others have 84 pt beside their rule).
         var tiles: [DSTile] = []
-        if let value = device.temperatureCelsius.flatMap(MonitorFormat.oneDecimal) {
-            tiles.append(DSTile(label: L10n.temperatureTile, value: .number(value, unit: "°C")))
-        }
-        if let cycles = device.cycleCount {
-            tiles.append(DSTile(label: L10n.cyclesTile, value: .number(MonitorFormat.grouped(cycles))))
+        if let full = device.fullChargeCapacityMAh, let design = device.designCapacityMAh, design > 0,
+           let ratio = MonitorFormat.oneDecimal(Double(full) / Double(design) * 100) {
+            tiles.append(DSTile(label: L10n.capacityRatioTile, value: .number(ratio, unit: "%")))
         }
         if let full = device.fullChargeCapacityMAh {
             tiles.append(DSTile(label: L10n.fullChargeTile, value: .number(MonitorFormat.grouped(full), unit: "mAh")))
         }
-        if let full = device.fullChargeCapacityMAh, let design = device.designCapacityMAh, design > 0,
-           let ratio = MonitorFormat.oneDecimal(Double(full) / Double(design) * 100) {
-            tiles.append(DSTile(label: L10n.ofDesignTile, value: .number(ratio, unit: "%")))
+        if let cycles = device.cycleCount {
+            tiles.append(DSTile(label: L10n.cyclesTile, value: .number(MonitorFormat.grouped(cycles))))
+        }
+        if let value = device.temperatureCelsius.flatMap(MonitorFormat.oneDecimal) {
+            tiles.append(DSTile(label: L10n.temperatureTile, value: .number(value, unit: "°C")))
         }
         let stale = device.isStale ? (device.lastReadAt.map { L10n.lastRead(MonitorFormat.clock($0)) } ?? L10n.notRefreshed) : nil
         return DevicesPage.Device(id: device.id, title: ownName ?? named.title, detail: detail.isEmpty ? nil : detail,
@@ -494,13 +526,14 @@ enum PeripheralFormat {
         return trimmed(bits / 1_000_000) + " Mb/s"
     }
 
-    /// "bus 100 / 900 mA" with both; "bus 100 mA" with the draw only; "max 900 mA" with the
-    /// port's limit only.
+    /// "bus 100 / 900 mA" with both; "bus 100 mA" with the draw only; "max 3,000 mA" with the
+    /// port's limit only. Thousands are grouped, as every other count of the panel.
     static func busCurrent(drawn: Int?, available: Int?) -> DSMetaItem? {
+        let group = { (value: Int) -> String in MonitorFormat.grouped(value) }
         switch (drawn, available) {
-        case let (drawn?, available?): return .reading(L10n.busCurrentKey, "\(drawn) / \(available) mA")
-        case let (drawn?, nil): return .reading(L10n.busCurrentKey, "\(drawn) mA")
-        case let (nil, available?): return .reading(L10n.busLimitKey, "\(available) mA")
+        case let (drawn?, available?): return .reading(L10n.busCurrentKey, "\(group(drawn)) / \(group(available)) mA")
+        case let (drawn?, nil): return .reading(L10n.busCurrentKey, "\(group(drawn)) mA")
+        case let (nil, available?): return .reading(L10n.busLimitKey, "\(group(available)) mA")
         case (nil, nil): return nil
         }
     }

@@ -77,7 +77,8 @@ struct MemorySectionView: View {
             if page.composition != nil || !content.isEmpty {
                 DSSection(showsRule: ruled) {
                     if let composition = page.composition {
-                        DSSectionHeader(L10n.byKindSection, meta: [.note(L10n.byKindNote)])
+                        DSSectionHeader(L10n.byKindSection, meta: [.note(L10n.byKindNote)]
+                                            + [SystemPageModel.reservedItem(composition)].compactMap { $0 })
                         DSCompositionBar(composition: composition).equatable()
                     }
                     if !content.isEmpty {
@@ -130,7 +131,9 @@ private struct AttributionBarHost: View {
     }
 }
 
-/// The treemap with the hover outline of the highlighted app.
+/// The treemap with the outline of the highlighted app: the hovered one, else the selected one.
+/// A click selects an app (it stays outlined, and the list shows it selected); the view stays
+/// the map, which only its toggle changes.
 @MainActor
 struct TreemapHost: View {
     let items: [DSTreemapItem]
@@ -141,12 +144,11 @@ struct TreemapHost: View {
 
     var body: some View {
         DSTreemapPanel(items: items, size: size,
-                       hoveredID: highlight.hoveredID,
+                       hoveredID: highlight.activeID,
                        onHover: { [state] in state.setHovered($0) },
                        onSelect: { [state] id in
                            guard id != DSProcessList.otherID else { return }
                            state.select(id)
-                           state.setMode(.list)
                        })
     }
 }
@@ -160,7 +162,8 @@ private struct MemoryHeaderView: View {
 
     var body: some View {
         DSSection(showsRule: false) {
-            ChartRangeRow(state: range) { [hover] in hover.clear() }
+            ChartRangeRow(state: range, since: SystemPageModel.since(times: header.times, values: header.samples,
+                                                                     range: header.range)) { [hover] in hover.clear() }
             HoverSectionHeader(L10n.memoryUsedSection, meta: header.meta, chart: .memory, hover: hover,
                                reading: { [header] slot in Self.crosshair(header, slot: slot)?.reading },
                                readout: { [header] in
@@ -275,9 +278,6 @@ private struct ProcessRowHost: View {
             Button(L10n.copyName) { ui.copy(target.name) }
             if !target.pids.isEmpty {
                 Button(L10n.copyPIDs) { ui.copy(target.pids.map { String($0) }.joined(separator: " ")) }
-            }
-            if let watts = target.watts, watts.isFinite, watts > 0, let text = DSFormat.watts(watts) {
-                Button(L10n.approximatePower(text)) {}.disabled(true)
             }
             Divider()
         }
