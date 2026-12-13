@@ -1,8 +1,22 @@
-# Local Monitor v0.5.0 Beta
+# Local Monitor release notes
+
+## Unreleased
+
+- One system reader: the background recorder takes every system read. The System and Memory tabs draw from it, and the battery power chart is recorded with it, so Power keeps up to a day of history over the same 2-minute to 24-hour ranges as the other charts. With Record in Background off it records only while the panel is open, and otherwise reads just what the menu bar shows.
+- Power: max capacity as macOS shows it, with the capacity ratio beside it as an estimate; the power flow is one telemetry sample with its time ("32.8 of 67 W"); a Mac that draws on its battery while plugged in says so; the tab fits the panel without scrolling.
+- System: the Top lines say "per core" and show whole names; the core bars fit the page on every core count; the Uptime tile's tooltip says since when the Mac has been awake.
+- Memory: the bar spans the installed RAM, the part macOS reserves included; the note counts processes and threads; the table keeps its order while the pointer is over it.
+- Devices: the tab counts the connected external devices, each once; audio devices say when an app is using them.
+- Throughout: durations in words ("1 h 25 min"), grouped thousands, a chart's first reading drawn as a dot, a tooltip on every copyable value, and each tab keeps its scroll position.
+- Developer Mode, off by default (⋯ menu): build the panel from blocks you drag, resize and group into tabs, with undo; copy and paste a layout as JSON; open it in a window up to 12 columns wide. It adds blocks for sleep and wake with a 24-hour band, thermal pressure, input idle, processes and threads, GPU time by app, microphone and camera in use, and purgeable space, each read only while shown, and lets the menu bar show several styles side by side, a GPU number among them.
+- Command line: `--activity` and `--gpu-apps`.
+- `scripts/install-app.sh` replaces an installed copy in one step and keeps the previous one; GitHub Actions runs the same checks as `scripts/ci-local.sh`.
+
+## v0.5.0 Beta
 
 A native macOS menu bar instrument for system, memory, power and battery monitoring, redesigned to be minimal and monospaced, with more ways to read the data.
 
-## New in 0.5.0
+### New in 0.5.0
 
 - New panel with four tabs: System, Memory, Power and Devices (⌘1–⌘4), each showing its live value in the tab bar. One accent colour, monospaced numbers, no cards or animation. ⌘P pins the panel open; click a value to copy it; hover a chart to read its values.
 - Memory: see what is using memory. The current user's apps with their helpers grouped under the app, as a sortable list or a treemap (both show the top eight apps and the same remainder), with memory composition (app, wired, compressed, cached files, free), compression ratio, swap and paging activity. Right-click a row to copy its name or PIDs, or open Activity Monitor.
@@ -12,7 +26,7 @@ A native macOS menu bar instrument for system, memory, power and battery monitor
 - Menu bar: four new styles (CPU graph, per-core bars, CPU and memory, network rates). The item's width no longer changes with the number of digits, and it is redrawn only when what it shows changes.
 - CLI: `--processes [N]`, `--host`, `--wifi`, `--sensors` and `--accessories` sections that combine into one object, and `--watch [seconds]` for one JSON line per interval.
 
-## Faster and lighter
+### Faster and lighter
 
 Measured on an M2 MacBook Air, CPU time of the app over 30 seconds (median of three runs, same session):
 
@@ -31,13 +45,13 @@ These were measured just before the last review fixes. After them the figures st
 - A system reading reuses its buffers and driver handles instead of matching drivers and allocating on every sample, and builds no unused data; formatters are shared, and the panel re-renders only the parts whose data changed.
 - Sampling pauses while the display sleeps, the screen is locked or the panel is fully covered.
 
-## Behaviour changes from 0.4.x
+### Behaviour changes from 0.4.x
 
 - `--all` in the CLI now means battery, system, host and Wi-Fi; the process list, sensors, accessories and devices are read only when named.
 - Network totals use 64-bit interface counters and no longer wrap at 4 GiB.
 - Volume sizes are shown in decimal GB, like Finder.
 
-## Unchanged
+### Unchanged
 
 - Unavailable metrics stay hidden. Everything in the panel stops when it closes.
 - Local, read-only operation without telemetry, a history database or a background daemon. The app stores one preference (the menu bar choice).
