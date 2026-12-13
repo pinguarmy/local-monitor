@@ -58,9 +58,10 @@ private let sections: [Section] = [
         })
     },
     Section(flag: "--system", key: "system", help: """
-        --system: CPU (with per-core usage), GPU, memory, disks, disk I/O and network.
+        --system: CPU (with per-core usage), GPU, memory, disks (with the space macOS can free
+                   for important work, asked at most every 5 minutes), disk I/O and network.
         """) { _ in
-        let reader = SystemReader()
+        let reader = SystemReader(volumeUsageCapacity: true)
         return SectionReader(baseline: { _ = reader.read() }, read: { SectionResult(value: reader.read()) })
     },
     Section(flag: "--host", key: "host", help: """
@@ -83,6 +84,23 @@ private let sections: [Section] = [
             // The tool's own process is always readable, so an empty list means the listing failed.
             return SectionResult(value: snapshot, exitStatus: snapshot.readableProcessCount == 0 ? 5 : nil)
         })
+    },
+    Section(flag: "--activity", key: "activity", inAll: false, help: """
+        --activity: last sleep and wake, seconds since the last keyboard or pointer input,
+                   thermal pressure, process and thread counts, and whether a microphone or a
+                   camera is in use by any app. Devices are only asked whether they run: no
+                   app is named and no permission is needed.
+        """) { _ in
+        let reader = SystemActivityReader()
+        return SectionReader(read: { SectionResult(value: ActivityOutput(system: reader.read(), capture: CaptureActivityReader.read())) })
+    },
+    Section(flag: "--gpu-apps", key: "gpu-apps", inAll: false, help: """
+        --gpu-apps: the current user's apps by GPU time over one second, as a share of that
+                   time (Apple Silicon). Other users' processes are only counted. The output
+                   names the apps you are running: check it before sharing it.
+        """) { _ in
+        let reader = GPUAppReader()
+        return SectionReader(baseline: { _ = reader.read() }, read: { SectionResult(value: reader.read()) })
     },
     Section(flag: "--wifi", key: "wifi", help: """
         --wifi: Wi-Fi link quality: signal and noise in dBm, signal-to-noise ratio, transmit
@@ -189,6 +207,21 @@ private struct Options {
     }
 }
 
+/// `--activity`: the Mac's activity with the microphone and camera states added to the same
+/// object (both encode into one container, as a subclass adds its keys to its superclass's).
+private struct ActivityOutput: Encodable {
+    enum Key: String, CodingKey { case microphone, camera }
+    let system: SystemActivity
+    let capture: CaptureActivity
+
+    func encode(to encoder: Encoder) throws {
+        try system.encode(to: encoder)
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encodeIfPresent(capture.microphone, forKey: .microphone)
+        try container.encodeIfPresent(capture.camera, forKey: .camera)
+    }
+}
+
 /// Lets values of different snapshot types share one JSON object. The snapshot encodes
 /// itself into the given encoder, so dates and key order follow `SnapshotJSON`.
 private struct AnyEncodable: Encodable {
@@ -204,18 +237,18 @@ struct MonitorCLI {
         Sections can be combined. One section prints that snapshot; several print one object
         with one key per section: the flag without its dashes.
         \(sections.map { $0.help }.joined(separator: "\n"))
-        --all: --battery, --system, --host and --wifi. The process list, accessories,
-                   sensors, mobile devices and peripherals are read only when named, and can be
-                   combined with --all. A section that only --all brings in never sets the exit
-                   status.
+        --all: --battery, --system, --host and --wifi. The process list, activity, GPU
+                   apps, accessories, sensors, mobile devices and peripherals are read only
+                   when named, and can be combined with --all. A section that only --all
+                   brings in never sets the exit status.
         --hide-names: leave out the names of devices, accessories and peripherals (they can
                    contain the owner's name). Serial numbers, UDIDs and addresses are never
                    read either way. Check names and other output before sharing it.
         --watch [seconds]: print one compact JSON object per line (NDJSON) every `seconds`
                    (default 2, 0.2 to 3600) until interrupted. The first line has no rates or
                    CPU percentages; they start with the second. Not available with --devices.
-        Without --watch, --system and --processes take two readings one second apart, so
-        that rates and CPU percentages are present.
+        Without --watch, --system, --processes and --gpu-apps take two readings one second
+        apart, so that rates and percentages are present.
         No charging controls, root access, SMC writes, history database or telemetry.
         Unknown values are omitted. Dates use ISO 8601.
         Exit: 0 snapshot/no device, 1 encoding or output error, 2 invalid arguments,
