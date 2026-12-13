@@ -93,6 +93,12 @@ extension DeviceMonitor: DeviceSource {}
 @MainActor
 final class MonitorModel: ObservableObject {
     @Published var page: MonitorPage = .system
+    /// What the panel's visible content needs read. nil: the visible tab decides (the standard
+    /// panel, `SamplingDemand.page`). A custom layout (developer mode) sets it to what the blocks
+    /// on its visible tab need.
+    @Published var demandOverride: SamplingDemand?
+    /// The demand in force: the override, or the visible tab's.
+    var demand: SamplingDemand { demandOverride ?? .page(page) }
     /// Low Power Mode as of the last (re)configuration. Page-level state: it changes every
     /// tab's interval, and it changes rarely.
     @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
