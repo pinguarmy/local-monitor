@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The chart range of the System and Memory tabs, one for both and for every chart on them;
-/// for the session only, like the list | map toggle. It also says where the history comes
-/// from (the recorder on or off), for the note next to the range.
+/// The chart range of the System, Memory and Power tabs, one for all and for every chart on
+/// them; for the session only, like the list | map toggle. It also says where the history
+/// comes from (the recorder on or off), for the note next to the range.
 @MainActor
 final class ChartRangeState: ObservableObject {
     @Published private(set) var range: ChartRange = .twoMinutes
@@ -18,9 +18,9 @@ final class ChartRangeState: ObservableObject {
 }
 
 /// "History  recorded in background  [2m | 10m | 1h | 24h]": the row above the charts of the
-/// System and Memory tabs, in the grammar of a section header with its view toggle. While the
-/// recorded history does not reach back over the whole range yet, the note says since when
-/// ("recorded since 00:58"), so a chart that is empty on its left is not read as idle.
+/// System, Memory and Power tabs, in the grammar of a section header with its view toggle.
+/// While the recorded history does not reach back over the whole range yet, the note says since
+/// when ("recorded since 00:58"), so a chart that is empty on its left is not read as idle.
 @MainActor
 struct ChartRangeRow: View {
     @ObservedObject var state: ChartRangeState

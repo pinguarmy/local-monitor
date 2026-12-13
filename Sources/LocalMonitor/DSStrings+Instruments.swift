@@ -93,6 +93,11 @@ extension DSStrings {
     static func spokenAdapter(_ watts: String) -> String {
         tr(en: "Adapter rated \(watts) watts", zh: "适配器额定 \(watts) 瓦")
     }
+    /// What the adapter delivers against its rating: "32.8" + " of 67 W".
+    static func adapterInputOf(_ rating: String) -> String { tr(en: " of \(rating) W", zh: " / \(rating) W") }
+    static func spokenAdapterInput(_ watts: String, rating: String) -> String {
+        tr(en: "Adapter delivers \(watts) of its \(rating) watts", zh: "适配器输出 \(watts) 瓦，额定 \(rating) 瓦")
+    }
     static func spokenSystem(_ watts: String) -> String {
         tr(en: "System draws \(watts) watts", zh: "系统耗电 \(watts) 瓦")
     }

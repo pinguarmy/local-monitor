@@ -242,7 +242,8 @@ private func runDSScopeChecks(_ check: (Bool, String) -> Void) {
 
     // Signed history.
     typealias Signed = DSSignedGeometry
-    check(Signed.size == CGSize(width: 388, height: 52) && Signed.plotWidth + 24 == Signed.size.width, "ds signed history 388 x 52, 24 pt gutter")
+    check(Signed.size == CGSize(width: 388, height: 62) && Signed.plotWidth + 24 == Signed.size.width,
+          "ds signed history 388 x 62 with its time labels, 24 pt gutter")
     check(near(Signed.zero - Signed.top, Signed.bottom - Signed.zero), "ds signed scale is symmetric")
     check(Signed.ceiling([]) == nil && Signed.ceiling([nil]) == nil && Signed.ceiling([5]) == 10,
           "ds signed history has a scale from its first reading")

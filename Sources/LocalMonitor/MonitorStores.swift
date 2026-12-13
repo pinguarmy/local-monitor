@@ -202,37 +202,6 @@ final class DeviceStore: ObservableObject {
     }
 }
 
-/// The signed battery power history of the Power tab: one sample per battery read taken while
-/// the tab is visible (every 5 s, 10 s in Low Power Mode), in memory only.
-@MainActor
-final class PowerStore: ObservableObject {
-    nonisolated static let capacity = 60
-    @Published private(set) var history: MetricHistory
-    private var sessionHasSample = false
-
-    init(initialHistory: MetricHistory? = nil) {
-        history = initialHistory ?? MetricHistory(capacity: Self.capacity)
-    }
-
-    /// A new session of battery reads starts: its first sample is preceded by a gap.
-    func beginSession() { sessionHasSample = false }
-
-    /// Records a battery read of the session. A read taken less than `minimumSpacing` after the
-    /// session's previous sample is not recorded: opening the tab, ⌘R and power events add
-    /// reads between the timer's, and a sample milliseconds after another would make the
-    /// trace's spacing uneven (the chart places samples by position, one interval apart).
-    func record(_ snapshot: BatterySnapshot, minimumSpacing: TimeInterval = 0) {
-        guard snapshot.availability == .present else { return }
-        if sessionHasSample, let last = history.last,
-           snapshot.timestamp.timeIntervalSince(last.timestamp) < minimumSpacing { return }
-        var next = history
-        if !sessionHasSample, !next.isEmpty { next.record(nil, at: snapshot.timestamp) }
-        sessionHasSample = true
-        next.record(snapshot.powerWatts, at: snapshot.timestamp)
-        history = next
-    }
-}
-
 /// Readings from the part B readers (see `ExtraReadings`), written by `ExtrasSampler` and by
 /// `MonitorModel` (whole-Mac power, from the battery snapshot).
 @MainActor

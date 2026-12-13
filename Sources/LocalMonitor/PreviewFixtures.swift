@@ -18,7 +18,7 @@ enum PreviewFixtures {
     }
 
     /// A present battery charging at 82 % from a 67 W adapter, with the driver's whole-Mac
-    /// power telemetry (14.2 W load, updated 20 s ago).
+    /// power telemetry (14.2 W load, updated 20 s ago) and a max capacity of 90 %.
     static var battery: BatterySnapshot {
         let now = Date()
         return BatterySnapshot(
@@ -28,7 +28,8 @@ enum PreviewFixtures {
             reportedHealthPercent: 90, timeToFullChargeMinutes: 48, adapterWatts: 67,
             systemPower: SystemPowerTelemetry(systemLoadWatts: 14.2, adapterInputWatts: 32.8, batteryWatts: 18.6,
                                               adapterInputVoltageVolts: 20.1, adapterInputCurrentMA: 1632,
-                                              updatedAt: now.addingTimeInterval(-20)))
+                                              updatedAt: now.addingTimeInterval(-20)),
+            nominalChargeCapacityMAh: 4614)
     }
 
     /// What the host reader returns on the test Mac (no name, serial or identifier of any kind).
@@ -150,7 +151,8 @@ enum PreviewFixtures {
             secondsSinceBoot: sinceBoot, volumes: [volume], diskIO: diskIO)
     }
 
-    /// Two minutes of history ending in `system`: a CPU burst a minute ago, steady memory.
+    /// Two minutes of history ending in `system`: a CPU burst a minute ago, steady memory, and
+    /// the battery on battery power until a minute ago, then charging (`battery`).
     static var history: SystemHistory {
         var history = SystemHistory(capacity: samples)
         let now = Date()
@@ -186,7 +188,9 @@ enum PreviewFixtures {
                 thermalState: .nominal, isLowPowerModeEnabled: false, uptimeSeconds: 0, limitations: [],
                 diskIO: DiskIOStats(readBytes: 0, writtenBytes: 0, readBytesPerSecond: 8_000_000 * wave(index, 7),
                                     writeBytesPerSecond: 2_000_000 * wave(index, 5), intervalSeconds: interval))
-            history.append(snapshot)
+            let charge: Double = 18.6 + 3 * exp(-Double(index - 30) / 4)
+            let watts: Double = index < 30 ? -(9 + 2 * wave(index, 6)) : charge
+            history.append(RecordedPoint(snapshot, batteryPower: watts))
         }
         return history
     }
@@ -243,8 +247,11 @@ enum PreviewFixtures {
         let read: Double = 6_000_000 * wave(minute, 13) * daily
         let write: Double = 1_800_000 * wave(minute, 11, 3)
         let gpu: Double = 3 + 18 * wave(minute, 29) * daily
+        // Two hours on battery, then an hour on the charger; on battery over the last hour.
+        let charging: Bool = minute % 180 >= 120
+        let watts: Double = charging ? 12 + 9 * wave(minute, 37) : -(4 + 6 * daily + 3 * swing)
         return RecordedPoint(time: time, cpu: cpu, cores: cores, memoryUsed: usedGB * gigabyte, gpu: gpu,
-                             download: down, upload: up, diskRead: read, diskWrite: write)
+                             download: down, upload: up, diskRead: read, diskWrite: write, batteryPower: watts)
     }
 
     /// Apps with their processes, as the process reader groups them.
@@ -282,19 +289,6 @@ enum PreviewFixtures {
                                readableFootprintBytes: groups.reduce(0) { $0 + $1.footprintBytes },
                                readableCPUPercent: groups.compactMap { $0.cpuPercent }.reduce(0, +), intervalSeconds: 2,
                                limitations: [])
-    }
-
-    /// Five minutes of battery power: on battery, then plugged in and charging.
-    static var powerHistory: MetricHistory {
-        var history = MetricHistory(capacity: PowerStore.capacity)
-        let now = Date()
-        for index in 0..<PowerStore.capacity {
-            let time = now.addingTimeInterval(-Double(PowerStore.capacity - 1 - index) * 5)
-            let value: Double? = index < 26 ? -(11 + 2 * wave(index, 6)) : index == 26 ? nil
-                : 18.6 + 3 * exp(-Double(index - 27) / 4)
-            history.record(value, at: time)
-        }
-        return history
     }
 
     /// The part B readings: the fixtures above through the app's own mappings.

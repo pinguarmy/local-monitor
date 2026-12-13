@@ -163,9 +163,9 @@ enum SamplingPolicy {
     }
 
     /// The Mac battery is re-read while the panel is visible on the Power tab, so power,
-    /// current, temperature and the battery power history stay current: every 5 s, 10 s in
-    /// Low Power Mode. A Mac without a battery has nothing to refresh. Power events, wake,
-    /// panel open and manual refresh still update it in addition to this timer.
+    /// current and temperature stay current: every 5 s, 10 s in Low Power Mode (the battery
+    /// power chart is the recorder's). A Mac without a battery has nothing to refresh. Power
+    /// events, wake, panel open and manual refresh still update it in addition to this timer.
     static func batteryInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool,
                                 hasBattery: Bool) -> TimeInterval? {
         batteryInterval(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping, lowPower: lowPower,

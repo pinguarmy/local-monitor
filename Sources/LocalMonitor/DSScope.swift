@@ -387,9 +387,10 @@ struct DSRateReadout: View, Equatable {
 
 // MARK: - Signed history
 
-/// Geometry and rules of the signed history: zero in the middle, a symmetric scale.
+/// Geometry and rules of the signed history: zero in the middle, a symmetric scale, the time
+/// labels below as on the scope trace.
 enum DSSignedGeometry {
-    static let size = CGSize(width: 388, height: 52)
+    static let size = CGSize(width: 388, height: 62)
     static let plotWidth: CGFloat = 364
     static let top: CGFloat = 3.5
     static let zero: CGFloat = 26.5
@@ -434,9 +435,9 @@ enum DSSignedGeometry {
 
 /// Battery power over time: charging above the zero line in the accent, discharging below it
 /// in ink2, on a symmetric scale of ± a nice ceiling (10 / 20 / 30 / 60 / 100 W) labelled in
-/// the gutter. 388 × 52 pt. Watts, positive while charging, oldest first. The line breaks at a
-/// missing sample and where the sign changes. A single reading is its "now" dot; none, the
-/// zero line only.
+/// the gutter ("+10 W", "0", "−10"), with the axis's time labels below. 388 × 62 pt. Watts,
+/// positive while charging, oldest first. The line breaks at a missing sample and where the
+/// sign changes. A single reading is its "now" dot; none, the zero line only.
 struct DSSignedHistory: View, Equatable {
     let samples: [Double?]
     var capacity: Int = 60
@@ -451,30 +452,44 @@ struct DSSignedHistory: View, Equatable {
         let layout = DSSignedGeometry.layout(capacity: capacity, width: width)
         let window = DSSeries.window(samples, capacity: layout.capacity)
         let chartWidth = width
+        let axis = axis
         Canvas { context, _ in
-            Self.draw(&context, samples: window, layout: layout, width: chartWidth, colors: colors)
+            Self.draw(&context, samples: window, layout: layout, axis: axis, width: chartWidth, colors: colors)
         }
         .frame(width: width, height: DSSignedGeometry.size.height)
         .dsInstrument(label: label, value: DSSignedGeometry.spoken(window, window: axis.spokenWindow))
     }
 
-    private static func draw(_ context: inout GraphicsContext, samples: [Double?], layout: DSSeriesLayout, width: CGFloat,
-                             colors: DSPalette) {
+    private static func draw(_ context: inout GraphicsContext, samples: [Double?], layout: DSSeriesLayout, axis: DSTimeAxis,
+                             width: CGFloat, colors: DSPalette) {
         typealias G = DSSignedGeometry
         let axisColor = colors.color(.axis)
+        let labelColor = colors.color(.ink3)
         let plotWidth = layout.width
+        var ticks = Path()
+        for (index, label) in axis.labels.enumerated() {
+            let x = axis.x(index: index, width: plotWidth)
+            let tickX = min(plotWidth - 0.5, DSSeriesLayout.crisp(x))
+            ticks.move(to: CGPoint(x: tickX, y: G.bottom + 0.5))
+            ticks.addLine(to: CGPoint(x: tickX, y: G.bottom + 3.5))
+            let anchor: DSTextAnchor = index == 0 ? .leading : (index == axis.labels.count - 1 ? .trailing : .center)
+            context.dsDraw(DSType.text(label, .tick, labelColor), x: x, baseline: G.size.height - 2, anchor: anchor)
+        }
+        context.stroke(ticks, with: .color(axisColor), lineWidth: 1)
         guard let ceiling = G.ceiling(samples) else {
             context.dsLine(from: CGPoint(x: 0, y: G.zero), to: CGPoint(x: plotWidth, y: G.zero), color: axisColor)
             return
         }
         let gridColor = colors.ink3.color(opacity: 0.7)
-        let labelColor = colors.color(.ink3)
+        // The unit goes on the top label; its dotted line stops clear of it.
+        let topLabel = DSFormat.signedWhole(ceiling) + " W"
+        let topEnd = min(plotWidth, width - DSMono.exactWidth(of: topLabel, size: DSSeriesText.gutterSize) - 1.5)
         let parts = DSSeries.split(samples)
         let up = DSSeries.polylines(parts.positive, layout: layout) { G.y($0, ceiling: ceiling) }
         let down = DSSeries.polylines(parts.negative, layout: layout) { G.y($0, ceiling: ceiling) }
         let newest: Double? = samples.last ?? nil
         context.drawLayer { layer in
-            layer.dsDotted(y: G.top, from: 0, to: plotWidth, color: gridColor)
+            layer.dsDotted(y: G.top, from: 0, to: topEnd, color: gridColor)
             layer.dsDotted(y: G.bottom, from: 0, to: plotWidth, color: gridColor)
             layer.dsTrace(down, baseline: G.zero, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
             layer.dsTrace(up, baseline: G.zero, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
@@ -485,8 +500,8 @@ struct DSSignedHistory: View, Equatable {
                 layer.dsEndDot(at: point, color: colors.ink2.color)
             }
         }
-        let limits: ClosedRange<CGFloat> = 4.5...(G.size.height - 4.5)
-        context.dsGutterLabel(DSFormat.signedWhole(ceiling), right: width, centerY: G.top, limits: limits, color: labelColor)
+        let limits: ClosedRange<CGFloat> = 4.5...(G.bottom - 2)
+        context.dsGutterLabel(topLabel, right: width, centerY: G.top, limits: limits, color: labelColor)
         context.dsGutterLabel("0", right: width, centerY: G.zero, limits: limits, color: labelColor)
         context.dsGutterLabel(DSFormat.signedWhole(-ceiling), right: width, centerY: G.bottom, limits: limits, color: labelColor)
     }

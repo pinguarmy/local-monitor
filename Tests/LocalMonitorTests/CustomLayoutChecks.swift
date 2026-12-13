@@ -320,9 +320,8 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
     for language in AppLanguage.allCases {
         L10n.language = language
         let monitor = MonitorModel(initialDevices: PreviewFixtures.devices, initialSystem: PreviewFixtures.system,
-                                   initialProcesses: PreviewFixtures.processes, initialPowerHistory: PreviewFixtures.powerHistory,
-                                   extras: PreviewFixtures.extras, usesDeviceMonitor: false, previewSampling: true,
-                                   initialRecorded: PreviewFixtures.recorded)
+                                   initialProcesses: PreviewFixtures.processes, extras: PreviewFixtures.extras,
+                                   usesDeviceMonitor: false, previewSampling: true, initialRecorded: PreviewFixtures.recorded)
         monitor.seedPeripherals(PreviewFixtures.peripherals)
         let battery = BatteryModel(read: { PreviewFixtures.battery })
         let context = BlockContext(monitor: monitor, battery: battery, pages: PanelPageStates(), ui: PanelUIState(), showMemory: {})
@@ -338,8 +337,7 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
         }
         // Tiles: every label and value in its share of the block (they do not widen the row).
         let snapshot = PreviewFixtures.system
-        let power = PowerPageModel.make(battery: PreviewFixtures.battery, history: PreviewFixtures.powerHistory,
-                                        historyInterval: 5, systemPower: nil)
+        let power = PowerPageModel.make(battery: PreviewFixtures.battery, history: PreviewFixtures.history, systemPower: nil)
         let groups: [(BlockKind, [Int: [DSTile]])] = [
             (.machine, Dictionary(uniqueKeysWithValues: [4, 2, 1].map {
                 ($0, MachineBlock.tiles(snapshot, temperatures: PreviewFixtures.extras.temperatures, width: $0))

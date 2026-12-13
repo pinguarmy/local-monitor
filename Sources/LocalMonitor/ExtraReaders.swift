@@ -73,12 +73,14 @@ extension SystemPowerReading {
     /// refreshes it every 13-60 s, so five minutes means it stopped.
     static let staleAfter: TimeInterval = 300
 
-    /// The whole-Mac draw for the System node of the power flow; nil without a plausible
-    /// value or when the telemetry is stale at `now` (the battery read's time).
+    /// The power flow's sample: the whole-Mac draw with the adapter's input and the battery's
+    /// power of the same sample (each nil where the driver gave none in range); nil without a
+    /// plausible draw or when the telemetry is stale at `now` (the battery read's time).
     static func make(_ telemetry: SystemPowerTelemetry?, now: Date) -> SystemPowerReading? {
         guard let telemetry, let watts = telemetry.systemLoadWatts, watts.isFinite, watts >= 0 else { return nil }
         if let updated = telemetry.updatedAt, now.timeIntervalSince(updated) > staleAfter { return nil }
-        return SystemPowerReading(systemWatts: watts, updatedAt: telemetry.updatedAt)
+        return SystemPowerReading(systemWatts: watts, adapterInputWatts: telemetry.adapterInputWatts,
+                                  batteryWatts: telemetry.batteryWatts, updatedAt: telemetry.updatedAt)
     }
 }
 

@@ -106,13 +106,11 @@ private func runAccessoryRoomChecks(_ check: (Bool, String) -> Void) {
 @MainActor
 private func runPageCopyFixChecks(_ check: (Bool, String) -> Void) {
     // Charging leads with the accent bolt; other states are plain.
-    let charging = PowerPageModel.make(battery: PreviewFixtures.battery, history: MetricHistory(capacity: 4),
-                                       historyInterval: 5, systemPower: nil)
+    let charging = PowerPageModel.make(battery: PreviewFixtures.battery, history: SystemHistory(), systemPower: nil)
     check(charging.charge?.meta.first?.symbol == "bolt.fill" && charging.charge?.meta.first?.symbolInk == .accent
             && charging.charge?.meta.first?.values.first?.strong == true, "a charging battery says so with the accent bolt")
     let onBattery = BatterySnapshot(isPresent: true, percentage: 60, powerSource: "Battery Power", isCharging: false)
-    let discharging = PowerPageModel.make(battery: onBattery, history: MetricHistory(capacity: 4), historyInterval: 5,
-                                          systemPower: nil)
+    let discharging = PowerPageModel.make(battery: onBattery, history: SystemHistory(), systemPower: nil)
     check(discharging.charge?.meta.first?.symbol == nil && discharging.charge?.meta.first?.values.isEmpty == false,
           "a battery that is not charging has no bolt")
 

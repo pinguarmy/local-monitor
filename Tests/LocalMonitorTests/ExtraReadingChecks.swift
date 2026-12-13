@@ -160,8 +160,9 @@ private func runSystemPowerMappingChecks(_ check: (Bool, String) -> Void) {
     check(SystemPowerReading.make(nil, now: now) == nil, "system power: no telemetry → absent")
     let fresh = SystemPowerTelemetry(systemLoadWatts: 7.5, adapterInputWatts: 7.5, batteryWatts: 0,
                                      updatedAt: now.addingTimeInterval(-40))
-    check(SystemPowerReading.make(fresh, now: now) == SystemPowerReading(systemWatts: 7.5, updatedAt: now.addingTimeInterval(-40)),
-          "system power: the load and its update time")
+    check(SystemPowerReading.make(fresh, now: now) == SystemPowerReading(systemWatts: 7.5, adapterInputWatts: 7.5, batteryWatts: 0,
+                                                                        updatedAt: now.addingTimeInterval(-40)),
+          "system power: the load, the input and the battery of one sample, and its update time")
     let stale = SystemPowerTelemetry(systemLoadWatts: 7.5, updatedAt: now.addingTimeInterval(-SystemPowerReading.staleAfter - 1))
     check(SystemPowerReading.make(stale, now: now) == nil, "system power: stale telemetry is not shown")
     check(SystemPowerReading.make(SystemPowerTelemetry(adapterInputWatts: 20, batteryWatts: 3), now: now) == nil
@@ -173,13 +174,11 @@ private func runSystemPowerMappingChecks(_ check: (Bool, String) -> Void) {
     for language in AppLanguage.allCases {
         L10n.language = language
         let reading = SystemPowerReading.make(fresh, now: now)
-        let page = PowerPageModel.make(battery: PreviewFixtures.battery, history: MetricHistory(capacity: 4), historyInterval: 5,
-                                       systemPower: reading)
+        let page = PowerPageModel.make(battery: PreviewFixtures.battery, history: SystemHistory(), systemPower: reading)
         check(page.flow?.systemWatts == 7.5
                 && page.flow?.meta == [.note(L10n.updated(MonitorFormat.clock(now.addingTimeInterval(-40))))],
               "system power (\(language.rawValue)): the System node and \"updated hh:mm:ss\"")
-        let without = PowerPageModel.make(battery: PreviewFixtures.battery, history: MetricHistory(capacity: 4),
-                                          historyInterval: 5, systemPower: nil)
+        let without = PowerPageModel.make(battery: PreviewFixtures.battery, history: SystemHistory(), systemPower: nil)
         check(without.flow?.systemWatts == nil && without.flow?.meta == [], "system power (\(language.rawValue)): absent node")
     }
     L10n.language = .english

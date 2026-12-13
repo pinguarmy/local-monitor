@@ -136,13 +136,4 @@ enum MonitorFormat {
         parts += [DSReadingPart(text: String(format: "%02d", minutes)), DSReadingPart(text: L10n.uptimeMinutes, isUnit: true)]
         return parts
     }
-
-    /// "2 min", "5 min", "1 h": the time a chart window spans, in whole minutes below 90
-    /// minutes and whole hours from there. nil for a span that is not positive.
-    static func window(seconds: TimeInterval) -> String? {
-        guard seconds.isFinite, seconds > 0 else { return nil }
-        let minutes = max(1, Int((seconds / 60).rounded()))
-        if minutes < 90 { return L10n.windowMinutes(minutes) }
-        return L10n.windowHours(max(2, Int((seconds / 3600).rounded())))
-    }
 }

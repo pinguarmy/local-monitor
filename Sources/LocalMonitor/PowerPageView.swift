@@ -2,26 +2,24 @@ import SwiftUI
 import BatteryCore
 
 /// Power tab: charge, power flow, the battery power history, health and electrical readings.
+/// The history is the recorder's (`SystemStore`), in the chart range of the System and Memory
+/// tabs.
 @MainActor
 struct PowerPageView: View {
     @ObservedObject var battery: BatteryModel
-    @ObservedObject var power: PowerStore
+    @ObservedObject var store: SystemStore
     @ObservedObject var extras: ExtrasStore
     let hover: ChartHoverState
     let ui: PanelUIState
-
-    /// The spacing of the history's samples: the Power tab's refresh interval.
-    static var historyInterval: TimeInterval {
-        SamplingPolicy.batteryInterval(panelVisible: true, page: .power, isSleeping: false,
-                                       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, hasBattery: true) ?? 5
-    }
+    @ObservedObject var range: ChartRangeState
 
     var body: some View {
-        let page = PowerPageModel.make(battery: battery.snapshot, history: power.history, historyInterval: Self.historyInterval,
+        let selected = range.range
+        let page = PowerPageModel.make(battery: battery.snapshot, history: store.window(selected), range: selected,
                                        systemPower: extras.readings.systemPower)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(PowerSection.allCases, id: \.self) { section in
-                PowerSectionView(section: section, page: page, hover: hover, ui: ui)
+                PowerSectionView(section: section, page: page, hover: hover, ui: ui, range: range)
             }
         }
     }
@@ -46,6 +44,7 @@ struct PowerSectionView: View {
     let page: PowerPage
     let hover: ChartHoverState
     let ui: PanelUIState
+    let range: ChartRangeState
     var ruled = true
 
     var body: some View {
@@ -70,22 +69,25 @@ struct PowerSectionView: View {
             if let flow = page.flow {
                 DSSection(showsRule: ruled && (page.charge != nil || page.statement != nil)) {
                     DSSectionHeader(L10n.powerFlowSection, meta: flow.meta)
-                    DSPowerFlow(adapterMaxWatts: flow.adapterMaxWatts, systemWatts: flow.systemWatts,
-                                batteryWatts: flow.batteryWatts, onBattery: flow.onBattery).equatable()
+                    DSPowerFlow(adapterMaxWatts: flow.adapterMaxWatts, adapterInputWatts: flow.adapterInputWatts,
+                                systemWatts: flow.systemWatts, batteryWatts: flow.batteryWatts, onBattery: flow.onBattery)
+                        .equatable()
                 }
             }
         case .history:
             if let history = page.history {
                 DSSection(showsRule: ruled) {
+                    ChartRangeRow(state: range, since: SystemPageModel.since(times: history.times, values: history.samples,
+                                                                             range: history.range)) { [hover] in hover.clear() }
                     HoverSectionHeader(L10n.batteryPowerSection, meta: history.meta, chart: .batteryPower, hover: hover,
-                                       reading: { [history] slot in
-                                           DSChartCrosshair.signed(samples: history.samples, hoveredSlot: slot, onHover: { _ in }).reading
-                                       },
-                                       readout: { [history] in ChartTime.readoutItems($0, times: history.times, unit: .watts) })
-                    DSSignedHistory(samples: history.samples, axis: history.axis).equatable()
+                                       reading: { [history] slot in Self.crosshair(history, slot: slot).reading },
+                                       readout: { [history] in
+                                           ChartTime.readoutItems($0, times: history.times, unit: .watts, range: history.range)
+                                       })
+                    DSSignedHistory(samples: history.samples, capacity: history.capacity, axis: history.axis).equatable()
                         .overlay {
                             HoverOverlay(chart: .batteryPower, hover: hover) { [history] slot, onHover in
-                                DSChartCrosshair.signed(samples: history.samples, hoveredSlot: slot, onHover: onHover)
+                                Self.crosshair(history, slot: slot, onHover: onHover)
                             }
                         }
                     DSSignedLegend().equatable().padding(.top, 4)
@@ -96,7 +98,7 @@ struct PowerSectionView: View {
                 DSSection(showsRule: ruled) {
                     DSSectionHeader(L10n.healthSection, meta: health.meta)
                     if let ratio = health.ratio {
-                        DSTickGauge(percent: ratio).equatable()
+                        DSTickGauge(percent: ratio, label: health.label).equatable()
                     }
                     CopyTileRow(tiles: health.tiles, ui: ui).equatable().padding(.top, health.ratio == nil ? 0 : 9)
                 }
@@ -117,5 +119,10 @@ struct PowerSectionView: View {
                 }
             }
         }
+    }
+
+    static func crosshair(_ history: PowerPage.History, slot: Int?,
+                          onHover: @escaping (DSChartReading?) -> Void = { _ in }) -> DSChartCrosshair {
+        DSChartCrosshair.signed(samples: history.samples, capacity: history.capacity, hoveredSlot: slot, onHover: onHover)
     }
 }

@@ -121,6 +121,23 @@ func runDSInstrumentChecks(_ check: (Bool, String) -> Void) {
     check(system.parts.map { $0.text } == ["14.2", " W"] && battery.parts.map { $0.text } == ["+18.6", " W"], "ds system and battery values")
     check(DSPowerNode(kind: .battery, watts: -11.8).parts[0].text == "\u{2212}11.8" && DSPowerNode(kind: .battery, watts: 0).parts[0].text == "0.0", "ds battery value is signed")
     check(adapter.label == "Adapter" && system.label == "System" && battery.label == "Battery", "ds node labels")
+    let delivering = DSPowerNode(kind: .adapter, watts: 67, inputWatts: 32.8)
+    check(delivering.parts == [DSReadingPart(text: "32.8"), DSReadingPart(text: " of 67 W", isUnit: true)],
+          "ds adapter value: what it delivers of its rating")
+    check(DSPowerNode(kind: .adapter, watts: 140, inputWatts: 96.3).parts.map { $0.text } == ["96", " of 140 W"]
+            && DSPowerNode(kind: .adapter, watts: 96, inputWatts: 99.96).parts.map { $0.text } == ["100", " of 96 W"],
+          "ds a three-digit rating or input drops the input's decimal")
+    let decimal: CGFloat = DSMono.width(characters: 4, role: .value) + DSMono.width(characters: 8, role: .unit)
+    let whole: CGFloat = DSMono.width(characters: 3, role: .value) + DSMono.width(characters: 9, role: .unit)
+    check(DSPowerFlowGeometry.inset + max(decimal, whole) <= DSPowerFlowGeometry.source.maxX - 8,
+          "ds the widest adapter line keeps clear of its box (\(max(decimal, whole)))")
+    check(DSPowerNode(kind: .battery, watts: -11.8).sourceParts.map { $0.text } == ["11.8", " W"]
+            && system.sourceParts == system.parts, "ds the source box has no sign: the arrow gives the direction")
+    check(Flow.make(adapterMaxWatts: 67, adapterInputWatts: 32.8, systemWatts: 14.2, batteryWatts: 18.6, onBattery: false)
+            == .adapter(adapter: delivering, system: system, battery: battery)
+            && Flow.make(adapterMaxWatts: 67, adapterInputWatts: 32.8, systemWatts: 14.2, batteryWatts: 18.6, onBattery: false).spoken
+            == "Adapter delivers 32.8 of its 67 watts. System draws 14.2 watts. Battery charges at 18.6 watts.",
+          "ds flow with the adapter's input")
     check(Flow.make(adapterMaxWatts: 67, systemWatts: 14.2, batteryWatts: 18.6, onBattery: false).spoken
           == "Adapter rated 67 watts. System draws 14.2 watts. Battery charges at 18.6 watts.", "ds flow sentence on the adapter")
     check(Flow.make(adapterMaxWatts: nil, systemWatts: 11.8, batteryWatts: -11.8, onBattery: true).spoken
@@ -130,6 +147,7 @@ func runDSInstrumentChecks(_ check: (Bool, String) -> Void) {
     check(Flow.none.spoken.isEmpty, "ds no flow, no sentence")
     L10n.language = .simplifiedChinese
     check(adapter.parts.map { $0.text } == ["最高 ", "67", " W"] && adapter.label == "适配器", "ds zh adapter value")
+    check(delivering.parts.map { $0.text } == ["32.8", " / 67 W"], "ds zh adapter input against its rating")
     check(Flow.make(adapterMaxWatts: nil, systemWatts: 11.8, batteryWatts: -11.8, onBattery: true).spoken
           == "使用电池供电。电池供电 11.8 瓦。系统耗电 11.8 瓦。", "ds zh flow sentence")
     L10n.language = .english

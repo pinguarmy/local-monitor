@@ -13,6 +13,8 @@ struct DSPowerNode: Equatable {
     let kind: Kind
     /// Adapter: its rating. System: what it draws. Battery: signed, positive while charging.
     let watts: Double
+    /// Adapter only: what it delivers, shown against its rating.
+    var inputWatts: Double? = nil
 
     var label: String {
         switch kind {
@@ -22,10 +24,16 @@ struct DSPowerNode: Equatable {
         }
     }
 
-    /// The value as runs of number and unit: "67" + " W max", "14.2" + " W", "+18.6" + " W".
+    /// The value as runs of number and unit: "67" + " W max" (or what it delivers, "32.8" +
+    /// " of 67 W"), "14.2" + " W", "+18.6" + " W".
     var parts: [DSReadingPart] {
         switch kind {
         case .adapter:
+            // A three-digit rating or input drops the input's decimal: the line keeps the box's inset.
+            if let input = inputWatts, input.isFinite, let rating = DSFormat.wholeWatts(watts) {
+                let delivered = String(format: watts >= 100 || input >= 99.95 ? "%.0f" : "%.1f", input)
+                return [DSReadingPart(text: delivered), DSReadingPart(text: DSStrings.adapterInputOf(rating), isUnit: true)]
+            }
             var result: [DSReadingPart] = []
             if !DSStrings.adapterMaxPrefix.isEmpty { result.append(DSReadingPart(text: DSStrings.adapterMaxPrefix, isUnit: true)) }
             result.append(DSReadingPart(text: DSFormat.wholeWatts(watts) ?? ""))
@@ -36,6 +44,13 @@ struct DSPowerNode: Equatable {
         case .battery:
             return [DSReadingPart(text: DSFormat.signedWatts(watts) ?? ""), DSReadingPart(text: " W", isUnit: true)]
         }
+    }
+
+    /// The value in the source box: a battery that supplies the Mac without its sign, which
+    /// the arrow out of the box already gives.
+    var sourceParts: [DSReadingPart] {
+        guard kind == .battery else { return parts }
+        return [DSReadingPart(text: DSFormat.watts(watts) ?? ""), DSReadingPart(text: " W", isUnit: true)]
     }
 }
 
@@ -66,12 +81,15 @@ enum DSPowerFlowForm: Equatable {
     /// at it. A flow needs its source and at least one consumer; anything less is shown as
     /// tiles, a single remaining node as one tile.
     /// - `adapterMaxWatts`: the adapter's rating; ignored on battery.
+    /// - `adapterInputWatts`: what the adapter delivers, shown against its rating.
     /// - `systemWatts`: whole-system draw, not negative.
     /// - `batteryWatts`: signed, positive while charging.
-    static func make(adapterMaxWatts: Double?, systemWatts: Double?, batteryWatts: Double?, onBattery: Bool) -> DSPowerFlowForm {
+    static func make(adapterMaxWatts: Double?, adapterInputWatts: Double? = nil, systemWatts: Double?, batteryWatts: Double?,
+                     onBattery: Bool) -> DSPowerFlowForm {
         var adapter: DSPowerNode? = nil
         if !onBattery, let watts = adapterMaxWatts, watts.isFinite, watts > 0 {
-            adapter = DSPowerNode(kind: .adapter, watts: watts)
+            let input = adapterInputWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            adapter = DSPowerNode(kind: .adapter, watts: watts, inputWatts: input)
         }
         var system: DSPowerNode? = nil
         if let watts = systemWatts, watts.isFinite, watts >= 0 {
@@ -97,7 +115,12 @@ enum DSPowerFlowForm: Equatable {
             guard let node else { return }
             switch node.kind {
             case .adapter:
-                sentences.append(DSStrings.spokenAdapter(DSFormat.wholeWatts(node.watts) ?? ""))
+                let rating = DSFormat.wholeWatts(node.watts) ?? ""
+                if let input = node.inputWatts.flatMap(DSFormat.watts) {
+                    sentences.append(DSStrings.spokenAdapterInput(input, rating: rating))
+                } else {
+                    sentences.append(DSStrings.spokenAdapter(rating))
+                }
             case .system:
                 sentences.append(DSStrings.spokenSystem(DSFormat.watts(node.watts) ?? ""))
             case .battery:
@@ -156,10 +179,13 @@ enum DSPowerFlowGeometry {
 /// Adapter → junction → system and battery, with the reading in every box; on battery a single
 /// arrow from the battery to the system. 388 × 58 pt. A box without a reading is not drawn;
 /// readings that do not make a flow collapse to plain tiles, and with no reading at all
-/// nothing is drawn. Watts; the battery is signed, positive while charging.
+/// nothing is drawn. Watts; the battery is signed, positive while charging, except in the
+/// source box, where the arrow says which way it flows.
 struct DSPowerFlow: View, Equatable {
     /// The adapter's rating ("67 W max"). Ignored while `onBattery`.
     let adapterMaxWatts: Double?
+    /// What the adapter delivers ("32.8 of 67 W"); nil shows the rating alone.
+    var adapterInputWatts: Double? = nil
     let systemWatts: Double?
     let batteryWatts: Double?
     let onBattery: Bool
@@ -168,8 +194,8 @@ struct DSPowerFlow: View, Equatable {
     @DSTheme() private var palette
 
     var body: some View {
-        let form = DSPowerFlowForm.make(adapterMaxWatts: adapterMaxWatts, systemWatts: systemWatts,
-                                        batteryWatts: batteryWatts, onBattery: onBattery)
+        let form = DSPowerFlowForm.make(adapterMaxWatts: adapterMaxWatts, adapterInputWatts: adapterInputWatts,
+                                        systemWatts: systemWatts, batteryWatts: batteryWatts, onBattery: onBattery)
         switch form {
         case .none:
             EmptyView()
@@ -186,9 +212,9 @@ struct DSPowerFlow: View, Equatable {
         }
     }
 
-    private static func valueText(_ node: DSPowerNode, colors: DSPalette) -> Text {
+    private static func valueText(_ parts: [DSReadingPart], colors: DSPalette) -> Text {
         var text = Text(verbatim: "")
-        for part in node.parts {
+        for part in parts {
             text = text + (part.isUnit ? DSType.text(part.text, .unit, colors.color(.ink2))
                                        : DSType.text(part.text, .value, colors.color(.ink1)))
         }
@@ -201,7 +227,7 @@ struct DSPowerFlow: View, Equatable {
                        with: .color(colors.color(.axis)), lineWidth: 1)
         let x = rect.minX + DSPowerFlowGeometry.inset
         context.dsDraw(DSType.text(node.label, .tileLabel, colors.color(.ink3)), x: x, baseline: rect.minY + 15.5)
-        context.dsDraw(valueText(node, colors: colors), x: x, baseline: rect.minY + 31.5)
+        context.dsDraw(valueText(node.sourceParts, colors: colors), x: x, baseline: rect.minY + 31.5)
     }
 
     /// A box with its label on the left and its value on the right (a consumer).
@@ -210,7 +236,7 @@ struct DSPowerFlow: View, Equatable {
                        with: .color(colors.color(.axis)), lineWidth: 1)
         context.dsDraw(DSType.text(node.label, .tileLabel, colors.color(.ink3)),
                        x: rect.minX + DSPowerFlowGeometry.inset, baseline: rect.midY + 3.5)
-        context.dsDraw(valueText(node, colors: colors),
+        context.dsDraw(valueText(node.parts, colors: colors),
                        x: rect.maxX - DSPowerFlowGeometry.inset, baseline: rect.midY + 4.5, anchor: .trailing)
     }
 

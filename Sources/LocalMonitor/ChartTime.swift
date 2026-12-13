@@ -41,23 +41,6 @@ enum ChartTime {
         }
     }
 
-    /// What a window of `capacity` samples spans: `capacity × interval` while the samples are
-    /// that regular, else the real span from the oldest sample to the newest when it is longer
-    /// (the panel was closed in between, or Low Power Mode stretched the interval).
-    static func windowSeconds(times: [Date], capacity: Int, interval: TimeInterval) -> TimeInterval {
-        let nominal = Double(max(1, capacity)) * max(0, interval)
-        guard let first = times.first, let last = times.last else { return nominal }
-        let span = last.timeIntervalSince(first)
-        return span.isFinite ? max(nominal, span) : nominal
-    }
-
-    /// Whether the samples are about `interval` apart, so a label in the middle of the window
-    /// can say half its span. A quarter of slack and a second for the early reads.
-    static func isRegular(times: [Date], interval: TimeInterval) -> Bool {
-        guard times.count > 1, let first = times.first, let last = times.last else { return true }
-        return last.timeIntervalSince(first) <= Double(times.count - 1) * interval * 1.25 + 1
-    }
-
     /// A trace needs this many readings in its newest run before it is drawn as a line.
     static let minimumRun = 3
 

@@ -247,7 +247,7 @@ extension AppDelegate {
                                             dark: options.previewDark) && success
                 }
                 let accessoryRows = monitor.extrasStore.readings.accessories.map { String($0.count) } ?? "none"
-                let batteryHistory = monitor.powerStore.history.values.compactMap { $0 }.count
+                let batteryHistory = monitor.systemStore.history.batteryPower.values.compactMap { $0 }.count
                 let peripherals = monitor.peripheralStore.readings.snapshot
                 print("SAMPLING_PERIPHERALS visible=\(monitor.isWatchingPeripherals) reads=\(monitor.peripheralReadCount) usb=\(peripherals?.usb.map { String($0.count) } ?? "none") displays=\(peripherals?.displays.map { String($0.count) } ?? "none") audio=\(peripherals?.audio.map { String($0.count) } ?? "none") controllers=\(peripherals?.controllers.map { String($0.count) } ?? "none") tabCount=\(monitor.tabValues.values.deviceCount.map { String($0) } ?? "none")")
                 popover.performClose(nil)
@@ -302,7 +302,7 @@ extension AppDelegate {
             previewMonitor = MonitorModel(initialDevices: devices ?? PreviewFixtures.devices,
                                           initialSystem: PreviewFixtures.system,
                                           initialProcesses: PreviewFixtures.processes,
-                                          initialPowerHistory: PreviewFixtures.powerHistory, extras: PreviewFixtures.extras,
+                                          extras: PreviewFixtures.extras,
                                           usesDeviceMonitor: false, previewSampling: true,
                                           initialRecorded: PreviewFixtures.recorded)
             previewMonitor.battery = previewBattery
@@ -311,7 +311,6 @@ extension AppDelegate {
             previewBattery = model
             previewMonitor = MonitorModel(initialDevices: devices ?? monitor.devices, initialSystem: monitor.system,
                                           initialProcesses: monitor.processStore.snapshot,
-                                          initialPowerHistory: monitor.powerStore.history,
                                           extras: monitor.extrasStore.readings, usesDeviceMonitor: false,
                                           previewSampling: monitor.isSampling,
                                           initialRecorded: monitor.systemStore.recorded)

@@ -57,8 +57,8 @@ struct BlockView: View {
                                store: monitor.systemStore, processes: monitor.processStore, state: pages.memory,
                                range: pages.range, context: context)
         case .powerBattery, .powerFlow, .powerHistory, .powerHealth, .powerElectrical, .powerNotes:
-            PowerSectionBlock(section: Self.powerSection(item.kind), battery: context.battery, power: monitor.powerStore,
-                              extras: monitor.extrasStore, context: context)
+            PowerSectionBlock(section: Self.powerSection(item.kind), battery: context.battery, store: monitor.systemStore,
+                              extras: monitor.extrasStore, range: pages.range, context: context)
         case .devicesPhone, .devicesBluetooth, .devicesUSB, .devicesDisplays, .devicesAudio, .devicesControllers, .devicesNote:
             DevicesSectionBlock(kind: item.kind, store: monitor.deviceStore, extras: monitor.extrasStore,
                                 peripherals: monitor.peripheralStore, settings: monitor.deviceSettings, context: context)
@@ -77,7 +77,7 @@ struct BlockView: View {
         case .treemap, .processes:
             AppsBlock(kind: item.kind, size: size, room: room, processes: monitor.processStore, state: pages.memory)
         case .battery, .flow, .powerChart, .health, .electrical:
-            PowerBlock(kind: item.kind, size: size, room: room, battery: context.battery, power: monitor.powerStore,
+            PowerBlock(kind: item.kind, size: size, room: room, battery: context.battery, store: monitor.systemStore,
                        extras: monitor.extrasStore, ui: context.ui)
         case .accessories, .devices:
             DeviceListBlock(kind: item.kind, size: size, room: room, store: monitor.deviceStore, extras: monitor.extrasStore,
@@ -151,14 +151,16 @@ private struct MemorySectionBlock: View {
 private struct PowerSectionBlock: View {
     let section: PowerSection
     @ObservedObject var battery: BatteryModel
-    @ObservedObject var power: PowerStore
+    @ObservedObject var store: SystemStore
     @ObservedObject var extras: ExtrasStore
+    @ObservedObject var range: ChartRangeState
     let context: BlockContext
 
     var body: some View {
-        let page = PowerPageModel.make(battery: battery.snapshot, history: power.history,
-                                       historyInterval: PowerPageView.historyInterval, systemPower: extras.readings.systemPower)
-        PowerSectionView(section: section, page: page, hover: context.pages.hover, ui: context.ui, ruled: false)
+        let selected = range.range
+        let page = PowerPageModel.make(battery: battery.snapshot, history: store.window(selected), range: selected,
+                                       systemPower: extras.readings.systemPower)
+        PowerSectionView(section: section, page: page, hover: context.pages.hover, ui: context.ui, range: range, ruled: false)
     }
 }
 
@@ -510,13 +512,12 @@ struct PowerBlock: View {
     let size: BlockSize
     let room: CGFloat
     @ObservedObject var battery: BatteryModel
-    @ObservedObject var power: PowerStore
+    @ObservedObject var store: SystemStore
     @ObservedObject var extras: ExtrasStore
     let ui: PanelUIState
 
     var body: some View {
-        let page = PowerPageModel.make(battery: battery.snapshot, history: power.history,
-                                       historyInterval: PowerPageView.historyInterval, systemPower: extras.readings.systemPower)
+        let page = PowerPageModel.make(battery: battery.snapshot, history: store.history, systemPower: extras.readings.systemPower)
         VStack(alignment: .leading, spacing: 0) {
             switch kind {
             case .battery:
@@ -530,15 +531,17 @@ struct PowerBlock: View {
             case .flow:
                 if let flow = page.flow {
                     DSSectionHeader(L10n.powerFlowSection, meta: flow.meta)
-                    DSPowerFlow(adapterMaxWatts: flow.adapterMaxWatts, systemWatts: flow.systemWatts,
-                                batteryWatts: flow.batteryWatts, onBattery: flow.onBattery, width: room).equatable()
+                    DSPowerFlow(adapterMaxWatts: flow.adapterMaxWatts, adapterInputWatts: flow.adapterInputWatts,
+                                systemWatts: flow.systemWatts, batteryWatts: flow.batteryWatts, onBattery: flow.onBattery,
+                                width: room).equatable()
                 } else {
                     BlockPlaceholder(kind: kind)
                 }
             case .powerChart:
                 if let history = page.history {
                     DSSectionHeader(L10n.batteryPowerSection, meta: history.meta)
-                    DSSignedHistory(samples: history.samples, axis: history.axis, width: room).equatable()
+                    DSSignedHistory(samples: history.samples, capacity: history.capacity, axis: history.axis, width: room)
+                        .equatable()
                     DSSignedLegend().equatable().padding(.top, 4)
                 } else {
                     BlockPlaceholder(kind: kind)
@@ -547,7 +550,7 @@ struct PowerBlock: View {
                 if let health = page.health {
                     if size.height > 1 {
                         DSSectionHeader(L10n.healthSection, meta: health.meta)
-                        if let ratio = health.ratio { DSTickGauge(percent: ratio, width: room).equatable() }
+                        if let ratio = health.ratio { DSTickGauge(percent: ratio, width: room, label: health.label).equatable() }
                     }
                     tiles(health.tiles).padding(.top, size.height > 1 && health.ratio != nil ? 9 : 0)
                 } else {

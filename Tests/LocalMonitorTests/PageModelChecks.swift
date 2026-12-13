@@ -156,7 +156,7 @@ private func runDevicesPageChecks(_ check: (Bool, String) -> Void) {
 
 @MainActor
 private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
-    let empty = MetricHistory(capacity: PowerStore.capacity)
+    let empty = SystemHistory()
     let discharging = BatterySnapshot(
         isPresent: true, percentage: 64, powerSource: "Battery Power", isCharging: false,
         condition: "Normal", maximumCapacityMAh: 4300, designCapacityMAh: 4500, healthPercent: 95.6, cycleCount: 210,
@@ -169,8 +169,8 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
     for language in AppLanguage.allCases {
         L10n.language = language
         let tag = language.rawValue
-        func make(_ battery: BatterySnapshot, history: MetricHistory = empty, system: SystemPowerReading? = nil) -> PowerPage {
-            PowerPageModel.make(battery: battery, history: history, historyInterval: 5, systemPower: system)
+        func make(_ battery: BatterySnapshot, history: SystemHistory = empty, system: SystemPowerReading? = nil) -> PowerPage {
+            PowerPageModel.make(battery: battery, history: history, systemPower: system)
         }
 
         // No battery: a statement, and the power flow only when there is something to draw.
@@ -231,20 +231,69 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
     check(MonitorFormat.duration(minutes: 48).map(L10n.toFull) == "48 分钟后充满"
             && MonitorFormat.duration(minutes: 754).map(L10n.timeLeft) == "还剩 12 小时 34 分钟", "zh time to full and time left")
 
-    // History: the chart appears with the first sample; its axis spans the window.
+    // History: the recorder's battery trace, from its first sample, in the chart range with
+    // that range's time labels; the header says "now" with its unit once.
     L10n.language = .english
-    var history = MetricHistory(capacity: PowerStore.capacity)
-    history.record(-12, at: Date())
-    let withHistory = PowerPageModel.make(battery: PowerFixtureBattery.discharging, history: history, historyInterval: 5,
+    var history = SystemHistory(capacity: 4)
+    history.append(RecordedPoint(time: Date(), cpu: 30, batteryPower: -12))
+    let withHistory = PowerPageModel.make(battery: PowerFixtureBattery.discharging, history: history, range: .oneHour,
                                           systemPower: nil)
-    check(withHistory.history?.samples.count == 1 && withHistory.history?.axis.labels.count == 3, "history with three axis labels")
-    check(PowerPageModel.windowMinutes(60, 5) == 5 && PowerPageModel.windowMinutes(60, 10) == 10
-            && PowerPageModel.windowMinutes(1, 1) == 1, "the window follows capacity and interval")
-    check(PowerPageModel.timeAxis(capacity: 60, interval: 5).labels.last == DSStrings.axisNow, "the axis ends at now")
-    var gaps = MetricHistory(capacity: 4)
-    gaps.record(nil, at: Date())
-    check(PowerPageModel.make(battery: PowerFixtureBattery.discharging, history: gaps, historyInterval: 5, systemPower: nil)
-            .history == nil, "a history of gaps draws nothing")
+    check(withHistory.history?.samples == [-12] && withHistory.history?.capacity == 4
+            && withHistory.history?.range == .oneHour && withHistory.history?.axis == ChartRange.oneHour.axis,
+          "the battery trace of the chosen range")
+    check(withHistory.history?.meta == [DSMetaItem(key: L10n.nowKey, values: [.init(text: "\(DSStrings.minus)12.0 W", strong: true)])],
+          "the history header: now, with one unit")
+    var gaps = SystemHistory(capacity: 4)
+    gaps.appendGap(at: Date())
+    gaps.append(RecordedPoint(time: Date(), cpu: 30))
+    check(PowerPageModel.make(battery: PowerFixtureBattery.discharging, history: gaps, systemPower: nil).history == nil,
+          "a history without battery power draws nothing")
+
+    // The flow is one telemetry sample, at its time: the adapter's input against its rating,
+    // the system and the battery; the electrical tile keeps the live battery power.
+    let at = Date(timeIntervalSince1970: 1_800_000_000)
+    let sample = SystemPowerReading(systemWatts: 14.2, adapterInputWatts: 32.8, batteryWatts: 18.6, updatedAt: at)
+    let live = BatterySnapshot(isPresent: true, percentage: 50, powerSource: "AC Power", isCharging: true, powerWatts: 17.9,
+                               adapterWatts: 67)
+    let sampled = PowerPageModel.make(battery: live, history: SystemHistory(), systemPower: sample)
+    check(sampled.flow == PowerPage.Flow(adapterMaxWatts: 67, adapterInputWatts: 32.8, systemWatts: 14.2, batteryWatts: 18.6,
+                                         onBattery: false, meta: [.note(L10n.updated(MonitorFormat.clock(at)))]),
+          "the flow is one sample with its time")
+    check(sampled.electrical == [DSTile(label: L10n.powerTile, value: .number("+17.9", unit: "W"))],
+          "the electrical tile keeps the live battery power")
+    // A sample from before the cable changed shows the state it measured.
+    let unplugged = BatterySnapshot(isPresent: true, percentage: 50, powerSource: "Battery Power", isCharging: false,
+                                    powerWatts: -9)
+    let before = PowerPageModel.make(battery: unplugged, history: SystemHistory(), systemPower: sample).flow
+    check(before?.onBattery == false && before?.adapterMaxWatts == nil && before?.batteryWatts == 18.6,
+          "a sample taken on the adapter is not drawn as running on the battery")
+    let onCell = SystemPowerReading(systemWatts: 9.1, adapterInputWatts: 0, batteryWatts: -9.1, updatedAt: at)
+    let plugged = PowerPageModel.make(battery: live, history: SystemHistory(), systemPower: onCell).flow
+    check(plugged?.onBattery == true && plugged?.adapterMaxWatts == nil && plugged?.adapterInputWatts == nil
+            && plugged?.batteryWatts == -9.1, "a sample without input is the battery feeding the Mac")
+
+    // Health: System Settings' Maximum Capacity (nominal over design, cut off to a whole
+    // percent, at most 100) leads and drives the gauge; the full-charge estimate is the note's.
+    let nominal = BatterySnapshot(isPresent: true, percentage: 80, maximumCapacityMAh: 3968, designCapacityMAh: 4563,
+                                  healthPercent: 86.96, nominalChargeCapacityMAh: 3968)
+    let settings = PowerPageModel.make(battery: nominal, history: SystemHistory(), systemPower: nil)
+    let maximum = DSMetaItem(key: L10n.maxCapacityKey, values: [.init(text: "86%", strong: true)])
+    check(settings.health?.ratio == 86 && settings.health?.meta == [maximum] && settings.health?.label == L10n.maxCapacityKey,
+          "max capacity as System Settings says it, and the gauge draws it")
+    check(settings.notes.last?.hasSuffix(L10n.fullChargeRatioFootnote("87.0%")) == true
+            && settings.notes.last?.contains(L10n.capacityRatioFootnote) == false, "the estimate goes to the footnote")
+    let above = BatterySnapshot(isPresent: true, percentage: 80, designCapacityMAh: 6249, nominalChargeCapacityMAh: 6459)
+    check(PowerPageModel.maximumCapacity(above) == 100 && PowerPageModel.maximumCapacity(PowerFixtureBattery.estimate) == nil,
+          "max capacity stops at 100, and needs the nominal capacity")
+    let estimate = PowerPageModel.make(battery: PowerFixtureBattery.estimate, history: SystemHistory(), systemPower: nil)
+    check(estimate.health?.ratio == 89.4 && estimate.health?.label == DSStrings.capacityRatio
+            && estimate.health?.meta.first == DSMetaItem(key: L10n.capacityRatioKey, values: [.init(text: "89.4%", strong: true)])
+            && estimate.notes.contains { $0.contains(L10n.capacityRatioFootnote) },
+          "without the nominal capacity the estimate leads, as before")
+    L10n.language = .simplifiedChinese
+    let chinese = PowerPageModel.make(battery: nominal, history: SystemHistory(), systemPower: nil)
+    check(chinese.health?.meta.first?.key == "最大容量", "zh max capacity")
+    L10n.language = .english
 
     // Condition: known strings translated, anything else passes through.
     let knownConditions: [(String, String)] = [("Good", "良好"), ("Fair", "一般"), ("Poor", "较差"),
@@ -264,17 +313,19 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
 
     // The fixture fills every section.
     L10n.language = .english
-    let fixture = PowerPageModel.make(battery: PreviewFixtures.battery, history: PreviewFixtures.powerHistory,
-                                      historyInterval: 5, systemPower: PreviewFixtures.extras.systemPower)
+    let fixture = PowerPageModel.make(battery: PreviewFixtures.battery, history: PreviewFixtures.history,
+                                      systemPower: PreviewFixtures.extras.systemPower)
     check(fixture.charge != nil && fixture.flow?.adapterMaxWatts == 67 && fixture.flow?.systemWatts == 14.2
             && fixture.history != nil && fixture.health?.tiles.count == 4 && fixture.electrical.count == 4,
           "fixture power page is complete")
 }
 
-/// A discharging battery for the history checks.
+/// A discharging battery for the history checks, and one without the nominal capacity.
 private enum PowerFixtureBattery {
     static let discharging = BatterySnapshot(isPresent: true, percentage: 64, powerSource: "Battery Power", isCharging: false,
                                              powerWatts: -12)
+    static let estimate = BatterySnapshot(isPresent: true, percentage: 80, maximumCapacityMAh: 4563, designCapacityMAh: 5103,
+                                          healthPercent: 89.4)
 }
 
 // MARK: - System

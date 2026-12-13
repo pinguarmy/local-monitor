@@ -74,12 +74,15 @@ public struct BatteryReader: Sendable {
             if service != IO_OBJECT_NULL {
                 defer { IOObjectRelease(service) }
                 // VirtualTemperature is not requested: the decoder never substitutes it.
-                for key in ["BatteryInstalled", "DesignCapacity", "AppleRawMaxCapacity", "MaxCapacity", "CycleCount", "Temperature", "Voltage", "Amperage"] {
+                for key in ["BatteryInstalled", "DesignCapacity", "AppleRawMaxCapacity", "MaxCapacity", "NominalChargeCapacity",
+                            "CycleCount", "Temperature", "Voltage", "Amperage"] {
                     values[key] = property(service, key)
                 }
-                // The container is copied only when a top-level capacity is missing.
-                if BatteryDecoder.needsBatteryData(registry: values) {
-                    let data = numericFields(service, container: "BatteryData", keys: ["FullChargeCapacity", "DesignCapacity"])
+                // The container is copied only when a top-level capacity is missing (newer
+                // systems publish the nominal charge capacity only inside it).
+                if BatteryDecoder.needsBatteryData(registry: values) || values["NominalChargeCapacity"] == nil {
+                    let data = numericFields(service, container: "BatteryData",
+                                             keys: ["FullChargeCapacity", "DesignCapacity", "NominalChargeCapacity"])
                     if !data.isEmpty { values["BatteryData"] = data }
                 }
                 // Missing optional temperature is not an error. A matched service with no

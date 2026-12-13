@@ -74,13 +74,15 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("stepConnectCable", { L10n.stepConnectCable }), ("stepUnlockAndTrustYourself", { L10n.stepUnlockAndTrustYourself }), ("stepKeepConnectedAndUnlock", { L10n.stepKeepConnectedAndUnlock }),
         ("stepConfirmTrust", { L10n.stepConfirmTrust }), ("stepClickRefresh", { L10n.stepClickRefresh }), ("externalPowerShort", { L10n.externalPowerShort }),
         ("capacityRatioTile", { L10n.capacityRatioTile }), ("notRefreshed", { L10n.notRefreshed }),
+        ("maxCapacityKey", { L10n.maxCapacityKey }),
     ]
     // Entries with arguments, and the per-case labels.
     var translatedCalls: [(String, () -> String)] = [
         ("version", { L10n.version("1.0") }), ("live", { L10n.live(seconds: 2) }), ("copied", { L10n.copied("23%") }),
         ("coreCount", { L10n.coreCount(8) }), ("updated", { L10n.updated("12:00") }),
         ("loadKey", { L10n.loadKey(windows: ["1", "5"]) }), ("ofTotal", { L10n.ofTotal("8 GB", percent: "71%") }),
-        ("minutesAgo", { L10n.minutesAgo("5") }), ("toFull", { L10n.toFull("1:25") }), ("timeLeft", { L10n.timeLeft("1:25") }),
+        ("toFull", { L10n.toFull("1:25") }), ("timeLeft", { L10n.timeLeft("1:25") }),
+        ("fullChargeRatioFootnote", { L10n.fullChargeRatioFootnote("87.0%") }),
         ("windowMinutes", { L10n.windowMinutes(5) }), ("lastMinutes", { L10n.lastMinutes(5) }), ("gpuCores", { L10n.gpuCores(10) }), ("lastRead", { L10n.lastRead("12:00") }),
         ("accessoryCount", { L10n.accessoryCount(3) }), ("connectedCount", { L10n.connectedCount(2) }), ("on", { L10n.onOff(true) }), ("off", { L10n.onOff(false) }),
         ("cpuToolTip", { L10n.statusItemCPUToolTip(percentage: "23%") }),

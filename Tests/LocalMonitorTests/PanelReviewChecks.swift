@@ -19,7 +19,7 @@ func runPanelReviewChecks(_ check: (Bool, String) -> Void) {
     runChartTimeChecks(check)
     runMemoryTableChecks(check)
     runMachineFactChecks(check)
-    runPowerHistoryChecks(check)
+    runPowerUpdatedChecks(check)
     runTabSwitchSessionChecks(check)
     runPanelLayoutChecks(check)
     runReviewTwoChecks(check)
@@ -103,20 +103,6 @@ private func runChartTimeChecks(_ check: (Bool, String) -> Void) {
     check(items.first == .note("\(DSStrings.minus)1 h") && items.count == 2,
           "the read-out says an hour ago for a sample before the gap, not 3 × 2 s")
     check(ChartTime.readoutItems(reading, times: [], unit: .percent).count == 1, "without timestamps no time is shown")
-
-    let regular = (0..<60).map { base.addingTimeInterval(Double($0) * 2) }
-    check(ChartTime.windowSeconds(times: regular, capacity: 60, interval: 2) == 120
-            && ChartTime.isRegular(times: regular, interval: 2), "a regular window spans capacity × interval")
-    check(ChartTime.windowSeconds(times: times, capacity: 60, interval: 2) == 3_604
-            && !ChartTime.isRegular(times: times, interval: 2), "a window with a closed panel spans the real time")
-    check(MonitorFormat.window(seconds: 120) == "2 min" && MonitorFormat.window(seconds: 300) == "5 min"
-            && MonitorFormat.window(seconds: 3 * 3600) == "3 h" && MonitorFormat.window(seconds: 0) == nil,
-          "window labels")
-    let axis = PowerPageModel.timeAxis(capacity: 60, interval: 5, times: times)
-    check(axis.labels.count == 2 && axis.labels.first == L10n.timeAgo("60 min") && axis.labels.last == DSStrings.axisNow,
-          "an uneven power history drops the middle label and names the real span")
-    check(PowerPageModel.timeAxis(capacity: 60, interval: 5, times: (0..<10).map { base.addingTimeInterval(Double($0) * 5) })
-            .labels.count == 3, "an even power history keeps three labels")
 
     // Short runs at the right edge draw only their newest reading.
     check(ChartTime.display([nil, 4, 5]) == [nil, nil, 5] && ChartTime.display([1, 2, 3]) == [1, 2, 3]
@@ -246,36 +232,20 @@ private func runMachineFactChecks(_ check: (Bool, String) -> Void) {
           "en steps use a typographic apostrophe and the detail adds information")
 }
 
-// MARK: - Power history
+// MARK: - Power page times
 
 @MainActor
-private func runPowerHistoryChecks(_ check: (Bool, String) -> Void) {
+private func runPowerUpdatedChecks(_ check: (Bool, String) -> Void) {
     L10n.language = .english
-    let store = PowerStore()
-    store.beginSession()
-    let start = Date()
-    func battery(_ seconds: TimeInterval) -> BatterySnapshot {
-        BatterySnapshot(timestamp: start.addingTimeInterval(seconds), isPresent: true, percentage: 50,
-                        powerSource: "Battery Power", isCharging: false, powerWatts: -10)
-    }
-    store.record(battery(0), minimumSpacing: 2.5)
-    store.record(battery(0.01), minimumSpacing: 2.5)
-    check(store.history.count == 1, "a read milliseconds after the previous one is not a sample of its own")
-    store.record(battery(5), minimumSpacing: 2.5)
-    check(store.history.count == 2, "the next timer read is recorded")
-    store.beginSession()
-    store.record(battery(3_600), minimumSpacing: 2.5)
-    check(store.history.count == 4 && store.history.values[2] == nil, "a new session starts after a gap")
-
     // "updated hh:mm:ss" once per page.
     let at = Date()
     let charging = BatterySnapshot(timestamp: at, isPresent: true, percentage: 50, powerSource: "AC Power", isCharging: true,
                                    temperatureCelsius: 30)
-    let same = PowerPageModel.make(battery: charging, history: MetricHistory(capacity: 60), historyInterval: 5,
+    let same = PowerPageModel.make(battery: charging, history: SystemHistory(),
                                    systemPower: SystemPowerReading(systemWatts: 10, updatedAt: at))
     check(same.flow?.meta.isEmpty == false && same.electricalMeta.isEmpty && !same.electrical.isEmpty,
           "the electrical section does not repeat the flow's update time")
-    let alone = PowerPageModel.make(battery: charging, history: MetricHistory(capacity: 60), historyInterval: 5, systemPower: nil)
+    let alone = PowerPageModel.make(battery: charging, history: SystemHistory(), systemPower: nil)
     check(alone.electricalMeta.count == 1, "without telemetry the electrical section says when it was read")
 }
 

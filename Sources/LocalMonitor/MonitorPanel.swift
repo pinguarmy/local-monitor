@@ -85,7 +85,8 @@ struct MonitorPanel: View {
             MemoryPageView(store: monitor.systemStore, processes: monitor.processStore, state: pages.memory,
                            hover: pages.hover, ui: ui, range: pages.range)
         case .power:
-            PowerPageView(battery: battery, power: monitor.powerStore, extras: monitor.extrasStore, hover: pages.hover, ui: ui)
+            PowerPageView(battery: battery, store: monitor.systemStore, extras: monitor.extrasStore, hover: pages.hover, ui: ui,
+                          range: pages.range)
         case .devices:
             DevicesPageView(store: monitor.deviceStore, extras: monitor.extrasStore, peripherals: monitor.peripheralStore,
                             settings: monitor.deviceSettings, ui: ui) { monitor.setShowsAllBluetooth($0) }
@@ -124,7 +125,7 @@ final class PanelPageStates {
     let system = SystemPageState()
     let memory = MemoryPageState()
     let hover = ChartHoverState()
-    /// The chart range of the System and Memory tabs.
+    /// The chart range of the System, Memory and Power tabs.
     let range = ChartRangeState()
     /// Where each tab was scrolled to.
     let scroll = PanelScrollPositions()

@@ -120,15 +120,14 @@ struct PageStatement: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if let detail {
-                DSType.text(detail, .name, .ink2, in: palette)
-                    .fixedSize(horizontal: false, vertical: true)
+                line(detail)
             }
             if !steps.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             DSType.text("\(index + 1)", .meta, .ink3, in: palette).frame(width: 10, alignment: .trailing)
-                            stepText(step)
+                            line(step)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -139,11 +138,11 @@ struct PageStatement: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// A step that names a key ("Press ⌘R to read again.") draws the key as a keycap, the
-    /// same as the footer's; other steps are plain text that wraps.
+    /// A detail or step that names a key ("Press ⌘R to read again.") draws the key as a
+    /// keycap, the same as the footer's; any other is plain text that wraps.
     @ViewBuilder
-    private func stepText(_ step: String) -> some View {
-        if let parts = KeycapText.split(step) {
+    private func line(_ text: String) -> some View {
+        if let parts = KeycapText.split(text) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if !parts.before.isEmpty { DSType.text(parts.before, .name, .ink2, in: palette).dsSingleLine() }
                 DSType.text(parts.key, .keycap, .ink2, in: palette)
@@ -154,10 +153,10 @@ struct PageStatement: View, Equatable {
                 if !parts.after.isEmpty { DSType.text(parts.after, .name, .ink2, in: palette).dsSingleLine() }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: step))
+            .accessibilityLabel(Text(verbatim: text))
         } else {
-            // Steps in ink2 under the ink1 title, as in the mockup.
-            DSType.text(step, .name, .ink2, in: palette).fixedSize(horizontal: false, vertical: true)
+            // In ink2 under the ink1 title, as in the mockup.
+            DSType.text(text, .name, .ink2, in: palette).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

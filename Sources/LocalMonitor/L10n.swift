@@ -251,13 +251,12 @@ enum L10n {
     static func windowMinutes(_ minutes: Int) -> String { tr(en: "\(minutes) min", zh: "\(minutes) 分钟") }
     static func windowHours(_ hours: Int) -> String { tr(en: "\(hours) h", zh: "\(hours) 小时") }
     static func timeAgo(_ window: String) -> String { "\(DSStrings.minus)\(window)" }
-    static func minutesAgo(_ minutes: String) -> String {
-        tr(en: "\(DSStrings.minus)\(minutes) min", zh: "\(DSStrings.minus)\(minutes) 分钟")
-    }
     static func lastMinutes(_ minutes: Int) -> String { tr(en: "last \(minutes) minutes", zh: "最近 \(minutes) 分钟") }
     static func lastWindow(_ window: String) -> String { tr(en: "last \(window)", zh: "最近 \(window)") }
     static var nowKey: String { tr(en: "now", zh: "当前") }
     static var capacityRatioKey: String { tr(en: "capacity ratio", zh: "容量比") }
+    /// System Settings' Maximum Capacity.
+    static var maxCapacityKey: String { tr(en: "max capacity", zh: "最大容量") }
     static var conditionKey: String { tr(en: "condition", zh: "状态") }
     static var cyclesTile: String { tr(en: "Cycles", zh: "循环次数") }
     static var fullChargeTile: String { tr(en: "Full charge", zh: "满充容量") }
@@ -304,6 +303,11 @@ enum L10n {
     }
     static var capacityRatioFootnote: String {
         tr(en: "Capacity ratio is an estimate, not Apple’s health rating.", zh: "容量比是估算值，不是 Apple 的健康评级。")
+    }
+    /// Under "max capacity": the full-charge capacity over the design capacity.
+    static func fullChargeRatioFootnote(_ ratio: String) -> String {
+        tr(en: "Full charge is \(ratio) of design, an estimate; max capacity is the figure macOS shows.",
+           zh: "满充容量为设计容量的 \(ratio)，是估算值；最大容量与 macOS 显示的一致。")
     }
 
     // MARK: Devices tab

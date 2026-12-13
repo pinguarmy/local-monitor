@@ -90,10 +90,15 @@ struct TemperatureReadings: Equatable {
     var ssdCelsius: Double?
 }
 
-/// Whole-system power telemetry for the power-flow schematic (O3 Power tab).
+/// Whole-system power telemetry for the power-flow schematic (O3 Power tab): one sample of the
+/// driver's, all of it measured at `updatedAt`.
 struct SystemPowerReading: Equatable {
     /// Whole-system draw in watts.
     var systemWatts: Double?
+    /// What the adapter delivers in watts; 0 while the Mac runs on its battery.
+    var adapterInputWatts: Double? = nil
+    /// Power into the battery in watts: positive while it charges.
+    var batteryWatts: Double? = nil
     /// When the telemetry was read: it refreshes slowly, so the section says "updated hh:mm:ss".
     var updatedAt: Date?
 }

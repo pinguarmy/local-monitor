@@ -83,7 +83,6 @@ final class MonitorModel: ObservableObject {
     let systemStore: SystemStore
     let processStore: ProcessStore
     let deviceStore: DeviceStore
-    let powerStore: PowerStore
     let extrasStore: ExtrasStore
     let tabValues: TabValuesStore
     /// Host, Wi-Fi, temperature and accessory reads.
@@ -184,7 +183,7 @@ final class MonitorModel: ObservableObject {
     /// a `DeviceMonitor`, created only when `usesDeviceMonitor` is true (never in previews).
     init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil,
          initialHistory: SystemHistory? = nil, initialProcesses: ProcessSnapshot? = nil,
-         initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
+         extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
          devices: DeviceSource? = nil, extraSources: ExtraSources? = nil, usesDeviceMonitor: Bool = true,
          previewSampling: Bool? = nil, initialRecorded: RecordedHistory? = nil,
@@ -196,7 +195,6 @@ final class MonitorModel: ObservableObject {
         systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory, initialRecorded: initialRecorded)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
-        powerStore = PowerStore(initialHistory: initialPowerHistory)
         extrasStore = ExtrasStore(readings: extras)
         self.extras = ExtrasSampler(store: extrasStore, sources: extraSources ?? .live())
         activity = ActivitySampler(sources: activitySources ?? .live())
@@ -535,8 +533,8 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Battery
 
-    /// The timer only asks for a refresh; `BatteryModel` reads on its own queue and the
-    /// snapshot it publishes is recorded in the power history (`batteryPublished`).
+    /// The timer only asks for a refresh; `BatteryModel` reads on its own queue and publishes
+    /// the snapshot (`batteryPublished`). The battery power chart is the recorder's.
     private func configureBatteryTimer() {
         let hasBattery = battery.map { $0.snapshot.availability != .absent } ?? false
         let interval = SamplingPolicy.batteryInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping,
@@ -545,7 +543,6 @@ final class MonitorModel: ObservableObject {
         batteryTimer?.invalidate()
         batteryTimer = nil
         guard let interval else { return }
-        powerStore.beginSession()
         battery?.refresh()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.battery?.refresh() }
@@ -558,7 +555,6 @@ final class MonitorModel: ObservableObject {
     /// Also maps the battery read's whole-Mac power telemetry into the Power tab's flow: it
     /// comes with every battery read, so it costs no read of its own.
     private func batteryPublished(_ snapshot: BatterySnapshot) {
-        if let batteryTimer { powerStore.record(snapshot, minimumSpacing: batteryTimer.timeInterval / 2) }
         let power = SystemPowerReading.make(snapshot.systemPower, now: snapshot.timestamp)
         extrasStore.update { $0.systemPower = power }
         updateTabValues(battery: snapshot)
