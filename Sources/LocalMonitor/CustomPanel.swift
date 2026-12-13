@@ -354,10 +354,12 @@ private struct BlockCell: View {
         Group {
             if placement.isSection {
                 // A section is drawn as on the popover's tabs, also in a wider window; beside
-                // another, its 16 pt inset reaches into the gutter to keep it 6 pt from the rule.
+                // another, its 16 pt inset reaches into the gutter to keep it 6 pt from the rule,
+                // and its frame (and so its outline) ends at the rule.
                 BlockView(item: item, size: .section, room: room, context: context)
                     .frame(width: CustomGrid.panelWidth(columns: 4), alignment: .topLeading)
                     .padding(.leading, lead > 0 ? lead - DSGrid.inset : 0)
+                    .padding(.trailing, trail > 0 ? trail - DSGrid.inset : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 BlockView(item: item, size: BlockSize(width: placement.width, height: placement.height), room: room,

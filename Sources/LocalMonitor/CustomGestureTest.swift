@@ -146,6 +146,16 @@ final class CustomGestureTest {
         return tops.filter { abs($0 - (tops.min() ?? 0)) < 1 }.count
     }
 
+    /// Pairs of the visible tab's blocks whose frames overlap (by more than a rounding).
+    private var overlaps: Int {
+        let frames: [CGRect] = items.compactMap { custom.frames[$0.id] }
+        var count = 0
+        for (index, frame) in frames.enumerated() {
+            count += frames[(index + 1)...].filter { $0.insetBy(dx: 0.5, dy: 0.5).intersects(frame) }.count
+        }
+        return count
+    }
+
     private static func changes<T: Equatable>(_ values: [T]) -> Int {
         zip(values, values.dropFirst()).filter { $0 != $1 }.count
     }
@@ -327,7 +337,8 @@ final class CustomGestureTest {
             if count == 8 { then { [self] in window.setContentSize(NSSize(width: CustomGrid.panelWidth(columns: 8), height: 720)) } }
             then { [self] in
                 draw("sections-\(count)")
-                check("sections-\(count)", firstRow == count / 4, "sectionsInFirstRow=\(firstRow)")
+                check("sections-\(count)", firstRow == count / 4 && overlaps == 0,
+                      "sectionsInFirstRow=\(firstRow) overlaps=\(overlaps)")
             }
         }
         then { [self] in
