@@ -337,6 +337,15 @@ struct CoresBlock: View {
         }
     }
 
+    /// How high the bars of a Mac with `facts`' cores are (`DSCoreStrip`): the sizes offered
+    /// for the block follow it.
+    static func barsHeight(_ facts: MachineFacts) -> CGFloat {
+        func idle(_ count: Int?) -> [Double] { Array(repeating: 0, count: count ?? 0) }
+        let split = (facts.performanceCores ?? 0) + (facts.efficiencyCores ?? 0) > 0
+        return DSCoreStripLayout.make(performance: idle(facts.performanceCores), efficiency: idle(facts.efficiencyCores),
+                                      other: split ? [] : idle(facts.logicalCores)).size.height
+    }
+
     /// The first of: a row per core, compact rows, the cluster averages, compact averages, that
     /// fits `height`.
     static func heatStrip(_ cpu: SystemPage.CPU, width: CGFloat, height: CGFloat) -> DSHeatStrip {
