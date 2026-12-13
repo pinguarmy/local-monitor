@@ -148,10 +148,13 @@ public struct AudioDeviceInfo: Codable, Sendable, Equatable, Identifiable {
     public let sampleRateHertz: Double?
     public let isDefaultOutput: Bool
     public let isDefaultInput: Bool
+    /// Some process on the Mac runs the device: it is recording or playing (CoreAudio's
+    /// "is running somewhere"; which process is not asked). Nil when not read.
+    public let isRunning: Bool?
 
     public init(id: String, name: String? = nil, transport: AudioTransport = .unknown, inputChannels: Int = 0,
                 outputChannels: Int = 0, sampleRateHertz: Double? = nil, isDefaultOutput: Bool = false,
-                isDefaultInput: Bool = false) {
+                isDefaultInput: Bool = false, isRunning: Bool? = nil) {
         self.id = id
         self.name = name
         self.transport = transport
@@ -160,6 +163,7 @@ public struct AudioDeviceInfo: Codable, Sendable, Equatable, Identifiable {
         self.sampleRateHertz = sampleRateHertz
         self.isDefaultOutput = isDefaultOutput
         self.isDefaultInput = isDefaultInput
+        self.isRunning = isRunning
     }
 
     public var isInput: Bool { inputChannels > 0 }
@@ -167,7 +171,8 @@ public struct AudioDeviceInfo: Codable, Sendable, Equatable, Identifiable {
 
     public func hidingNames() -> AudioDeviceInfo {
         AudioDeviceInfo(id: id, transport: transport, inputChannels: inputChannels, outputChannels: outputChannels,
-                        sampleRateHertz: sampleRateHertz, isDefaultOutput: isDefaultOutput, isDefaultInput: isDefaultInput)
+                        sampleRateHertz: sampleRateHertz, isDefaultOutput: isDefaultOutput, isDefaultInput: isDefaultInput,
+                        isRunning: isRunning)
     }
 }
 

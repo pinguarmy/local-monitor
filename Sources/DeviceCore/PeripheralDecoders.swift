@@ -241,6 +241,8 @@ struct RawAudioDevice: Equatable {
     var isAlive: Bool
     var isDefaultInput: Bool
     var isDefaultOutput: Bool
+    /// kAudioDevicePropertyDeviceIsRunningSomewhere.
+    var isRunning = false
 }
 
 enum AudioDeviceDecoder {
@@ -292,7 +294,7 @@ enum AudioDeviceDecoder {
                                    inputChannels: min(max(0, raw.inputChannels), 1_024),
                                    outputChannels: min(max(0, raw.outputChannels), 1_024),
                                    sampleRateHertz: rate, isDefaultOutput: raw.isDefaultOutput && raw.outputChannels > 0,
-                                   isDefaultInput: raw.isDefaultInput && raw.inputChannels > 0)
+                                   isDefaultInput: raw.isDefaultInput && raw.inputChannels > 0, isRunning: raw.isRunning)
         }
     }
 }

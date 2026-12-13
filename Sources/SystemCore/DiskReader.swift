@@ -56,6 +56,18 @@ final class VolumeReader {
         return volumes.sorted { $0.isRoot != $1.isRoot ? $0.isRoot : $0.name < $1.name }
     }
 
+    /// Finder's available space and the space for work that can wait, from Foundation's volume
+    /// resource values. macOS's purge service answers them: 15 to 18 ms of CPU and about 600
+    /// lines in the system log per volume (M2, M5 Pro), so `SystemReader` reads them only when
+    /// asked and rarely.
+    static func usageCapacity(of volume: VolumeStats) -> (important: UInt64?, opportunistic: UInt64?) {
+        let path = volume.isRoot ? "/" : "/Volumes/" + volume.name
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityForOpportunisticUsageKey]
+        guard let values = try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: keys) else { return (nil, nil) }
+        func bytes(_ value: Int64?) -> UInt64? { value.flatMap { $0 >= 0 ? UInt64($0) : nil } }
+        return (bytes(values.volumeAvailableCapacityForImportantUsage), bytes(values.volumeAvailableCapacityForOpportunisticUsage))
+    }
+
     /// The startup volume's name ("Macintosh HD") from the volume's own metadata; its mount
     /// point "/" does not carry it. Falls back to "/".
     private static func rootVolumeName() -> String {

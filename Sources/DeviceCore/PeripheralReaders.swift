@@ -116,28 +116,34 @@ public enum DisplayReader {
 // MARK: - Audio
 
 /// Audio devices from CoreAudio. Any thread. Device UIDs (which can contain a Bluetooth
-/// address) are never asked for; listing devices starts no audio and needs no permission.
+/// address) are never asked for; listing devices starts no audio and needs no permission. Each
+/// device is asked whether some process runs it, never which one: CoreAudio's process objects
+/// would say, but reading them makes the audio daemon consult the microphone permission.
 public enum AudioDeviceReader {
     /// Nil when the device list could not be read.
     public static func read() -> [AudioDeviceInfo]? {
         collect().map(AudioDeviceDecoder.decode)
     }
 
-    static func collect() -> [RawAudioDevice]? {
+    /// `details` false reads only what says whether a device is in use (visibility, channels,
+    /// running): no name, transport, rate or default.
+    static func collect(details: Bool = true) -> [RawAudioDevice]? {
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard let ids = deviceIDs(system) else { return nil }
-        let defaultOutput: AudioObjectID? = scalar(system, kAudioHardwarePropertyDefaultOutputDevice)
-        let defaultInput: AudioObjectID? = scalar(system, kAudioHardwarePropertyDefaultInputDevice)
+        let defaultOutput: AudioObjectID? = details ? scalar(system, kAudioHardwarePropertyDefaultOutputDevice) : nil
+        let defaultInput: AudioObjectID? = details ? scalar(system, kAudioHardwarePropertyDefaultInputDevice) : nil
         return ids.prefix(64).map { id -> RawAudioDevice in
             let hidden: UInt32? = scalar(id, kAudioDevicePropertyIsHidden)
             let alive: UInt32? = scalar(id, kAudioDevicePropertyDeviceIsAlive)
-            let transport: UInt32? = scalar(id, kAudioDevicePropertyTransportType)
-            let rate: Float64? = scalar(id, kAudioDevicePropertyNominalSampleRate)
-            return RawAudioDevice(name: string(id, kAudioObjectPropertyName), transport: transport ?? 0,
+            let running: UInt32? = scalar(id, kAudioDevicePropertyDeviceIsRunningSomewhere)
+            let transport: UInt32? = details ? scalar(id, kAudioDevicePropertyTransportType) : nil
+            let rate: Float64? = details ? scalar(id, kAudioDevicePropertyNominalSampleRate) : nil
+            return RawAudioDevice(name: details ? string(id, kAudioObjectPropertyName) : nil, transport: transport ?? 0,
                                   inputChannels: channels(id, scope: kAudioObjectPropertyScopeInput),
                                   outputChannels: channels(id, scope: kAudioObjectPropertyScopeOutput),
                                   sampleRate: rate ?? 0, isHidden: hidden == 1, isAlive: alive != 0,
-                                  isDefaultInput: id == defaultInput, isDefaultOutput: id == defaultOutput)
+                                  isDefaultInput: id == defaultInput, isDefaultOutput: id == defaultOutput,
+                                  isRunning: running == 1)
         }
     }
 

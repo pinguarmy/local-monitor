@@ -41,6 +41,7 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
         let reader = DeviceReaderTests()
         let monitor = DeviceMonitorTests()
         let peripheral = PeripheralDecoderTests()
+        let capture = CaptureActivityTests()
         let tests: [(String, () throws -> Void)] = [
             ("phone fixture", decoder.testFixturePhoneBattery),
             ("pad fixture and unknown charging", decoder.testFixturePadFullAndUnknownState),
@@ -99,7 +100,10 @@ func XCTAssertNotNil(_ actual: Any?, file: StaticString = #filePath, line: UInt 
             ("audio transports, channels, defaults", peripheral.testAudioTransportsChannelsAndDefaults),
             ("controllers battery", peripheral.testControllersBattery),
             ("Bluetooth class of device", peripheral.testBluetoothClassOfDevice),
-            ("hiding names removes every name", peripheral.testHidingNamesRemovesEveryName)
+            ("hiding names removes every name", peripheral.testHidingNamesRemovesEveryName),
+            ("microphone in use from running input devices", capture.testMicrophoneStateComesFromRunningInputDevices),
+            ("camera in use from running flags", capture.testCameraStateComesFromRunningFlags),
+            ("capture JSON and the audio running flag", capture.testCaptureJSONAndTheAudioRunningFlagAreAdditive)
         ]
         let asyncTests: [(String, () async -> Void)] = [
             ("deadline and reentry", reader.testDeadlineDoesNotAccumulateNativeWork),

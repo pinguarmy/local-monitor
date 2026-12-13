@@ -13,7 +13,7 @@ let package = Package(
         .target(name: "SystemCore", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreWLAN")]),
         .target(name: "DeviceCore", linkerSettings: [
             .linkedFramework("IOKit"), .linkedFramework("AppKit"), .linkedFramework("CoreGraphics"),
-            .linkedFramework("CoreAudio"), .linkedFramework("GameController"), .linkedFramework("IOBluetooth"),
+            .linkedFramework("CoreAudio"), .linkedFramework("CoreMediaIO"), .linkedFramework("GameController"), .linkedFramework("IOBluetooth"),
             .linkedFramework("CoreBluetooth")
         ]),
         .executableTarget(name: "MonitorCLI", dependencies: ["BatteryCore", "SystemCore", "DeviceCore"]),

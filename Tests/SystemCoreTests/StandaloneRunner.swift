@@ -34,6 +34,8 @@ struct StandaloneRunner {
     static func main() throws {
         let system = SystemCoreTests()
         let processes = ProcessReaderTests()
+        let activity = ActivityReaderTests()
+        let gpu = GPUAppReaderTests()
         let cases: [(String, () throws -> Void)] = [
             ("CPU baseline and busy ticks", system.testCPUNeedsTwoSamplesAndCountsNiceAsBusy),
             ("CPU tick wrap and implausible deltas", system.testCPUTickWrapIsExactAndImplausibleDeltasAreRejected),
@@ -99,7 +101,16 @@ struct StandaloneRunner {
             ("process sorting, truncation and totals", processes.testGroupsAreSortedTruncatedAndTotalsCoverEverything),
             ("process ordering helper", processes.testOrderingHelpersPutUnknownLast),
             ("Mach tick conversion", processes.testTickConversionDoesNotOverflow),
-            ("process JSON", processes.testProcessJSONIsStableAndContainsNamesOnly)
+            ("process JSON", processes.testProcessJSONIsStableAndContainsNamesOnly),
+            ("sleep and wake since the start", activity.testSleepAndWakeAreKeptOnlySinceTheStart),
+            ("input idle time", activity.testIdleTimeIsNanosecondsAsANumberOrEightBytes),
+            ("thermal pressure levels and counts", activity.testThermalPressureIsOneOfTheFiveMacLevelsAndCountsArePositive),
+            ("activity JSON", activity.testActivityJSONIsStableAndOmitsUnknowns),
+            ("volume usage capacity", activity.testVolumeUsageCapacityIsAdditive),
+            ("GPU connection values", gpu.testCreatorAndUsageValuesAreDecoded),
+            ("GPU first sweep and other users", gpu.testFirstSweepIsTheBaselineAndOtherUsersAreOnlyCounted),
+            ("GPU shares per app", gpu.testSharesComeFromDifferencesAndConnectionsOpenedSince),
+            ("GPU apps JSON", gpu.testGPUAppJSONCarriesNamesAndNoProcessDetails)
         ]
         for (name, test) in cases {
             let before = failureCount
@@ -249,6 +260,8 @@ struct StandaloneRunner {
         try HostInfoTests.verifyLive()
         try WiFiReaderTests.verifyLive()
         try TemperatureReaderTests.verifyLive()
+        try ActivityReaderTests.verifyLive()
+        try GPUAppReaderTests.verifyLive()
     }
 }
 #endif

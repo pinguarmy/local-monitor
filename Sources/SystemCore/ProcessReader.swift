@@ -459,7 +459,7 @@ public final class ProcessReader {
             if let cached = cache[pid], cached.start == info.ri_proc_start_abstime, cached.uuid == uuid {
                 identity = cached
             } else {
-                guard let parsed = names(of: pid) else { continue }
+                guard let parsed = Self.names(of: pid, pathBuffer: &pathBuffer) else { continue }
                 identity = Identity(start: info.ri_proc_start_abstime, uuid: uuid, name: parsed.name, groupID: parsed.groupID, groupName: parsed.groupName, seen: generation)
             }
             identity.seen = generation
@@ -485,7 +485,8 @@ public final class ProcessReader {
     /// Names from the executable path; when there is no path, from the kernel's name for the
     /// process (see `ProcessMetrics.identity(kernelName:status:)`). Nil for a zombie and for a
     /// process that exited since it was listed. Runs once per new process, not on every sweep.
-    private func names(of pid: pid_t) -> (name: String, groupID: String, groupName: String)? {
+    /// `GPUAppReader` names its processes with it too, so both lists group alike.
+    static func names(of pid: pid_t, pathBuffer: inout [CChar]) -> (name: String, groupID: String, groupName: String)? {
         if proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0 {
             let path = pathBuffer.withUnsafeBufferPointer { $0.baseAddress.map { String(cString: $0) } ?? "" }
             let parsed = ProcessMetrics.identity(path: path)

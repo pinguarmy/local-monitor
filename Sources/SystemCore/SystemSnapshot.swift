@@ -267,11 +267,20 @@ public struct VolumeStats: Codable, Sendable, Equatable, Identifiable {
     /// The kernel's "removable" mount flag, which it sets for volumes on external or
     /// removable drives. False for the internal drive and for disk images.
     public let isRemovable: Bool
+    /// What Finder calls available: free space plus what macOS can purge to make room for
+    /// important work (Foundation's volumeAvailableCapacityForImportantUsage). Less
+    /// `availableBytes`, it is the purgeable space. Nil unless the reader was asked for it
+    /// (`SystemReader(volumeUsageCapacity: true)`) and the volume answered.
+    public let importantUsageAvailableBytes: UInt64?
+    /// Space for work that can wait (volumeAvailableCapacityForOpportunisticUsage). macOS keeps
+    /// a reserve, so it can be below `availableBytes`. Same rule as above.
+    public let opportunisticUsageAvailableBytes: UInt64?
 
     /// Unique among the volumes of one snapshot.
     public var id: String { isRoot ? "/" : name }
 
-    public init(name: String, fileSystem: String, totalBytes: UInt64, freeBytes: UInt64, availableBytes: UInt64, isRoot: Bool, isRemovable: Bool) {
+    public init(name: String, fileSystem: String, totalBytes: UInt64, freeBytes: UInt64, availableBytes: UInt64, isRoot: Bool, isRemovable: Bool,
+                importantUsageAvailableBytes: UInt64? = nil, opportunisticUsageAvailableBytes: UInt64? = nil) {
         self.name = name
         self.fileSystem = fileSystem
         self.totalBytes = totalBytes
@@ -279,6 +288,15 @@ public struct VolumeStats: Codable, Sendable, Equatable, Identifiable {
         self.availableBytes = availableBytes
         self.isRoot = isRoot
         self.isRemovable = isRemovable
+        self.importantUsageAvailableBytes = importantUsageAvailableBytes
+        self.opportunisticUsageAvailableBytes = opportunisticUsageAvailableBytes
+    }
+
+    /// The same volume with its two usage capacities.
+    func withUsageCapacity(important: UInt64?, opportunistic: UInt64?) -> VolumeStats {
+        VolumeStats(name: name, fileSystem: fileSystem, totalBytes: totalBytes, freeBytes: freeBytes, availableBytes: availableBytes,
+                    isRoot: isRoot, isRemovable: isRemovable, importantUsageAvailableBytes: important,
+                    opportunisticUsageAvailableBytes: opportunistic)
     }
 }
 

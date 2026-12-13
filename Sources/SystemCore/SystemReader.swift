@@ -50,6 +50,11 @@ public final class SystemReader {
     /// next read either way.
     public static let backgroundDriveRefreshInterval: TimeInterval = 60
 
+    /// With `init(volumeUsageCapacity: true)`, how often, in seconds, each volume's important
+    /// and opportunistic usage capacity is asked again (see `VolumeStats`). Each answer costs
+    /// about 15 ms of CPU and fills the system log, so it is kept far longer than the volume list.
+    public static let usageCapacityRefreshInterval: TimeInterval = 300
+
     /// Method notes that apply to every sample. Built once; every snapshot shares this array.
     public static let limitations: [String] = [
         "CPU usage is the busy share of the Mach tick delta between two samples at least 0.1 s apart: the first sample after creation or resetBaselines(), and a sample taken sooner than that after its baseline, has no percentage. Per-core rows use the kernel's CPU numbers; core kinds come from the device tree on Apple Silicon and are unknown elsewhere. The 1/5/15-minute load averages are not percentages.",
@@ -74,8 +79,13 @@ public final class SystemReader {
     private var diskIOBaseline: DiskIOBaseline?
     private var volumeCache: (uptime: Double, root: DiskStats?, volumes: [VolumeStats]?)?
     private var drivesRefreshedAt: Double?
+    private let readsUsageCapacity: Bool
+    private var usageCapacity: (uptime: Double, values: [String: (important: UInt64?, opportunistic: UInt64?)])?
 
-    public init() {
+    /// `volumeUsageCapacity` adds Finder's available space and the space for deferrable work to
+    /// every volume (`VolumeStats.importantUsageAvailableBytes`); off by default for its cost.
+    public init(volumeUsageCapacity: Bool = false) {
+        readsUsageCapacity = volumeUsageCapacity
         host = mach_host_self()
         cpuSampler = CPUTickSampler.forThisMac()
         physicalCoreCount = Sysctl.int32("hw.physicalcpu").flatMap { $0 > 0 ? Int($0) : nil }
@@ -165,12 +175,29 @@ public final class SystemReader {
             return (cache.root, cache.volumes)
         }
         let root = VolumeReader.rootDisk()
-        let volumes = volumeReader.read()
+        var volumes = volumeReader.read()
+        if readsUsageCapacity, let listed = volumes { volumes = withUsageCapacity(listed, uptime: uptime) }
         volumeCache = (uptime, root, volumes)
         // A drive may have been attached or removed since the last look.
         diskIOReader.invalidate()
         drivesRefreshedAt = uptime
         return (root, volumes)
+    }
+
+    /// The volumes with their usage capacities, asked again after `usageCapacityRefreshInterval`
+    /// or when a volume was not there the last time.
+    private func withUsageCapacity(_ volumes: [VolumeStats], uptime: Double) -> [VolumeStats] {
+        var values = usageCapacity?.values ?? [:]
+        let fresh = usageCapacity.map { uptime >= $0.uptime && uptime - $0.uptime < Self.usageCapacityRefreshInterval } ?? false
+        if !fresh || volumes.contains(where: { values[$0.id] == nil }) {
+            values = [:]
+            for volume in volumes { values[volume.id] = VolumeReader.usageCapacity(of: volume) }
+            usageCapacity = (uptime, values)
+        }
+        return volumes.map { volume in
+            let value = values[volume.id]
+            return volume.withUsageCapacity(important: value?.important ?? nil, opportunistic: value?.opportunistic ?? nil)
+        }
     }
 
     /// Whether a read without volumes looks for drives again: never looked (nil), or
