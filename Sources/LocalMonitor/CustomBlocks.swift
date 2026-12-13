@@ -326,8 +326,10 @@ struct CoresBlock: View {
                     DSSectionHeader(L10n.coresTile, meta: PanelChromeModel.coreSummary(.current).map { [.note($0)] } ?? [])
                     DSCoreStrip(performance: cpu.performance, efficiency: cpu.efficiency, other: cpu.other, width: room).equatable()
                 } else {
-                    DSSectionHeader(L10n.coresTile, meta: [.note(cpu.historyLabel)]) {
-                        if size.height > 1 { DSHeatLegend().equatable() }
+                    // The window the strip spans, as the System tab's legend says it; one row
+                    // has no room for the legend, so the header says it.
+                    DSSectionHeader(L10n.coresTile, meta: size.height > 1 ? [] : [.note(cpu.historyLabel)]) {
+                        if size.height > 1 { DSHeatLegend(window: L10n.lastWindow(cpu.historyLabel)).equatable() }
                     }
                     Self.heatStrip(cpu, width: room, height: BlockMetrics.body(rows: size.height)).equatable()
                 }
@@ -349,7 +351,8 @@ struct CoresBlock: View {
     /// The first of: a row per core, compact rows, the cluster averages, compact averages, that
     /// fits `height`.
     static func heatStrip(_ cpu: SystemPage.CPU, width: CGFloat, height: CGFloat) -> DSHeatStrip {
-        var strip = DSHeatStrip(performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther)
+        var strip = DSHeatStrip(performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther,
+                                spokenWindow: cpu.historySpoken)
         strip.width = width
         for (averaged, compact) in [(false, false), (false, true), (true, false), (true, true)] {
             strip.averaged = averaged
@@ -434,7 +437,7 @@ private struct TopLineBlock: View {
         let tops = state.tops(from: processes)
         VStack(alignment: .leading, spacing: 0) {
             DSSectionHeader(kind == .topCPU ? L10n.cpuSection : L10n.memorySection)
-            DSTopLine(items: kind == .topCPU ? tops.cpu : tops.memory).equatable()
+            DSTopLine(items: kind == .topCPU ? tops.cpu : tops.memory, note: kind == .topCPU ? L10n.perCore : nil).equatable()
         }
     }
 }

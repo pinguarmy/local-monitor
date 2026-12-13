@@ -106,8 +106,8 @@ extension L10n {
         case .devicesControllers: return controllersSection
         case .devicesNote: return tr(en: "Note", zh: "说明")
         case .cpu: return tr(en: "CPU chart", zh: "CPU 曲线")
-        case .cores: return tr(en: "Core bars", zh: "各核心负载")
-        case .heat: return tr(en: "Core heat strip", zh: "核心热度条")
+        case .cores: return tr(en: "Core bars", zh: "核心柱状")
+        case .heat: return tr(en: "Core heat", zh: "核心热图")
         case .gpu: return gpuSection
         case .machine: return tr(en: "Thermal and temperatures", zh: "热状态与温度")
         case .topCPU: return tr(en: "Top CPU", zh: "CPU 占用前列")
