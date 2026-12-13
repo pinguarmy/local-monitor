@@ -159,7 +159,7 @@ struct DSPalette: Equatable {
     static let darkMaterial = DSRGB(0x323232)
     /// The light popover material as the panel renders it offscreen, in sRGB (raw #E7E7E7).
     static let lightMaterial = DSRGB(0xECECEC)
-    /// The material of this appearance (the gallery paints it behind its sheets).
+    /// The material of this appearance.
     var material: DSRGB { isDark ? Self.darkMaterial : Self.lightMaterial }
     /// Opacity of ink1 in the hover wash (`hover`).
     var hoverOpacity: Double { isDark ? 0.08 : 0.06 }
@@ -196,36 +196,21 @@ struct DSPalette: Equatable {
 /// Reads the palette for the view's appearance: `@DSTheme() private var palette`.
 ///
 /// Colours come from the environment instead of dynamic system colours, so a Canvas gets
-/// concrete values and an offscreen render (the gallery) is exactly what the panel shows.
+/// concrete values and an offscreen render is exactly what the panel shows.
 /// It compares equal to itself so a view holding it can still synthesise `Equatable`; an
 /// appearance change reaches the view through the environment, not through `==`.
 @propertyWrapper
 struct DSTheme: DynamicProperty, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dsContrastOverride) private var contrastOverride
 
     init() {}
 
     var wrappedValue: DSPalette {
-        DSPalette(isDark: colorScheme == .dark, increasedContrast: (contrastOverride ?? contrast) == .increased)
+        DSPalette(isDark: colorScheme == .dark, increasedContrast: contrast == .increased)
     }
 
     static func == (lhs: DSTheme, rhs: DSTheme) -> Bool { true }
-}
-
-private struct DSContrastOverrideKey: EnvironmentKey {
-    static let defaultValue: ColorSchemeContrast? = nil
-}
-
-extension EnvironmentValues {
-    /// A contrast setting that wins over the system's Increase Contrast. `colorSchemeContrast`
-    /// is read-only in the environment, so without this an offscreen render (the gallery)
-    /// could never show the Increase Contrast palette. nil, the default, follows the system.
-    var dsContrastOverride: ColorSchemeContrast? {
-        get { self[DSContrastOverrideKey.self] }
-        set { self[DSContrastOverrideKey.self] = newValue }
-    }
 }
 
 /// A state that may colour a mark and the number beside it. Normal states stay neutral:

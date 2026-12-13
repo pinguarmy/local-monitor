@@ -21,8 +21,7 @@ import DeviceCore
 /// everything as before the recorder existed),
 /// --chart-range 2m|10m|1h|24h (the chart range of the rendered preview),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
-/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
-/// --render-gallery <directory> (design-system component sheets, see DSGallery.swift).
+/// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER).
 struct HarnessOptions {
     let arguments: [String]
 
@@ -115,10 +114,6 @@ extension AppDelegate {
         let options = HarnessOptions()
         if let seconds = options.benchSeconds {
             runBench(seconds: seconds, options: options)
-            return
-        }
-        if let directory = options.galleryDirectory {
-            renderGallery(to: directory, options: options)
             return
         }
         if options.deviceLayoutTest {

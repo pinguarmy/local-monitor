@@ -223,21 +223,3 @@ struct DSChevronMark: View, Equatable {
     }
 }
 
-/// A sample of a fill of the grammar: a legend swatch (7 × 7 by default) or a longer strip.
-struct DSFillSwatch: View, Equatable {
-    let fill: DSFill
-    var width: CGFloat = 7
-    var height: CGFloat = 7
-    @DSTheme() private var palette
-
-    var body: some View {
-        let colors = palette
-        let style = width <= 12 ? fill.scaled(0.7) : fill
-        Canvas { context, size in
-            context.dsSwatch(CGRect(origin: .zero, size: size), style: style, palette: colors)
-        }
-        .frame(width: width, height: height)
-        .transaction { $0.animation = nil }
-        .accessibilityHidden(true)
-    }
-}

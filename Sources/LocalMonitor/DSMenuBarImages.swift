@@ -114,7 +114,7 @@ enum DSMenuBar {
         return image
     }
 
-    /// The same drawing as a bitmap at an explicit scale (gallery, checks, timing).
+    /// The same drawing as a bitmap at an explicit scale (checks).
     /// RGBA, premultiplied; a template drawing leaves red, green and blue at zero.
     static func render(size: CGSize, scale: CGFloat, draw: (CGContext) -> Void) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up))
