@@ -391,7 +391,8 @@ struct DSRateReadout: View, Equatable {
 /// labels below as on the scope trace.
 enum DSSignedGeometry {
     static let size = CGSize(width: 388, height: 62)
-    static let plotWidth: CGFloat = 364
+    /// A 30 pt gutter: the top label carries the unit ("+30 W").
+    static let plotWidth: CGFloat = 358
     static let top: CGFloat = 3.5
     static let zero: CGFloat = 26.5
     static let bottom: CGFloat = 49.5
