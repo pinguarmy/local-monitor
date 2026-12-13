@@ -1,6 +1,10 @@
 # Local Monitor release notes
 
-## Unreleased
+## v0.6.0 Beta
+
+One system reader behind everything the app shows, a Power tab that keeps a day of history and fits the panel, more of what the Mac is doing, and Developer Mode: build the panel from blocks and compose the menu bar.
+
+### New in 0.6.0
 
 - One system reader: the background recorder takes every system read. The System and Memory tabs draw from it, and the battery power chart is recorded with it, so Power keeps up to a day of history over the same 2-minute to 24-hour ranges as the other charts. With Record in Background off it records only while the panel is open, and otherwise reads just what the menu bar shows.
 - Power: max capacity as macOS shows it, with the capacity ratio beside it as an estimate; the power flow is one telemetry sample with its time ("32.8 of 67 W"); a Mac that draws on its battery while plugged in says so; the tab fits the panel without scrolling.
@@ -8,9 +12,22 @@
 - Memory: the bar spans the installed RAM, the part macOS reserves included; the note counts processes and threads; the table keeps its order while the pointer is over it.
 - Devices: the tab counts the connected external devices, each once; audio devices say when an app is using them.
 - Throughout: durations in words ("1 h 25 min"), grouped thousands, a chart's first reading drawn as a dot, a tooltip on every copyable value, and each tab keeps its scroll position.
-- Developer Mode, off by default (⋯ menu): build the panel from blocks you drag, resize and group into tabs, with undo; copy and paste a layout as JSON; open it in a window up to 12 columns wide. It adds blocks for sleep and wake with a 24-hour band, thermal pressure, input idle, processes and threads, GPU time by app, microphone and camera in use, and purgeable space, each read only while shown, and lets the menu bar show several styles side by side, a GPU number among them.
+- Developer Mode, off by default (⋯ menu): build the panel from blocks you drag, resize and group into tabs, with undo; copy and paste a layout as JSON; open it in a window up to 12 columns wide. It adds blocks for sleep and wake with a 24-hour band, thermal pressure, input idle, processes and threads, GPU time by app, microphone and camera in use, and purgeable space, each read only while shown, and lets the menu bar show several styles side by side, a GPU number among them. With it off, nothing changes.
 - Command line: `--activity` and `--gpu-apps`.
 - `scripts/install-app.sh` replaces an installed copy in one step and keeps the previous one; GitHub Actions runs the same checks as `scripts/ci-local.sh`.
+
+### Behaviour changes from 0.5.0
+
+- Power leads with max capacity as macOS shows it (the driver's nominal capacity over the design capacity). The capacity ratio, an estimate, is the first health tile, and what the footnotes said is in tooltips.
+- The background recorder is the only system reader, and it records the battery power chart too. With Record in Background off it records only while the panel is open, so every chart, Power's included, has a gap for the time the panel was closed.
+- The "Reported max" tile is gone: nothing ever filled it.
+
+### Unchanged
+
+- Unavailable metrics stay hidden. Everything the panel reads stops when it closes.
+- Local, read-only operation without telemetry, a history database or a background daemon. Settings stay in the app's own preferences and carry over from 0.5.0.
+
+Extract the download and place `LocalMonitor.app` in Applications. The app is ad-hoc signed and not Apple-notarized. The Intel build is tested under Rosetta 2 but has not been run on Intel hardware. Mobile-device support, temperatures, accessory batteries and GPU time by app are experimental.
 
 ## v0.5.0 Beta
 

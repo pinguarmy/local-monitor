@@ -2,7 +2,7 @@
 
 A lightweight macOS menu bar instrument: CPU per core, memory and what is using it, GPU, disks, network, the Mac's power flow and battery health, and every device the Mac can find: iPhones and iPads over USB or Wi-Fi, Bluetooth accessories, USB devices, displays, audio devices and game controllers. Charts keep up to a day of history in memory. Minimal, monospaced and read-only.
 
-[Download 0.5.0](https://github.com/pinguarmy/local-monitor/releases/tag/v0.5.0-beta) · [MIT License](LICENSE)
+[Download 0.6.0](https://github.com/pinguarmy/local-monitor/releases/tag/v0.6.0-beta) · [MIT License](LICENSE)
 
 ## Features
 
@@ -25,7 +25,7 @@ Developer Mode, off by default and turned on in the ⋯ menu, makes the panel a 
 
 ## Install
 
-1. Download `LocalMonitor-v0.5.0-beta-macos-universal.zip` from the [0.5.0 release](https://github.com/pinguarmy/local-monitor/releases/tag/v0.5.0-beta). It runs natively on Apple Silicon and Intel Macs.
+1. Download `LocalMonitor-v0.6.0-beta-macos-universal.zip` from the [0.6.0 release](https://github.com/pinguarmy/local-monitor/releases/tag/v0.6.0-beta). It runs natively on Apple Silicon and Intel Macs.
 2. Extract it and drag `LocalMonitor.app` into Applications or `~/Applications`.
 3. Open the app and use its menu bar item.
 
