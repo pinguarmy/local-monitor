@@ -15,6 +15,7 @@ func runCustomLayoutChecks(_ check: (Bool, String) -> Void) {
     runLayoutCodingChecks(check)
     runDefaultLayoutChecks(check)
     runLayoutEditChecks(check)
+    runLibraryDragChecks(check)
     runDeveloperDemandChecks(check)
     runBlockFitChecks(check)
     runHeatStripRowChecks(check)
@@ -37,10 +38,20 @@ private func runGridPackerChecks(_ check: (Bool, String) -> Void) {
     let narrowed = GridPacker.pack([size(8, 2), size(2, 2)], columns: 4)
     check(narrowed == [place(0, 0, 4, 2), place(0, 2, 2, 2)], "pack: a block wider than the grid is narrowed to it")
     let sections = GridPacker.pack([size(1, 1), .section, size(1, 1), .section], columns: 4)
-    check(sections == [place(0, 0, 1, 1), place(0, 1, 4, 1, section: true), place(1, 0, 1, 1), place(0, 2, 4, 1, section: true)],
-          "pack: a section takes a row of its own")
+    check(sections == [place(0, 0, 1, 1), place(0, 1, 4, 1, section: true), place(0, 2, 1, 1), place(0, 3, 4, 1, section: true)],
+          "pack: a section takes a row of its own, and what follows it comes after it")
     let wide = GridPacker.pack([size(4, 2), size(2, 2), size(8, 2), size(1, 1)], columns: 8)
     check(wide == [place(0, 0, 4, 2), place(4, 0, 2, 2), place(0, 2, 8, 2), place(6, 0, 1, 1)], "pack: eight columns")
+    let five = [BlockSize](repeating: .section, count: 5)
+    check(GridPacker.pack(five, columns: 8) == [place(0, 0, 4, 1, section: true), place(4, 0, 4, 1, section: true),
+                                                place(0, 1, 4, 1, section: true), place(4, 1, 4, 1, section: true),
+                                                place(0, 2, 4, 1, section: true)]
+            && GridPacker.pack(five, columns: 12).map { $0.column } == [0, 4, 8, 0, 4]
+            && GridPacker.pack(five, columns: 6).allSatisfy { $0.column == 0 && $0.width == 6 },
+          "pack: from eight columns sections sit side by side, a group of four each, in order")
+    let runs = GridPacker.pack([.section, size(4, 2), .section, size(2, 1)], columns: 8)
+    check(runs == [place(0, 0, 4, 1, section: true), place(0, 1, 4, 2), place(0, 3, 4, 1, section: true), place(0, 4, 2, 1)],
+          "pack: a section never moves up beside one before a block that comes between them")
     // Nothing overlaps and nothing leaves the grid.
     let mixed = (0..<30).map { index in [size(1, 1), size(2, 1), size(4, 2), size(2, 2), size(4, 3), .section][index % 6] }
     for columns in [4, 6, 8, 12] {
@@ -57,9 +68,22 @@ private func runGridPackerChecks(_ check: (Bool, String) -> Void) {
         check(!overlaps && placements.allSatisfy { $0.column >= 0 && $0.column + $0.width <= columns },
               "pack: no overlap, inside \(columns) columns")
     }
-    check(CustomGrid.columns(width: 420) == 4 && CustomGrid.columns(width: 808) == 8 && CustomGrid.columns(width: 300) == 4
-            && CustomGrid.columns(width: 3000) == 12 && CustomGrid.panelWidth(columns: 4) == MonitorPanel.size.width,
+    check(CustomGrid.columns(width: 420) == 4 && CustomGrid.columns(width: 820) == 8 && CustomGrid.columns(width: 819) == 7
+            && CustomGrid.columns(width: 300) == 4 && CustomGrid.columns(width: 3000) == 12
+            && CustomGrid.panelWidth(columns: 4) == MonitorPanel.size.width,
           "window columns: what fits inside the insets, 4 to 12; four make the popover")
+    // Groups of four 97 pt columns, 12 pt apart with the rule in the middle: a section (388 pt)
+    // fits each group, 6 pt from the rule, where a compact block's content starts too.
+    check(CustomGrid.x(4, of: 8) == 410 && CustomGrid.x(5, of: 8) == 513 && CustomGrid.x(8, of: 8) == 804
+            && CustomGrid.x(8, of: 12) == 810 && CustomGrid.panelWidth(columns: 8) == 820
+            && CustomGrid.panelWidth(columns: 12) == 1220 && CustomGrid.x(3, of: 4) == 307,
+          "window columns: a 12 pt gutter between groups of four")
+    for columns in 4...12 {
+        let edges = (0...columns).map { CustomGrid.x($0, of: columns) }
+        check(zip(edges, edges.dropFirst()).allSatisfy { $1 - $0 >= CustomGrid.pitch }
+                && CustomGrid.columns(width: CustomGrid.panelWidth(columns: columns)) == columns,
+              "window columns: \(columns) columns in their panel width, none narrower than 97 pt")
+    }
 }
 
 @MainActor
@@ -182,6 +206,62 @@ private func runLayoutEditChecks(_ check: (Bool, String) -> Void) {
     let override = CustomLayoutStore(defaults: defaults, override: CustomLayout(tabs: [LayoutTab()]))
     override.add(.cpu)
     check(CustomLayoutStore(defaults: defaults).layout.tabs.count == 4, "a harness layout is never stored")
+    let unchanged = override.layout
+    override.add(.gpu)
+    override.discard()
+    check(override.layout == unchanged && !override.canRedo, "discard: back to the checkpoint, with nothing to redo")
+    for facts in [MachineFacts(performanceCores: 4, efficiencyCores: 4, logicalCores: 8),
+                  MachineFacts(performanceCores: 4, efficiencyCores: 6, logicalCores: 10),
+                  MachineFacts(performanceCores: 12, efficiencyCores: 4, logicalCores: 16), MachineFacts(logicalCores: 16)] {
+        let offered = CustomLayoutStore.sizes(.cores, columns: 4, facts: facts)
+        let height = CoresBlock.barsHeight(facts)
+        let shorter = BlockKind.cores.sizes.filter { $0.height < (offered.first?.height ?? 0) }
+        check(offered.count == 1 && offered.allSatisfy { BlockMetrics.body(rows: $0.height) >= height }
+                && shorter.allSatisfy { BlockMetrics.body(rows: $0.height) < height },
+              "core bars (\(PanelChromeModel.coreSummary(facts) ?? "?")): offered only in the shortest size that holds them")
+    }
+    check(CustomLayoutStore.sizes(.cores, columns: 4, facts: MachineFacts(performanceCores: 4, efficiencyCores: 4)) == [size(4, 2)],
+          "core bars: 4×2 on an 8-core Mac, no empty third row")
+    let offered = CustomLayoutStore.sizes(.cores, columns: 4)
+    if let id = override.add(.cores), let other = BlockKind.cores.sizes.first(where: { !offered.contains($0) }) {
+        let added = override.item(id)?.size
+        override.resize(id, to: other)
+        override.cycleSize(id, columns: 4)
+        check(added == offered.first && override.item(id)?.size == offered.first,
+              "core bars: added in the size offered here; a size from another Mac steps to it")
+    }
+    defaults.removePersistentDomain(forName: suite)
+}
+
+/// A block dragged out of the library is on the grid while the pointer is, taken back off
+/// it, one undo step when let go; hover waits for the drag to end.
+@MainActor
+private func runLibraryDragChecks(_ check: (Bool, String) -> Void) {
+    let suite = "LocalMonitorChecks.libraryDrag"
+    guard let defaults = UserDefaults(suiteName: suite) else { return check(false, "library drag: test defaults") }
+    let state = CustomPanelState(defaults: defaults, options: HarnessOptions(arguments: ["--layout-preset", "default", "--library"]))
+    let count = state.layout.tab.items.count
+    let first = state.layout.tab.items[0].id
+    let top = MonitorPanel.headerHeight + MonitorPanel.tabHeight
+    state.frames = [first: CGRect(x: 0, y: top, width: 420, height: 200),
+                    CustomPanelState.libraryFrame: CGRect(x: 0, y: 350, width: 420, height: 250)]
+    func kinds() -> [BlockKind] { state.layout.tab.items.map { $0.kind } }
+    state.dragNew(.cpu, to: CGPoint(x: 100, y: 400))
+    check(kinds().count == count, "library drag: over the library, nothing changes")
+    state.dragNew(.cpu, to: CGPoint(x: 100, y: top + 50))
+    check(kinds().first == .cpu && state.focused == state.layout.tab.items.first?.id,
+          "library drag: over the grid the block is there, before the block under the pointer")
+    state.hover(first, true)
+    check(state.hovered == nil, "hover: ignored while a block is dragged")
+    state.dragNew(.cpu, to: CGPoint(x: 100, y: 400))
+    check(kinds().count == count && !state.layout.canRedo, "library drag: off the grid again it is taken back")
+    state.dragNew(.cpu, to: CGPoint(x: 100, y: top + 150))
+    state.endGesture()
+    check(kinds().count == count + 1 && kinds()[1] == .cpu, "library drag: let go past the block's middle, it stays after it")
+    state.hover(first, true)
+    check(state.hovered == first, "hover: back once the drag ended")
+    state.layout.undo()
+    check(kinds().count == count, "library drag: one undo step")
     defaults.removePersistentDomain(forName: suite)
 }
 

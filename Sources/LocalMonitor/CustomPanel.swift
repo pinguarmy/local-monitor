@@ -6,6 +6,9 @@ import AppKit
 /// many as its width holds (`CustomGrid.columns`).
 @MainActor
 struct CustomPanel: View {
+    /// The panel's coordinates, top left at the header's: where edit mode measures blocks,
+    /// drags and the library.
+    static let space = "customPanel"
     let battery: BatteryModel
     let monitor: MonitorModel
     let launchAtLogin: LaunchAtLogin
@@ -46,6 +49,10 @@ struct CustomPanel: View {
             PanelFooter(page: monitor.page, monitor: monitor, battery: battery, launchAtLogin: launchAtLogin, menuBar: menuBar,
                         ui: ui, togglePin: togglePin, quit: quit, caption: caption, custom: custom)
                 .frame(height: MonitorPanel.footerHeight)
+        }
+        .coordinateSpace(name: Self.space)
+        .onPreferenceChange(BlockFramesKey.self) { frames in
+            MainActor.assumeIsolated { custom.frames = frames }
         }
         .background(CustomPanelShortcuts(custom: custom, layout: layout, columns: columns, select: select))
         .transaction { $0.animation = nil }
@@ -197,7 +204,7 @@ private struct RenameField: NSViewRepresentable {
 
 // MARK: - Grid
 
-/// Where each block of the visible tab is in the grid, while editing.
+/// Where each block of the visible tab is in the panel, and the library, while editing.
 private struct BlockFramesKey: PreferenceKey {
     static let defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
@@ -208,7 +215,6 @@ private struct BlockFramesKey: PreferenceKey {
 /// The visible tab's blocks on the grid, densely packed (`GridPacker`), separated by rules.
 @MainActor
 private struct CustomGridView: View {
-    static let space = "customGrid"
     let tab: LayoutTab
     let columns: Int
     let context: BlockContext
@@ -228,15 +234,6 @@ private struct CustomGridView: View {
                     GridRule().layoutValue(key: BlockGridLayout.PartKey.self, value: .left(index))
                 }
             }
-            .coordinateSpace(name: Self.space)
-            .onPreferenceChange(BlockFramesKey.self) { frames in
-                MainActor.assumeIsolated { custom.frames = frames }
-            }
-            .dropDestination(for: String.self) { kinds, location in
-                guard let kind = kinds.first.flatMap({ BlockKind(rawValue: $0) }) else { return false }
-                custom.drop(kind, at: location)
-                return true
-            }
             if custom.editing {
                 AddBlockRow(custom: custom)
             }
@@ -254,10 +251,11 @@ private struct GridRule: View {
     }
 }
 
-/// Places the blocks of a tab: compact blocks on the 97 pt columns inside the panel's 16 pt
-/// insets and on rows of `CustomGrid.rowHeight`; a section takes its row's whole width and as
-/// much height as it needs. A rule runs above every block that has something above it (an
-/// empty section takes no room and no rule) and left of every block after the first column.
+/// Places the blocks of a tab: compact blocks on the columns (`CustomGrid.x`) and on rows of
+/// `CustomGrid.rowHeight`; sections on their group of columns (or the row), as high as the
+/// highest of their row needs. A rule runs above every block that has something above it (an
+/// empty section takes no room and no rule), the block below it, and left of every block
+/// after the first column.
 struct BlockGridLayout: Layout {
     let placements: [GridPlacement]
     let columns: Int
@@ -272,14 +270,16 @@ struct BlockGridLayout: Layout {
 
     /// Every block's frame, where the rule above it runs (nil: none) and the grid's height for
     /// `width`. A section's row also holds the 1 pt rule above it, as on the standard tabs; a
-    /// compact block's rule runs in its top padding.
+    /// compact block starts below its rule too, so both are 10 pt under it.
     func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], rules: [CGFloat?], height: CGFloat) {
         let rows = placements.map { $0.row + $0.height }.max() ?? 0
         var sections = [CGFloat?](repeating: nil, count: rows)
         for subview in subviews {
             guard case .block(let index) = subview[PartKey.self], placements.indices.contains(index),
                   placements[index].isSection else { continue }
-            sections[placements[index].row] = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            let row = placements[index].row
+            let height = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            sections[row] = max(sections[row] ?? 0, height)
         }
         var tops = [CGFloat](repeating: 0, count: rows + 1)
         for row in 0..<rows {
@@ -291,16 +291,14 @@ struct BlockGridLayout: Layout {
         for placement in placements {
             let y = tops[placement.row]
             let height = tops[placement.row + placement.height] - y
-            if placement.isSection {
-                let ruled = y > 0 && height > 0
-                let rule: CGFloat = ruled ? 1 : 0
-                frames.append(CGRect(x: 0, y: y + rule, width: width, height: height - rule))
-                rules.append(ruled ? y : nil)
-            } else {
-                frames.append(CGRect(x: DSGrid.inset + CGFloat(placement.column) * CustomGrid.pitch, y: y,
-                                     width: CGFloat(placement.width) * CustomGrid.pitch, height: height))
-                rules.append(y > 0 ? y : nil)
-            }
+            let end = placement.column + placement.width
+            // A section reaches the panel's edges, as on the standard tabs.
+            let left = placement.isSection && placement.column == 0 ? 0 : CustomGrid.x(placement.column, of: columns)
+            let right = placement.isSection && end >= columns ? width : CustomGrid.x(end, of: columns)
+            let ruled = y > 0 && height > 0
+            let rule: CGFloat = ruled ? 1 : 0
+            frames.append(CGRect(x: left, y: y + rule, width: right - left, height: height - rule))
+            rules.append(ruled ? y : nil)
         }
         return (frames, rules, tops[rows])
     }
@@ -327,7 +325,7 @@ struct BlockGridLayout: Layout {
                 }
             case .left(let index) where frames.indices.contains(index):
                 let block = frames[index]
-                if !placements[index].isSection && placements[index].column > 0 && block.height > 0 {
+                if placements[index].column > 0 && block.height > 0 {
                     frame = CGRect(x: block.minX - 0.5, y: block.minY, width: 1, height: block.height)
                 }
             default:
@@ -351,13 +349,16 @@ private struct BlockCell: View {
     var body: some View {
         let lead: CGFloat = placement.column > 0 ? CustomGrid.gap : 0
         let trail: CGFloat = placement.column + placement.width < columns ? CustomGrid.gap : 0
-        let room = CGFloat(placement.width) * CustomGrid.pitch - lead - trail
+        let end = CustomGrid.x(placement.column + placement.width, of: columns)
+        let room = end - CustomGrid.x(placement.column, of: columns) - lead - trail
         Group {
             if placement.isSection {
-                // A section is drawn as on the popover's tabs, also in a wider window.
+                // A section is drawn as on the popover's tabs, also in a wider window; beside
+                // another, its 16 pt inset reaches into the gutter to keep it 6 pt from the rule.
                 BlockView(item: item, size: .section, room: room, context: context)
-                    .frame(width: CustomGrid.panelWidth(columns: min(columns, 4)), alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(width: CustomGrid.panelWidth(columns: 4), alignment: .topLeading)
+                    .padding(.leading, lead > 0 ? lead - DSGrid.inset : 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 BlockView(item: item, size: BlockSize(width: placement.width, height: placement.height), room: room,
                           context: context)
@@ -378,8 +379,7 @@ private struct BlockCell: View {
         .background {
             if custom.editing {
                 GeometryReader { proxy in
-                    Color.clear.preference(key: BlockFramesKey.self,
-                                           value: [item.id: proxy.frame(in: .named(CustomGridView.space))])
+                    Color.clear.preference(key: BlockFramesKey.self, value: [item.id: proxy.frame(in: .named(CustomPanel.space))])
                 }
             }
         }
@@ -423,14 +423,20 @@ private struct BlockEditChrome: View {
         let layout = custom.layout
         let focused = custom.focused == item.id
         let keys = focused || custom.hovered == item.id
-        let resizable = CustomLayoutStore.sizes(item.kind, columns: columns).count > 1
+        let sizes = CustomLayoutStore.sizes(item.kind, columns: columns)
+        let resizable = sizes.count > 1 || !sizes.contains(item.size)
+        // 4 pt outside a compact block's content, also where it reaches the grid's edge.
+        let lead: CGFloat = placement.isSection || placement.column > 0 ? 2 : -4
+        let trail: CGFloat = placement.isSection || placement.column + placement.width < columns ? 2 : -4
         RoundedRectangle(cornerRadius: 3)
             .strokeBorder(palette.color(focused ? .accent : .ink3), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            .padding(2)
+            .padding(.vertical, 2)
+            .padding(.leading, lead)
+            .padding(.trailing, trail)
             .contentShape(Rectangle())
             .onHover { custom.hover(item.id, $0) }
             .onTapGesture { custom.focused = item.id }
-            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomGridView.space))
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomPanel.space))
                 .onChanged { custom.drag(item.id, to: $0.location) }
                 .onEnded { _ in custom.endGesture() })
             .overlay(alignment: .topTrailing) {
@@ -453,7 +459,8 @@ private struct BlockEditChrome: View {
                         .frame(width: 14, height: 14)
                         .padding(4)
                         .contentShape(Rectangle())
-                        .highPriorityGesture(DragGesture(minimumDistance: 2)
+                        // Measured in the panel: the grip moves with the size it sets.
+                        .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(CustomPanel.space))
                             .onChanged { custom.resize(item.id, translation: $0.translation, columns: columns) }
                             .onEnded { _ in custom.endGesture() })
                         .accessibilityHidden(true)
@@ -514,7 +521,7 @@ private struct AddBlockRow: View {
 // MARK: - Library
 
 /// Every block by group, with its sizes: + adds one at the end of the tab, or drag it onto
-/// the grid where it should go.
+/// the grid where it should go (in the panel, as a block is moved: it shows where it lands).
 @MainActor
 private struct BlockLibrary: View {
     let custom: CustomPanelState
@@ -547,6 +554,12 @@ private struct BlockLibrary: View {
             }
         }
         .background(palette.material.color)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: BlockFramesKey.self,
+                                       value: [CustomPanelState.libraryFrame: proxy.frame(in: .named(CustomPanel.space))])
+            }
+        }
     }
 
     private func row(_ kind: BlockKind) -> some View {
@@ -560,15 +573,17 @@ private struct BlockLibrary: View {
         }
         .frame(height: 22)
         .contentShape(Rectangle())
-        .draggable(kind.rawValue)
+        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomPanel.space))
+            .onChanged { [custom] in custom.dragNew(kind, to: $0.location) }
+            .onEnded { [custom] _ in custom.endGesture() })
     }
 }
 
 // MARK: - Keyboard
 
 /// Invisible buttons that carry the panel's keys in developer mode: ⌘1…⌘8 for the tabs, ⌘E for
-/// edit mode; while editing, Escape, ⌘Z / ⇧⌘Z, and for the focused block the arrows (move),
-/// + and - (size) and Delete (remove).
+/// edit mode; while editing, Escape, ⌘Z / ⇧⌘Z (`UndoKeys`), and for the focused block the
+/// arrows (move), + and - (size) and Delete or ⌦ (remove).
 @MainActor
 private struct CustomPanelShortcuts: View {
     @ObservedObject var custom: CustomPanelState
@@ -584,22 +599,51 @@ private struct CustomPanelShortcuts: View {
             Button("") { custom.setEditing(!custom.editing) }.keyboardShortcut("e", modifiers: .command)
             if custom.editing && custom.renaming == nil {
                 Button("") { custom.setEditing(false) }.keyboardShortcut(.escape, modifiers: [])
-                Button("") { layout.undo() }.keyboardShortcut("z", modifiers: .command)
-                Button("") { layout.redo() }.keyboardShortcut("z", modifiers: [.command, .shift])
                 if let id = custom.focused {
-                    Button("") { layout.move(id, by: -1) }.keyboardShortcut(.leftArrow, modifiers: [])
-                    Button("") { layout.move(id, by: -1) }.keyboardShortcut(.upArrow, modifiers: [])
-                    Button("") { layout.move(id, by: 1) }.keyboardShortcut(.rightArrow, modifiers: [])
-                    Button("") { layout.move(id, by: 1) }.keyboardShortcut(.downArrow, modifiers: [])
-                    Button("") { layout.cycleSize(id, by: 1, columns: columns) }.keyboardShortcut("=", modifiers: [])
-                    Button("") { layout.cycleSize(id, by: 1, columns: columns) }.keyboardShortcut("+", modifiers: [])
-                    Button("") { layout.cycleSize(id, by: -1, columns: columns) }.keyboardShortcut("-", modifiers: [])
-                    Button("") { layout.remove(id) }.keyboardShortcut(.delete, modifiers: [])
+                    // A new identity per focused block: a shortcut keeps the action it was made
+                    // with, so without it the keys would act on the block focused first.
+                    Group {
+                        Button("") { layout.move(id, by: -1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                        Button("") { layout.move(id, by: -1) }.keyboardShortcut(.upArrow, modifiers: [])
+                        Button("") { layout.move(id, by: 1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                        Button("") { layout.move(id, by: 1) }.keyboardShortcut(.downArrow, modifiers: [])
+                        Button("") { layout.cycleSize(id, by: 1, columns: columns) }.keyboardShortcut("=", modifiers: [])
+                        Button("") { layout.cycleSize(id, by: 1, columns: columns) }.keyboardShortcut("+", modifiers: [])
+                        Button("") { layout.cycleSize(id, by: -1, columns: columns) }.keyboardShortcut("-", modifiers: [])
+                        // The Delete key types DEL (U+007F), which `.delete` (U+0008) does not match.
+                        Button("") { layout.remove(id) }.keyboardShortcut(KeyEquivalent("\u{7F}"), modifiers: [])
+                        Button("") { layout.remove(id) }.keyboardShortcut(.deleteForward, modifiers: [])
+                    }
+                    .id(id)
                 }
             }
         }
         .opacity(0)
+        .overlay {
+            if custom.editing && custom.renaming == nil { UndoKeys(layout: layout) }
+        }
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+}
+
+/// ⌘Z and ⇧⌘Z while editing, told apart by the key event itself: SwiftUI matches a ⌘Z press to
+/// a ⇧⌘Z shortcut as well, and which of the two then acts changes from one launch to the next.
+private struct UndoKeys: NSViewRepresentable {
+    let layout: CustomLayoutStore
+
+    func makeNSView(context: Context) -> KeyView { KeyView() }
+    func updateNSView(_ view: KeyView, context: Context) { view.layout = layout }
+
+    final class KeyView: NSView {
+        weak var layout: CustomLayoutStore?
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            guard let layout, event.charactersIgnoringModifiers?.lowercased() == "z",
+                  modifiers.subtracting(.shift) == .command else { return super.performKeyEquivalent(with: event) }
+            if modifiers.contains(.shift) { layout.redo() } else { layout.undo() }
+            return true
+        }
     }
 }

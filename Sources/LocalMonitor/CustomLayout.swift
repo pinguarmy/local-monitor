@@ -13,7 +13,7 @@ enum CustomGrid {
     /// instrument line (the GPU's dot matrix, a tile's label over its value, a 40 pt readout
     /// without a header) and 8 pt below: the smallest block that reads like the panel's
     /// sections and tiles. Taller blocks are whole multiples, so blocks of different heights
-    /// still line up.
+    /// still line up. Under a rule the block starts below it, as a section does, and keeps 7.
     static let rowHeight: CGFloat = 60
     static let topPadding: CGFloat = 10
     static let bottomPadding: CGFloat = 8
@@ -22,11 +22,21 @@ enum CustomGrid {
     /// Columns in a window `width` wide: what fits inside the panel's 16 pt insets, 4 to 12.
     static func columns(width: CGFloat) -> Int {
         guard width.isFinite else { return 4 }
-        return min(12, max(4, Int(((width - 2 * DSGrid.inset) / pitch).rounded(.down))))
+        return (4...12).last { panelWidth(columns: $0) <= width } ?? 4
     }
 
     /// The panel's width for `columns` columns (420 for the popover's four).
-    static func panelWidth(columns: Int) -> CGFloat { CGFloat(columns) * pitch + 2 * DSGrid.inset }
+    static func panelWidth(columns: Int) -> CGFloat { x(columns, of: columns) + DSGrid.inset }
+
+    /// Where column `column` of a grid `columns` wide starts (`columns`: where the grid ends).
+    /// Columns are 97 pt apart in groups of four, each the popover's 388 pt column; between
+    /// two groups lies the twin cells' 12 pt gutter, its rule in the middle, so sections sit
+    /// side by side in a wide window, each on a group, as they are drawn in the popover.
+    static func x(_ column: Int, of columns: Int) -> CGFloat {
+        let gutters = CGFloat(max(0, column - 1) / 4) * DSGrid.gutter
+        let half: CGFloat = column % 4 == 0 && column > 0 && column < columns ? DSGrid.gutter / 2 : 0
+        return DSGrid.inset + CGFloat(column) * pitch + gutters + half
+    }
 
     /// The least width a block `width` columns wide has for its content (between two blocks).
     static func room(width: Int) -> CGFloat { CGFloat(width) * pitch - 2 * gap }
@@ -315,12 +325,18 @@ struct GridPlacement: Equatable {
 
 /// Dense packing over a fixed number of columns: each block in turn takes the first free
 /// place, top to bottom and left to right, where it fits, so a small block fills a hole that
-/// an earlier wide block left. A block wider than the grid is narrowed to it; a section takes
-/// a row of its own.
+/// an earlier wide block left. A block wider than the grid is narrowed to it. Sections fill
+/// rows of their own: a group of four columns each from two groups on (side by side, in
+/// order), else the whole row. A run of sections, or of compact blocks, starts below
+/// everything before it, so nothing is placed above a block that comes before it in another
+/// run.
 enum GridPacker {
     static func pack(_ sizes: [BlockSize], columns: Int) -> [GridPlacement] {
         let columns = max(1, columns)
+        let sectionWidth = columns >= 8 ? 4 : columns
         var taken: [[Bool]] = []
+        var top = 0
+        var sectionRun: Bool?
         func fits(row: Int, column: Int, width: Int, height: Int) -> Bool {
             for r in row..<(row + height) where r < taken.count {
                 for c in column..<(column + width) where taken[r][c] { return false }
@@ -328,9 +344,13 @@ enum GridPacker {
             return true
         }
         return sizes.map { size -> GridPlacement in
-            let width = size.isSection ? columns : min(max(1, size.width), columns)
+            if sectionRun != size.isSection {
+                sectionRun = size.isSection
+                top = taken.count
+            }
+            let width = size.isSection ? sectionWidth : min(max(1, size.width), columns)
             let height = size.isSection ? 1 : max(1, size.height)
-            var row = 0
+            var row = top
             while true {
                 for column in 0...(columns - width) where fits(row: row, column: column, width: width, height: height) {
                     while taken.count < row + height { taken.append([Bool](repeating: false, count: columns)) }

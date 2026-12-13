@@ -98,6 +98,13 @@ final class CustomLayoutStore: ObservableObject {
         apply(next)
     }
 
+    /// Goes back to the last checkpoint with nothing to redo: a block dragged out of the
+    /// library and then off the grid again was never added.
+    func discard() {
+        guard let previous = undoStack.popLast() else { return }
+        apply(previous)
+    }
+
     private func apply(_ next: CustomLayout) {
         layout = next
         if selectedTab >= next.tabs.count { selectedTab = next.tabs.count - 1 }
@@ -110,11 +117,11 @@ final class CustomLayoutStore: ObservableObject {
     func item(_ id: UUID) -> LayoutItem? { tab.items.first { $0.id == id } }
     func index(of id: UUID) -> Int? { tab.items.firstIndex { $0.id == id } }
 
-    /// Adds a block in its default size, at the end or before `index`.
+    /// Adds a block in the first size offered for it, at the end or before `index`.
     @discardableResult
     func add(_ kind: BlockKind, at index: Int? = nil) -> UUID? {
         guard tab.items.count < CustomLayout.maxItems else { return nil }
-        let item = LayoutItem(kind)
+        let item = LayoutItem(kind, size: Self.sizes(kind, columns: 4).first)
         let tab = tabIndex
         edit { layout in
             let count = layout.tabs[tab].items.count
@@ -152,18 +159,24 @@ final class CustomLayoutStore: ObservableObject {
         }
     }
 
-    /// The next (or previous) size the block takes on a grid `columns` wide.
+    /// The next (or previous) size the block takes on a grid `columns` wide; from a size that
+    /// is not offered here, the first that is.
     func cycleSize(_ id: UUID, by step: Int = 1, columns: Int) {
         guard let item = item(id) else { return }
         let sizes = Self.sizes(item.kind, columns: columns)
-        guard sizes.count > 1 else { return }
-        let current = sizes.firstIndex(of: item.size) ?? 0
-        resize(id, to: sizes[(current + step + sizes.count) % sizes.count])
+        let current = sizes.firstIndex(of: item.size)
+        guard let next = current.map({ sizes[($0 + step + sizes.count) % sizes.count] }) ?? sizes.first else { return }
+        resize(id, to: next)
     }
 
-    /// The sizes of a kind that fit a grid `columns` wide.
-    static func sizes(_ kind: BlockKind, columns: Int) -> [BlockSize] {
-        kind.sizes.filter { $0.isSection || $0.width <= columns }
+    /// The sizes offered for a kind on a grid `columns` wide: those that fit it, and for the
+    /// core bars only the shortest that holds a bar for each of this Mac's cores (a taller
+    /// one would only add empty rows; a layout from another Mac keeps its size).
+    static func sizes(_ kind: BlockKind, columns: Int, facts: MachineFacts = .current) -> [BlockSize] {
+        let sizes = kind.sizes.filter { $0.isSection || $0.width <= columns }
+        guard kind == .cores, let tallest = sizes.last else { return sizes }
+        let height = CoresBlock.barsHeight(facts)
+        return [sizes.first { BlockMetrics.body(rows: $0.height) >= height } ?? tallest]
     }
 
     func setRange(_ id: UUID, _ range: ChartRange) {
@@ -230,8 +243,10 @@ final class CustomPanelState: ObservableObject {
     /// Opens and closes the panel's window (set by the app; nil in previews and checks).
     var openWindow: (() -> Void)?
     var closeWindow: (() -> Void)?
-    /// Where the visible tab's blocks are in the grid, while editing (drags find their target).
+    /// Where the visible tab's blocks are in the panel, and the library (`libraryFrame`), while
+    /// editing: drags find their target.
     var frames: [UUID: CGRect] = [:]
+    static let libraryFrame = UUID()
     private weak var monitor: MonitorModel?
     private var noteReset: DispatchWorkItem?
 
@@ -275,7 +290,10 @@ final class CustomPanelState: ObservableObject {
         if editing != self.editing { self.editing = editing }
     }
 
+    /// The pointer over a block. Ignored during a drag, which passes over other blocks: their
+    /// keys would come and go under it.
     func hover(_ id: UUID, _ inside: Bool) {
+        guard gesture == nil else { return }
         if inside {
             if hovered != id { hovered = id }
         } else if hovered == id {
@@ -318,25 +336,37 @@ final class CustomPanelState: ObservableObject {
         if let id = layout.add(kind) { focused = id }
     }
 
-    /// A block dropped from the library at `location` in the grid: before the block under it
-    /// (after it past that block's middle), or at the end.
-    func drop(_ kind: BlockKind, at location: CGPoint) {
-        var index: Int?
-        if let entry = frames.first(where: { $0.value.contains(location) }), let target = layout.index(of: entry.key) {
-            let frame = entry.value
-            let wide = frame.width >= CustomGrid.pitch * 3.5
-            let after = wide ? location.y > frame.midY : location.x > frame.midX
-            index = target + (after ? 1 : 0)
+    /// A block dragged out of the library to `location` in the panel. Over the grid it is
+    /// there already, before the block under the pointer (after it past that block's middle) or
+    /// at the end, and then moves like a dragged block; off the grid again it is taken back.
+    /// What the pointer lets go of stays: one undo step.
+    func dragNew(_ kind: BlockKind, to location: CGPoint) {
+        let library = frames[Self.libraryFrame]?.minY ?? .infinity
+        let overGrid = location.y > MonitorPanel.headerHeight + MonitorPanel.tabHeight && location.y < library
+        if let id = gesture?.id {
+            if overGrid { return drag(id, to: location) }
+            layout.discard()
+            gesture = nil
+            return
         }
-        setEditing(true)
-        if let id = layout.add(kind, at: index) { focused = id }
+        guard overGrid else { return }
+        let target = frames.first { $0.value.contains(location) && layout.index(of: $0.key) != nil }
+        var index: Int?
+        if let target, let position = layout.index(of: target.key) {
+            let wide = target.value.width >= CustomGrid.pitch * 3.5
+            let after = wide ? location.y > target.value.midY : location.x > target.value.midX
+            index = position + (after ? 1 : 0)
+        }
+        guard let id = layout.add(kind, at: index), let size = layout.item(id)?.size else { return }
+        focused = id
+        gesture = (id, size, target?.key, true)
     }
 
     /// A block dragged over another takes its place; the others reflow as it goes. One undo
     /// step for the whole drag.
     func drag(_ id: UUID, to location: CGPoint) {
         if gesture?.id != id { gesture = (id, layout.item(id)?.size ?? .section, nil, false) }
-        focused = id
+        if focused != id { focused = id }
         guard let target = frames.first(where: { $0.key != id && $0.value.contains(location) })?.key,
               target != gesture?.target, let index = layout.index(of: target) else { return }
         gesture?.target = target
@@ -362,7 +392,11 @@ final class CustomPanelState: ObservableObject {
         layout.resize(id, to: best, undoable: false)
     }
 
-    func endGesture() { gesture = nil }
+    /// The pointer may have left the block it was over while the drag hid that.
+    func endGesture() {
+        gesture = nil
+        if hovered != nil { hovered = nil }
+    }
 
     /// The first change of a gesture keeps the layout for ⌘Z.
     private func changing() {
@@ -385,22 +419,26 @@ final class CustomPanelState: ObservableObject {
 
 /// The developer-mode flags of a harness run (renders, sampling test, bench); none is stored.
 extension HarnessOptions {
-    /// `--developer-mode on|off`.
+    /// `--developer-mode on|off`; on for `--edit-gesture-test`.
     var developerMode: Bool? {
         switch value(after: "--developer-mode") {
         case "on": return true
         case "off": return false
-        default: return nil
+        default: return editGestureTest ? true : nil
         }
     }
 
-    /// `--layout-file <path>` (JSON, as Copy Layout writes it) or `--layout-preset default`.
+    /// `--layout-file <path>` (JSON, as Copy Layout writes it) or `--layout-preset default`;
+    /// Default for `--edit-gesture-test`, which edits a layout that is never stored.
     var layoutOverride: CustomLayout? {
         if let path = value(after: "--layout-file") {
             return (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap(CustomLayout.decode)
         }
-        return value(after: "--layout-preset") == "default" ? .standard : nil
+        return value(after: "--layout-preset") == "default" || editGestureTest ? .standard : nil
     }
+
+    /// `--edit-gesture-test [directory]` (`CustomGestureTest.swift`).
+    var editGestureTest: Bool { arguments.contains("--edit-gesture-test") }
 
     /// `--custom-tab N`: the Nth tab, 1 for the first (as ⌘1).
     var customTab: Int? { value(after: "--custom-tab").flatMap { Int($0) }.map { $0 - 1 } }
