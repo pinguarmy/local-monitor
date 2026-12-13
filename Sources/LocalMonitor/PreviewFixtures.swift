@@ -81,28 +81,48 @@ enum PreviewFixtures {
             message: "Preview fixture")
     }
 
+    /// The fixture's performance and efficiency cores: 4P+4E, or another Mac's with the harness
+    /// option `--preview-cores 5P+10E`, to look at the per-core block of a machine not at hand.
+    static func coreCounts(_ options: HarnessOptions = HarnessOptions()) -> (performance: Int, efficiency: Int) {
+        let parts = (options.value(after: "--preview-cores") ?? "").uppercased().split(separator: "+")
+        guard parts.count == 2, parts[0].hasSuffix("P"), parts[1].hasSuffix("E"),
+              let performance = Int(parts[0].dropLast()), let efficiency = Int(parts[1].dropLast()),
+              (1...64).contains(performance), (0...64).contains(efficiency) else { return (4, 4) }
+        return (performance, efficiency)
+    }
+
     static var cores: [CPUCoreStats] {
-        let loads: [Double] = [62, 48, 31, 22, 9, 7, 4, 3]
-        return loads.enumerated().map { index, load in
-            CPUCoreStats(index: index, kind: index < 4 ? .performance : .efficiency, usagePercent: load)
+        let counts = coreCounts()
+        let performance: [Double] = [62, 48, 31, 22]
+        let efficiency: [Double] = [9, 7, 4, 3]
+        return (0..<(counts.performance + counts.efficiency)).map { index -> CPUCoreStats in
+            guard index >= counts.performance else {
+                return CPUCoreStats(index: index, kind: .performance, usagePercent: performance[index % 4])
+            }
+            let load: Double = efficiency[(index - counts.performance) % 4]
+            return CPUCoreStats(index: index, kind: .efficiency, usagePercent: load)
         }
     }
 
     /// A fully sampled system snapshot: per-core loads, composition, volumes, rates.
     static var system: SystemSnapshot {
         // Built in parts: one nested expression is too much for some compilers' type checker.
-        let cpu: CPUStats = CPUStats(logicalCoreCount: 8, physicalCoreCount: 8, usagePercent: 23.4,
-                                     loadAverage1: 2.14, loadAverage5: 1.87, loadAverage15: 1.62,
-                                     cores: cores, performanceCoreCount: 4, efficiencyCoreCount: 4)
+        let counts = coreCounts()
+        let count: Int = counts.performance + counts.efficiency
+        let cpu: CPUStats = CPUStats(logicalCoreCount: count, physicalCoreCount: count, usagePercent: 23.4,
+                                     loadAverage1: 2.14, loadAverage5: 1.87, loadAverage15: 1.62, cores: cores,
+                                     performanceCoreCount: counts.performance, efficiencyCoreCount: counts.efficiency)
         let gpu: GPUStats = GPUStats(name: "Apple M2", utilizationPercent: 12, coreCount: 10)
+        // The kernel manages 0.56 GB less than the 8 GB installed, as on a real Mac: the rest is
+        // reserved at boot.
         let composition: MemoryComposition = MemoryComposition(
-            usableBytes: 8 * gib, appBytes: 3676 * mib, wiredBytes: 1434 * mib,
-            compressedBytes: 737 * mib, cachedFilesBytes: 1526 * mib, freeBytes: 819 * mib)
+            usableBytes: 7619 * mib, appBytes: 3676 * mib, wiredBytes: 1434 * mib,
+            compressedBytes: 737 * mib, cachedFilesBytes: 1526 * mib, freeBytes: 246 * mib)
         let activity: MemoryActivity = MemoryActivity(
             pageInsPerSecond: 12, pageOutsPerSecond: 0, swapInsPerSecond: 0.4, swapOutsPerSecond: 0,
             compressionsPerSecond: 40, decompressionsPerSecond: 25, intervalSeconds: 2)
         let memory: MemoryStats = MemoryStats(
-            totalBytes: 8 * gib, usedBytes: 5847 * mib, availableBytes: 2345 * mib,
+            totalBytes: 8 * gib, usedBytes: 5847 * mib, availableBytes: 1772 * mib,
             compressedBytes: 737 * mib, swapUsedBytes: 1239 * mib, pressure: .normal,
             composition: composition, swapTotalBytes: 2 * gib, compressorLogicalBytes: 1695 * mib,
             activity: activity)

@@ -158,7 +158,7 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
         check(near(other.memoryBytes, 30 * megabyte) && near(other.cpuPercent, 1.0) && other.processCount == 2,
               "ds bucket sums what was read")
         check(near(other.barFraction, 0.3) && other.isExpandable && !other.isExpanded && other.rank == nil, "ds bucket bar shares the scale")
-        check(other.spoken == "Others · 2 more, 30 MB, 2 processes, 1.0 percent CPU, collapsed", "ds bucket row is spoken")
+        check(other.spoken == "Others · 2 more, 30 MB, 2 processes, 1.0 percent of a core, collapsed", "ds bucket row is spoken")
     } else {
         check(false, "ds ten apps have a bucket")
     }
@@ -257,9 +257,9 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
     // MARK: Text
 
     let chrome = List.content(apps: grouped, state: DSProcessListState()).rows[0]
-    check(chrome.spoken == "Google Chrome, 0.98 GB, 18 processes, 38.6 percent CPU, collapsed", "ds app row is spoken")
+    check(chrome.spoken == "Google Chrome, 0.98 GB, 18 processes, 38.6 percent of a core, collapsed", "ds app row is spoken")
     check(openRows[0].spoken.hasSuffix("expanded"), "ds expanded state is spoken")
-    check(openRows[6].spoken == "plain, 50 MB, 30.0 percent CPU", "ds a row without groups has no state")
+    check(openRows[6].spoken == "plain, 50 MB, 30.0 percent of a core", "ds a row without groups has no state")
     check(DSProcessRow(id: "o", kind: .app, name: "One", processCount: 1).spoken == "One, 1 process", "ds one process is singular")
     check(List.footnote(unreadableCount: 0) == "Footprint includes compressed and swapped memory, so apps can add up to more than RAM in use.",
           "ds footnote")
@@ -272,7 +272,7 @@ func runDSTableChecks(_ check: (Bool, String) -> Void) {
 
     L10n.language = .simplifiedChinese
     let chromeZH = List.content(apps: grouped, state: DSProcessListState()).rows[0]
-    check(chromeZH.spoken == "Google Chrome，0.98 GB，18 个进程，CPU 38.6%，已折叠", "ds app row is spoken in Chinese")
+    check(chromeZH.spoken == "Google Chrome，0.98 GB，18 个进程，单核 38.6%，已折叠", "ds app row is spoken in Chinese")
     check(List.content(apps: ten, state: DSProcessListState()).other?.detail == "· 还有 2 个", "ds bucket detail in Chinese")
     check(List.footnote(unreadableCount: 328) == "占用量包含已压缩和已换出的内存，因此各应用之和可能超过已用内存。有 328 个系统进程属于其他账户，无法读取。",
           "ds footnote in Chinese joins without a space")

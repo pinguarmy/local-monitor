@@ -219,10 +219,11 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
         DSTreemapItem(id: "a", name: "Alpha", bytes: 2 * gigabyte),
         DSTreemapItem(id: "o", name: "Other", bytes: 1 * gigabyte, isOther: true),
     ]
-    let size = CGSize(width: 400, height: 100)
+    // A map too low for the other apps' strip lays them out as an area, last.
+    let size = CGSize(width: 400, height: 80)
     let itemCells = DSTreemap.cells(items, size: size)
     check(itemCells.map { items[$0.index].id } == ["a", "b", "o"], "ds treemap items: largest first, unreadable dropped")
-    check(near(itemCells[0].rect, CGRect(x: 0, y: 0, width: 200, height: 100)), "ds half of the bytes take half of the map")
+    check(near(itemCells[0].rect, CGRect(x: 0, y: 0, width: 200, height: 80)), "ds half of the bytes take half of the map")
     // The remainder bucket goes last, bottom-right, whatever its size.
     let ranked = [
         DSTreemapItem(id: "a", name: "A", bytes: 4 * gigabyte),
@@ -238,12 +239,14 @@ func runDSTreemapChecks(_ check: (Bool, String) -> Void) {
         check(abs(other.rect.maxX - rankedSize.width) < 0.001 && abs(other.rect.maxY - rankedSize.height) < 0.001,
               "ds the other apps sit bottom-right")
     }
-    check(isSound(rankedCells, in: CGRect(origin: .zero, size: rankedSize)), "ds treemap with the other apps last is sound")
+    check(isSound(Array(rankedCells.dropLast()), in: CGRect(x: 0, y: 0, width: rankedSize.width,
+                                                             height: rankedSize.height - DSTreemap.stripHeight)),
+          "ds the apps tile the map above the other apps' strip")
     check(Layout.squarify(values: [1, 5, 2], in: CGRect(x: 0, y: 0, width: 10, height: 10), last: [1]).map { $0.index } == [2, 0, 1]
           && Layout.squarify(values: [1, 5, 2], in: CGRect(x: 0, y: 0, width: 10, height: 10), last: [7]).map { $0.index } == [1, 2, 0],
           "ds pinned values go last, unknown indices are ignored")
     check(DSTreemap.id(at: CGPoint(x: 10, y: 10), items: items, size: size) == "a"
-          && DSTreemap.id(at: CGPoint(x: 399, y: 99), items: items, size: size) == "o"
+          && DSTreemap.id(at: CGPoint(x: 399, y: 79), items: items, size: size) == "o"
           && DSTreemap.id(at: CGPoint(x: 401, y: 10), items: items, size: size) == nil, "ds treemap reports the item under the pointer")
     check(DSTreemap.id(at: CGPoint(x: 10, y: 10), items: [], size: size) == nil, "ds an empty treemap has nothing under the pointer")
     check(DSTreemap.share(1, of: 4) == "25.0%" && DSTreemap.share(1, of: 3) == "33.3%" && DSTreemap.share(1, of: 0) == nil, "ds treemap share")

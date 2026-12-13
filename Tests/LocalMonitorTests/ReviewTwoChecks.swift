@@ -67,6 +67,10 @@ private func runCoreCountLayoutChecks(_ check: (Bool, String) -> Void) {
         }
     }
     L10n.language = .english
+    let m5 = PreviewFixtures.coreCounts(HarnessOptions(arguments: ["app", "--preview-cores", "5P+10e"]))
+    let standard = PreviewFixtures.coreCounts(HarnessOptions(arguments: ["app", "--preview-cores", "lots"]))
+    check(m5.performance == 5 && m5.efficiency == 10 && standard.performance == 4 && standard.efficiency == 4
+            && PreviewFixtures.cores.count == 8, "--preview-cores renders another Mac's cores; the fixture keeps 4P+4E")
 }
 
 /// A tab's label stays where it is when its value appears or goes: the slot is kept without one.
@@ -95,10 +99,6 @@ private func runHeaderFitChecks(_ check: (Bool, String) -> Void) {
     let reserved = DSMetaItem.reading(L10n.reservedKey, "0.56")
     for language in AppLanguage.allCases {
         L10n.language = language
-        let memory = [SystemPageModel.pressureItem(.normal), DSMetaItem(values: [.init(text: "6.02", strong: true), .init(text: "/ 8.00 GB")]),
-                      reserved].compactMap { $0 }
-        let system = width(DSSectionHeader(L10n.memorySection, meta: memory))
-        check(system <= DSGrid.column, "the System memory header has room for the reserved part (\(language.rawValue): \(system) pt)")
         let byKind = width(DSSectionHeader(L10n.byKindSection, meta: [.note(L10n.byKindNote), reserved]))
         check(byKind <= DSGrid.column, "By kind states the reserved part (\(language.rawValue): \(byKind) pt)")
         let load = DSMetaItem(key: L10n.loadKey(windows: ["1", "5", "15"]),
@@ -116,6 +116,10 @@ private func runHeaderFitChecks(_ check: (Bool, String) -> Void) {
               "Google Chrome fits the CPU Top line beside \"per core\" (\(language.rawValue))")
         check(DSStrings.top(count: 3) == (language == .english ? "Top" : "前三") && DSStrings.top(count: 2) == DSStrings.top,
               "前三 only where three items show (\(language.rawValue))")
+        let byApp = width(DSSectionHeader(L10n.byAppSection, meta: [.reading(L10n.footprintKey, "12.3 GB"), .note(L10n.cpuPerCore)]) {
+            DSViewToggle(labels: [DSStrings.viewList, DSStrings.viewMap], selection: 0) { _ in }
+        })
+        check(byApp <= DSGrid.column, "By app says the table's CPU % is per core (\(language.rawValue): \(byApp) pt)")
     }
     L10n.language = .english
 }

@@ -396,8 +396,8 @@ private func runSystemPageChecks(_ check: (Bool, String) -> Void) {
     check(byKind?.total == Double(8 * gib) && byKind?.reserved.flatMap(DSFormat.gigabytes) == "0.56",
           "the bar spans the installed 8.00 GB with 0.56 GB reserved")
     check(SystemPageModel.reservedItem(byKind) == .reading(L10n.reservedKey, "0.56")
-            && SystemPageModel.memory(installed, processes: nil)?.reserved == .reading(L10n.reservedKey, "0.56"),
-          "the header states the reserved part")
+            && SystemPageModel.memory(installed, processes: nil)?.composition == byKind,
+          "By kind's header states the reserved part")
     let unknownUsable = MemoryComposition(usableBytes: nil, appBytes: gib, wiredBytes: gib, compressedBytes: 0,
                                           cachedFilesBytes: gib, freeBytes: gib)
     let noUsable = MemoryStats(totalBytes: 8 * gib, usedBytes: 2 * gib, availableBytes: 2 * gib, compressedBytes: 0,

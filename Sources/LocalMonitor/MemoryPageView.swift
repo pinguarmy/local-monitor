@@ -109,9 +109,12 @@ struct MemorySectionView: View {
         }
     }
 
+    /// The footprint, and over the table that its CPU % column is of one core (Activity
+    /// Monitor's convention, so its rows and their "Others" can add up past 100).
     private var byAppMeta: [DSMetaItem] {
-        guard let bytes = page.readableBytes, let total = MonitorFormat.bytes(bytes) else { return [] }
-        return [.reading(L10n.footprintKey, total)]
+        let cpu: [DSMetaItem] = state.mode == .list ? [.note(L10n.cpuPerCore)] : []
+        guard let bytes = page.readableBytes, let total = MonitorFormat.bytes(bytes) else { return cpu }
+        return [.reading(L10n.footprintKey, total)] + cpu
     }
 }
 

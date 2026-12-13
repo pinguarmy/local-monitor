@@ -77,14 +77,12 @@ struct SystemSectionView: View {
         case .memory:
             if let memory = page.memory {
                 DSSection(showsRule: ruled && page.cpu != nil) {
-                    // With "reserved 0.56" when it fits beside the rest (an English header
-                    // with an elevated pressure has no room for it; the bar still shows it).
-                    ViewThatFits(in: .horizontal) {
-                        DSSectionHeader(L10n.memorySection, meta: memory.meta + [memory.reserved].compactMap { $0 })
-                        DSSectionHeader(L10n.memorySection, meta: memory.meta)
-                    }
+                    DSSectionHeader(L10n.memorySection, meta: memory.meta)
                     if let composition = memory.composition {
+                        // The reserved part has no room in the legend or this header: it says
+                        // itself on hover here, and in By kind's header on the Memory tab.
                         DSCompositionBar(composition: composition).equatable()
+                            .help(composition.reserved.flatMap(DSFormat.gigabytes).map(L10n.reservedHelp) ?? "")
                     }
                     if !memory.top.isEmpty {
                         Button(action: showMemory) {

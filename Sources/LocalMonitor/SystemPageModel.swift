@@ -34,8 +34,6 @@ struct SystemPage: Equatable {
 
     struct Memory: Equatable {
         var meta: [DSMetaItem]
-        /// "reserved 0.56", after the meta when the header has room for it.
-        var reserved: DSMetaItem?
         var composition: DSComposition?
         var top: [DSTopItem]
     }
@@ -252,7 +250,8 @@ enum SystemPageModel {
                              total: installed > 0 ? installed : nil)
     }
 
-    /// "reserved 0.56": the part of the bar the legend has no room for, in the header's GB.
+    /// "reserved 0.56": the part of the bar the legend has no room for, in the header's GB (By
+    /// kind's header line; the System tab's has no room for it, and its bar says it on hover).
     static func reservedItem(_ composition: DSComposition?) -> DSMetaItem? {
         guard let bytes = composition?.reserved, let text = DSFormat.gigabytes(bytes) else { return nil }
         return .reading(L10n.reservedKey, text)
@@ -261,9 +260,8 @@ enum SystemPageModel {
     static func memory(_ memory: MemoryStats?, processes: ProcessSnapshot?, top: [DSTopItem]? = nil) -> SystemPage.Memory? {
         guard let memory else { return nil }
         let top = top ?? processes.map { memoryTop($0) } ?? []
-        let byKind = composition(memory)
         return SystemPage.Memory(meta: [pressureItem(memory.pressure), usedOfTotal(memory)].compactMap { $0 },
-                                 reserved: reservedItem(byKind), composition: byKind, top: top)
+                                 composition: composition(memory), top: top)
     }
 
     // MARK: Network

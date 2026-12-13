@@ -95,8 +95,7 @@ enum DSStrings {
     /// daemons, command-line tools), so it is headed "Name", not "App".
     static var columnApp: String { tr(en: "Name", zh: "名称") }
     static var columnProcesses: String { tr(en: "Proc", zh: "进程") }
-    /// Per core, as in Activity Monitor (100 is one core): "CORE %", "单核 %".
-    static var columnCPU: String { tr(en: "Core %", zh: "单核 %") }
+    static var columnCPU: String { "CPU %" }
     static var columnMemory: String { tr(en: "Memory", zh: "内存") }
     static var sortedDescending: String { tr(en: "sorted, largest first", zh: "已排序，从大到小") }
     static var sortedAscending: String { tr(en: "sorted, smallest first", zh: "已排序，从小到大") }

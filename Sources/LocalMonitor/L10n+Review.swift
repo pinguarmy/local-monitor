@@ -7,12 +7,19 @@ extension L10n {
 
     /// Before the installed RAM the kernel never manages: "reserved 0.56".
     static var reservedKey: String { tr(en: "reserved", zh: "保留") }
+    /// The tooltip of the System tab's memory bar, whose last part it names.
+    static func reservedHelp(_ gigabytes: String) -> String {
+        tr(en: "Reserved \(gigabytes) GB: set aside at startup, not for apps",
+           zh: "保留 \(gigabytes) GB：开机时预留，不供应用使用")
+    }
 
     // MARK: CPU
 
     /// After the CPU "Top" line: its values are of one core (Activity Monitor's convention),
     /// while the big CPU number is of all cores.
     static var perCore: String { tr(en: "per core", zh: "单核") }
+    /// In the By app header over the table: its CPU % column is of one core, as in Activity Monitor.
+    static var cpuPerCore: String { tr(en: "CPU % per core", zh: "CPU % 按单核计") }
     /// The per-core toggle names its two views; the heat strip's legend says its window.
     static var coresBars: String { tr(en: "bars", zh: "柱状") }
     static var coresHeat: String { tr(en: "heat", zh: "热图") }
