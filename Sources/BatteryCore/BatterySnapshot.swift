@@ -31,8 +31,6 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
     /// "Maximum Capacity" follows, as a share of the design capacity. Nil where not published.
     public let nominalChargeCapacityMAh: Int?
     public let healthPercent: Double?
-    /// Reserved for a verified OS-reported percentage, never filled from the mAh estimate.
-    public let reportedHealthPercent: Double?
     public let cycleCount: Int?
     public let temperatureCelsius: Double?
     /// A fixed allowlisted property path, not a device name or identifier.
@@ -60,7 +58,7 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
         voltageVolts: Double? = nil, amperageMA: Double? = nil, powerWatts: Double? = nil,
         limitations: [String] = [], availability: BatteryAvailability? = nil,
         readErrors: [BatteryReadError] = [], temperatureSource: String? = nil,
-        reportedHealthPercent: Double? = nil, timeToEmptyMinutes: Int? = nil,
+        timeToEmptyMinutes: Int? = nil,
         timeToFullChargeMinutes: Int? = nil, adapterWatts: Int? = nil,
         systemPower: SystemPowerTelemetry? = nil, nominalChargeCapacityMAh: Int? = nil
     ) {
@@ -77,7 +75,6 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
         self.designCapacityMAh = designCapacityMAh
         self.nominalChargeCapacityMAh = nominalChargeCapacityMAh
         self.healthPercent = healthPercent
-        self.reportedHealthPercent = reportedHealthPercent
         self.cycleCount = cycleCount
         self.temperatureCelsius = temperatureCelsius
         self.temperatureSource = temperatureSource
@@ -93,7 +90,7 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case timestamp, isPresent, availability, readErrors, percentage, powerSource, isCharging, isCharged
-        case condition, maximumCapacityMAh, designCapacityMAh, healthPercent, reportedHealthPercent
+        case condition, maximumCapacityMAh, designCapacityMAh, healthPercent
         case cycleCount, temperatureCelsius, temperatureSource, voltageVolts, amperageMA, powerWatts, limitations
         case timeToEmptyMinutes, timeToFullChargeMinutes, adapterWatts, systemPower, nominalChargeCapacityMAh
     }
@@ -121,7 +118,6 @@ public struct BatterySnapshot: Codable, Sendable, Equatable {
             availability: try values.decodeIfPresent(BatteryAvailability.self, forKey: .availability) ?? (oldPresence ? .present : .unknown),
             readErrors: try values.decodeIfPresent([BatteryReadError].self, forKey: .readErrors) ?? [],
             temperatureSource: try values.decodeIfPresent(String.self, forKey: .temperatureSource),
-            reportedHealthPercent: try values.decodeIfPresent(Double.self, forKey: .reportedHealthPercent),
             timeToEmptyMinutes: try values.decodeIfPresent(Int.self, forKey: .timeToEmptyMinutes),
             timeToFullChargeMinutes: try values.decodeIfPresent(Int.self, forKey: .timeToFullChargeMinutes),
             adapterWatts: try values.decodeIfPresent(Int.self, forKey: .adapterWatts),

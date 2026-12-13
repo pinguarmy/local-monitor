@@ -315,6 +315,12 @@ private func runPanelLayoutChecks(_ check: (Bool, String) -> Void) {
                                             hover: pages.hover, ui: PanelUIState(), activity: monitor.activityStore))
         check(map > 300 && map <= MonitorPanel.viewportHeight,
               "Memory in map view fits the viewport (\(language.rawValue): \(Int(map)) pt)")
+        // Charging, with the flow, the battery history and a health row of four tiles.
+        let power = pageHeight(PowerPageView(battery: BatteryModel(read: { PreviewFixtures.battery }), store: monitor.systemStore,
+                                             extras: monitor.extrasStore, hover: pages.hover, ui: PanelUIState(),
+                                             range: pages.range))
+        check(power > 300 && power <= MonitorPanel.viewportHeight,
+              "Power with the battery history fits the viewport (\(language.rawValue): \(Int(power)) pt)")
     }
     L10n.language = .english
 }

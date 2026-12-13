@@ -25,7 +25,7 @@ enum PreviewFixtures {
             timestamp: now, isPresent: true, percentage: 82, powerSource: "AC Power", isCharging: true, isCharged: false,
             condition: "Good", maximumCapacityMAh: 4563, designCapacityMAh: 5103, healthPercent: 89.4, cycleCount: 214,
             temperatureCelsius: 31.4, voltageVolts: 12.48, amperageMA: 1490, powerWatts: 18.6,
-            reportedHealthPercent: 90, timeToFullChargeMinutes: 48, adapterWatts: 67,
+            timeToFullChargeMinutes: 48, adapterWatts: 67,
             systemPower: SystemPowerTelemetry(systemLoadWatts: 14.2, adapterInputWatts: 32.8, batteryWatts: 18.6,
                                               adapterInputVoltageVolts: 20.1, adapterInputCurrentMA: 1632,
                                               updatedAt: now.addingTimeInterval(-20)),

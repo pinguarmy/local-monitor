@@ -58,7 +58,7 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("batteryPowerSection", { L10n.batteryPowerSection }), ("healthSection", { L10n.healthSection }), ("electricalSection", { L10n.electricalSection }),
         ("nowKey", { L10n.nowKey }), ("capacityRatioKey", { L10n.capacityRatioKey }), ("conditionKey", { L10n.conditionKey }),
         ("cyclesTile", { L10n.cyclesTile }), ("fullChargeTile", { L10n.fullChargeTile }), ("designTile", { L10n.designTile }),
-        ("reportedMaxTile", { L10n.reportedMaxTile }), ("temperatureTile", { L10n.temperatureTile }), ("voltageTile", { L10n.voltageTile }),
+        ("temperatureTile", { L10n.temperatureTile }), ("voltageTile", { L10n.voltageTile }),
     ]
     let translated2: [(String, () -> String)] = [
         ("currentTile", { L10n.currentTile }), ("powerTile", { L10n.powerTile }), ("batteryReadFailed", { L10n.batteryReadFailed }),
@@ -66,7 +66,8 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("batteryPluggedInNotCharging", { L10n.batteryPluggedInNotCharging }), ("batteryPluggedInDischarging", { L10n.batteryPluggedInDischarging }), ("batteryPluggedInUnknown", { L10n.batteryPluggedInUnknown }), ("batteryOnBattery", { L10n.batteryOnBattery }),
         ("batteryPowerUnknown", { L10n.batteryPowerUnknown }), ("batteryAbsentTitle", { L10n.batteryAbsentTitle }),
         ("batteryUnknownTitle", { L10n.batteryUnknownTitle }), ("batteryUnknownMessage", { L10n.batteryUnknownMessage }), ("batteryPartialReadWarning", { L10n.batteryPartialReadWarning }),
-        ("batteryPowerFootnote", { L10n.batteryPowerFootnote }), ("capacityRatioFootnote", { L10n.capacityRatioFootnote }), ("usbDevicesSection", { L10n.usbDevicesSection }),
+        ("batteryPowerHelp", { L10n.batteryPowerHelp }), ("capacityRatioHelp", { L10n.capacityRatioHelp }),
+        ("capacityRatioEstimateHelp", { L10n.capacityRatioEstimateHelp }), ("usbDevicesSection", { L10n.usbDevicesSection }),
         ("bluetoothSection", { L10n.bluetoothSection }), ("reading", { L10n.reading }), ("devicesNotRead", { L10n.devicesNotRead }),
         ("deviceNote", { L10n.deviceNote }), ("noDeviceConnected", { L10n.noDeviceConnected }), ("unlockAndTrustRequired", { L10n.unlockAndTrustRequired }),
         ("interfaceUnavailable", { L10n.interfaceUnavailable }), ("readTimedOut", { L10n.readTimedOut }), ("availableButEmptyDetail", { L10n.availableButEmptyDetail }),
@@ -82,7 +83,6 @@ func runLocalizationChecks(_ check: (Bool, String) -> Void) {
         ("coreCount", { L10n.coreCount(8) }), ("updated", { L10n.updated("12:00") }),
         ("loadKey", { L10n.loadKey(windows: ["1", "5"]) }), ("ofTotal", { L10n.ofTotal("8 GB", percent: "71%") }),
         ("toFull", { L10n.toFull("1:25") }), ("timeLeft", { L10n.timeLeft("1:25") }),
-        ("fullChargeRatioFootnote", { L10n.fullChargeRatioFootnote("87.0%") }),
         ("windowMinutes", { L10n.windowMinutes(5) }), ("lastMinutes", { L10n.lastMinutes(5) }), ("gpuCores", { L10n.gpuCores(10) }), ("lastRead", { L10n.lastRead("12:00") }),
         ("accessoryCount", { L10n.accessoryCount(3) }), ("connectedCount", { L10n.connectedCount(2) }), ("on", { L10n.onOff(true) }), ("off", { L10n.onOff(false) }),
         ("cpuToolTip", { L10n.statusItemCPUToolTip(percentage: "23%") }),

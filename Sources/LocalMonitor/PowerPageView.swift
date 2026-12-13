@@ -98,7 +98,7 @@ struct PowerSectionView: View {
                 DSSection(showsRule: ruled) {
                     DSSectionHeader(L10n.healthSection, meta: health.meta)
                     if let ratio = health.ratio {
-                        DSTickGauge(percent: ratio, label: health.label).equatable()
+                        DSTickGauge(percent: ratio, label: health.label).equatable().help(health.help ?? "")
                     }
                     CopyTileRow(tiles: health.tiles, ui: ui).equatable().padding(.top, health.ratio == nil ? 0 : 9)
                 }

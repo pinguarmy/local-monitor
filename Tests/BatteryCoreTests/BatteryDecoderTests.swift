@@ -239,7 +239,6 @@ final class BatteryDecoderTests: XCTestCase {
         XCTAssertEqual(decoded.availability, .unknown)
         XCTAssertEqual(decoded.readErrors, [])
         XCTAssertNil(decoded.temperatureSource)
-        XCTAssertNil(decoded.reportedHealthPercent)
         let oldPresent = Data("{\"timestamp\":0,\"isPresent\":true,\"powerSource\":\"AC Power\",\"limitations\":[]}".utf8)
         XCTAssertEqual(try JSONDecoder().decode(BatterySnapshot.self, from: oldPresent).availability, .present)
         let current = BatterySnapshot(timestamp: date, isPresent: false, availability: .unknown, readErrors: [.registryUnavailable])

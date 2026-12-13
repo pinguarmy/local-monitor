@@ -262,7 +262,6 @@ enum L10n {
     static var cyclesTile: String { tr(en: "Cycles", zh: "循环次数") }
     static var fullChargeTile: String { tr(en: "Full charge", zh: "满充容量") }
     static var designTile: String { tr(en: "Design", zh: "设计容量") }
-    static var reportedMaxTile: String { tr(en: "Reported max", zh: "最大容量") }
     static var temperatureTile: String { tr(en: "Temperature", zh: "温度") }
     static var voltageTile: String { tr(en: "Voltage", zh: "电压") }
     static var currentTile: String { tr(en: "Current", zh: "电流") }
@@ -298,17 +297,20 @@ enum L10n {
         default: return raw
         }
     }
-    static var batteryPowerFootnote: String {
-        tr(en: "Battery power is measured at the battery, not whole-system draw.",
-           zh: "电池功率在电池端测得，不是整机功耗。")
+    /// The tooltip of the Power tile: what the battery's power is.
+    static var batteryPowerHelp: String {
+        tr(en: "Measured at the battery, not whole-system draw · click to copy",
+           zh: "在电池端测得，不是整机功耗 · 点按拷贝")
     }
-    static var capacityRatioFootnote: String {
-        tr(en: "Capacity ratio is an estimate, not Apple’s health rating.", zh: "容量比是估算值，不是 Apple 的健康评级。")
+    /// The tooltip of the capacity ratio tile, beside the max capacity macOS shows.
+    static var capacityRatioHelp: String {
+        tr(en: "Full charge over design, an estimate; max capacity is the figure macOS shows · click to copy",
+           zh: "满充容量与设计容量之比，是估算值；最大容量与 macOS 显示的一致 · 点按拷贝")
     }
-    /// Under "max capacity": the full-charge capacity over the design capacity.
-    static func fullChargeRatioFootnote(_ ratio: String) -> String {
-        tr(en: "Full charge is \(ratio) of design, an estimate; max capacity is the figure macOS shows.",
-           zh: "满充容量为设计容量的 \(ratio)，是估算值；最大容量与 macOS 显示的一致。")
+    /// The tooltip of the health gauge when the capacity ratio leads (no max capacity).
+    static var capacityRatioEstimateHelp: String {
+        tr(en: "Full charge over design: an estimate, not Apple’s health rating",
+           zh: "满充容量与设计容量之比：估算值，不是 Apple 的健康评级")
     }
 
     // MARK: Devices tab

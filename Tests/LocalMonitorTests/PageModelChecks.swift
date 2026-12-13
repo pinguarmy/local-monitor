@@ -200,10 +200,12 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
                 && onBattery.electrical[0].value == .number("31.2", unit: "°C")
                 && onBattery.electrical[1].value == .number("12.48", unit: "V") && onBattery.electricalMeta.count == 1,
               "four electrical tiles (\(tag))")
-        check(onBattery.notes == [L10n.batteryPowerFootnote + L10n.sentenceGap + L10n.capacityRatioFootnote],
-              "both footnotes in one note (\(tag))")
+        check(onBattery.notes.isEmpty && onBattery.electrical.last?.help == L10n.batteryPowerHelp,
+              "no footnote: the Power tile's tooltip says where the power is measured (\(tag))")
         check(onBattery.health?.ratio == 95.6 && onBattery.health?.tiles.map { $0.label }
-                == [L10n.cyclesTile, L10n.fullChargeTile, L10n.designTile], "health tiles, reported maximum hidden when nil (\(tag))")
+                == [L10n.cyclesTile, L10n.fullChargeTile, L10n.designTile]
+                && onBattery.health?.help == L10n.capacityRatioEstimateHelp,
+              "health tiles; the leading estimate's gauge says it is one (\(tag))")
         check(onBattery.health?.meta.last == .reading(L10n.conditionKey, "Normal"), "an unknown condition passes through (\(tag))")
         check(onBattery.history == nil, "no history chart without samples (\(tag))")
 
@@ -259,7 +261,7 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
     check(sampled.flow == PowerPage.Flow(adapterMaxWatts: 67, adapterInputWatts: 32.8, systemWatts: 14.2, batteryWatts: 18.6,
                                          onBattery: false, meta: [.note(L10n.updated(MonitorFormat.clock(at)))]),
           "the flow is one sample with its time")
-    check(sampled.electrical == [DSTile(label: L10n.powerTile, value: .number("+17.9", unit: "W"))],
+    check(sampled.electrical.map { $0.label } == [L10n.powerTile] && sampled.electrical.first?.value == .number("+17.9", unit: "W"),
           "the electrical tile keeps the live battery power")
     // A sample from before the cable changed shows the state it measured.
     let unplugged = BatterySnapshot(isPresent: true, percentage: 50, powerSource: "Battery Power", isCharging: false,
@@ -273,23 +275,26 @@ private func runPowerPageChecks(_ check: (Bool, String) -> Void) {
             && plugged?.batteryWatts == -9.1, "a sample without input is the battery feeding the Mac")
 
     // Health: System Settings' Maximum Capacity (nominal over design, cut off to a whole
-    // percent, at most 100) leads and drives the gauge; the full-charge estimate is the note's.
+    // percent, at most 100) leads and drives the gauge; the full-charge estimate is the last tile.
     let nominal = BatterySnapshot(isPresent: true, percentage: 80, maximumCapacityMAh: 3968, designCapacityMAh: 4563,
                                   healthPercent: 86.96, nominalChargeCapacityMAh: 3968)
     let settings = PowerPageModel.make(battery: nominal, history: SystemHistory(), systemPower: nil)
     let maximum = DSMetaItem(key: L10n.maxCapacityKey, values: [.init(text: "86%", strong: true)])
     check(settings.health?.ratio == 86 && settings.health?.meta == [maximum] && settings.health?.label == L10n.maxCapacityKey,
           "max capacity as System Settings says it, and the gauge draws it")
-    check(settings.notes.last?.hasSuffix(L10n.fullChargeRatioFootnote("87.0%")) == true
-            && settings.notes.last?.contains(L10n.capacityRatioFootnote) == false, "the estimate goes to the footnote")
+    check(settings.health?.tiles.last == DSTile(label: L10n.capacityRatioTile, value: .number("87.0", unit: "%"),
+                                                 help: L10n.capacityRatioHelp)
+            && settings.health?.help == nil && settings.notes.isEmpty,
+          "the estimate is the last tile, its tooltip saying which figure macOS shows; no footnote")
     let above = BatterySnapshot(isPresent: true, percentage: 80, designCapacityMAh: 6249, nominalChargeCapacityMAh: 6459)
     check(PowerPageModel.maximumCapacity(above) == 100 && PowerPageModel.maximumCapacity(PowerFixtureBattery.estimate) == nil,
           "max capacity stops at 100, and needs the nominal capacity")
     let estimate = PowerPageModel.make(battery: PowerFixtureBattery.estimate, history: SystemHistory(), systemPower: nil)
     check(estimate.health?.ratio == 89.4 && estimate.health?.label == DSStrings.capacityRatio
             && estimate.health?.meta.first == DSMetaItem(key: L10n.capacityRatioKey, values: [.init(text: "89.4%", strong: true)])
-            && estimate.notes.contains { $0.contains(L10n.capacityRatioFootnote) },
-          "without the nominal capacity the estimate leads, as before")
+            && estimate.health?.help == L10n.capacityRatioEstimateHelp
+            && estimate.health?.tiles.contains { $0.label == L10n.capacityRatioTile } == false,
+          "without the nominal capacity the estimate leads, as before, and is not a tile too")
     L10n.language = .simplifiedChinese
     let chinese = PowerPageModel.make(battery: nominal, history: SystemHistory(), systemPower: nil)
     check(chinese.health?.meta.first?.key == "最大容量", "zh max capacity")

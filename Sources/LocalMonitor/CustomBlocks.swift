@@ -559,7 +559,9 @@ struct PowerBlock: View {
                 if let health = page.health {
                     if size.height > 1 {
                         DSSectionHeader(L10n.healthSection, meta: health.meta)
-                        if let ratio = health.ratio { DSTickGauge(percent: ratio, width: room, label: health.label).equatable() }
+                        if let ratio = health.ratio {
+                            DSTickGauge(percent: ratio, width: room, label: health.label).equatable().help(health.help ?? "")
+                        }
                     }
                     tiles(health.tiles).padding(.top, size.height > 1 && health.ratio != nil ? 9 : 0)
                 } else {

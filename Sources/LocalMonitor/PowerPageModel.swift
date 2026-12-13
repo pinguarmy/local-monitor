@@ -36,6 +36,8 @@ struct PowerPage: Equatable {
         /// What the gauge draws, and what it measures for VoiceOver.
         var ratio: Double?
         var label: String = DSStrings.capacityRatio
+        /// The gauge's tooltip: what an estimate is, when one leads.
+        var help: String?
         var meta: [DSMetaItem]
         var tiles: [DSTile]
     }
@@ -116,19 +118,13 @@ enum PowerPageModel {
                                      value: .number(MonitorFormat.grouped(Int(current.rounded()), signed: true), unit: "mA")))
         }
         if let value = batteryWatts.flatMap(DSFormat.signedWatts) {
-            electrical.append(DSTile(label: L10n.powerTile, value: .number(value, unit: "W")))
+            electrical.append(DSTile(label: L10n.powerTile, value: .number(value, unit: "W"), help: L10n.batteryPowerHelp))
         }
         page.electrical = electrical
         // "updated hh:mm:ss" once per page: not again when the flow above already says that time.
         let electricalUpdated = DSMetaItem.note(L10n.updated(MonitorFormat.clock(battery.timestamp)))
         if !electrical.isEmpty, page.flow?.meta.contains(electricalUpdated) != true { page.electricalMeta = [electricalUpdated] }
         if !battery.readErrors.isEmpty { page.notes.append(L10n.batteryPartialReadWarning) }
-        var footnote: [String] = []
-        if batteryWatts != nil { footnote.append(L10n.batteryPowerFootnote) }
-        if let estimate = battery.healthPercent.flatMap(MonitorFormat.percentOneDecimal) {
-            footnote.append(maximumCapacity(battery) == nil ? L10n.capacityRatioFootnote : L10n.fullChargeRatioFootnote(estimate))
-        }
-        if !footnote.isEmpty { page.notes.append(footnote.joined(separator: L10n.sentenceGap)) }
         return page
     }
 
@@ -161,9 +157,10 @@ enum PowerPageModel {
     }
 
     /// The health section: "max capacity 86%" as System Settings says it, which the gauge
-    /// draws; the full-charge capacity over the design capacity, an estimate, is then the
-    /// footnote's (the header has no room for both beside the condition). Without the nominal
-    /// capacity the estimate leads, as before.
+    /// draws; the full-charge capacity over the design capacity, an estimate, is then the last
+    /// tile (the header has no room for both beside the condition), its tooltip saying which is
+    /// which. Without the nominal capacity the estimate leads, and the gauge's tooltip says it
+    /// is one.
     static func health(_ battery: BatterySnapshot) -> PowerPage.Health? {
         let maximum = maximumCapacity(battery)
         let estimate = battery.healthPercent.flatMap { $0.isFinite ? $0 : nil }
@@ -186,12 +183,13 @@ enum PowerPageModel {
         if let design = battery.designCapacityMAh {
             tiles.append(DSTile(label: L10n.designTile, value: .number(MonitorFormat.grouped(design), unit: "mAh")))
         }
-        if let reported = battery.reportedHealthPercent.flatMap(MonitorFormat.wholeNumber) {
-            tiles.append(DSTile(label: L10n.reportedMaxTile, value: .number(reported, unit: "%")))
+        if maximum != nil, let text = estimate.flatMap(MonitorFormat.oneDecimal) {
+            tiles.append(DSTile(label: L10n.capacityRatioTile, value: .number(text, unit: "%"), help: L10n.capacityRatioHelp))
         }
         let ratio = maximum.map(Double.init) ?? estimate
         guard ratio != nil || !meta.isEmpty || !tiles.isEmpty else { return nil }
         return PowerPage.Health(ratio: ratio, label: maximum == nil ? DSStrings.capacityRatio : L10n.maxCapacityKey,
+                                help: maximum == nil && estimate != nil ? L10n.capacityRatioEstimateHelp : nil,
                                 meta: meta, tiles: tiles)
     }
 }
