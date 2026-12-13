@@ -99,6 +99,11 @@ enum BlockKind: String, CaseIterable {
     case network, disk
     case battery, flow, powerChart, health, electrical
     case accessories, devices
+    // The activity readings (`ActivitySampler`), each in the form of the instruments above.
+    case gpuApps, thermalPressure, sleepWake, inputIdle
+    case processCounts
+    case purgeable
+    case capture
 
     /// The sections of a standard tab, in its order: the Default layout's tab for that page.
     static func sections(of page: MonitorPage) -> [BlockKind] {
@@ -114,11 +119,12 @@ enum BlockKind: String, CaseIterable {
         case .powerBattery, .powerFlow, .powerHistory, .powerHealth, .powerElectrical, .powerNotes: return .tab(.power)
         case .devicesPhone, .devicesBluetooth, .devicesUSB, .devicesDisplays, .devicesAudio, .devicesControllers, .devicesNote:
             return .tab(.devices)
-        case .cpu, .cores, .heat, .gpu, .machine, .topCPU, .topMemory: return .system
-        case .memory, .composition, .treemap, .processes: return .memory
-        case .network, .disk: return .network
+        case .cpu, .cores, .heat, .gpu, .machine, .topCPU, .topMemory, .gpuApps, .thermalPressure, .sleepWake, .inputIdle:
+            return .system
+        case .memory, .composition, .treemap, .processes, .processCounts: return .memory
+        case .network, .disk, .purgeable: return .network
         case .battery, .flow, .powerChart, .health, .electrical: return .power
-        case .accessories, .devices: return .devices
+        case .accessories, .devices, .capture: return .devices
         }
     }
 
@@ -144,6 +150,13 @@ enum BlockKind: String, CaseIterable {
         case .health: return sizes([(4, 2), (4, 1), (2, 1)])
         case .electrical: return sizes([(4, 1), (2, 1)])
         case .accessories: return sizes([(4, 2), (4, 1)])
+        case .gpuApps: return sizes([(4, 1)])
+        case .thermalPressure: return sizes([(2, 1)])
+        case .sleepWake: return sizes([(4, 1), (2, 1), (4, 2)])
+        case .inputIdle: return sizes([(1, 1)])
+        case .processCounts: return sizes([(2, 1), (4, 1)])
+        case .purgeable: return sizes([(2, 2), (4, 2)])
+        case .capture: return sizes([(4, 1), (2, 2)])
         default: return [.section]
         }
     }
@@ -180,6 +193,11 @@ enum BlockKind: String, CaseIterable {
         case .devicesNote: return .none
         case .accessories: return SamplingDemand(accessories: true)
         case .devices: return SamplingDemand(devices: true, peripherals: true)
+        case .gpuApps: return SamplingDemand(gpuApps: true)
+        // The sleep and wake band is the recorder's history: no read of its own.
+        case .thermalPressure, .sleepWake, .inputIdle, .processCounts: return SamplingDemand(activity: true)
+        case .purgeable: return SamplingDemand(system: true, purgeable: true)
+        case .capture: return SamplingDemand(capture: true)
         }
     }
 
@@ -190,6 +208,7 @@ extension SamplingDemand {
     /// The reads a demand stands for, as the footer of a custom layout names them.
     enum Source: CaseIterable {
         case system, processes, link, sensors, power, devices, accessories, peripherals
+        case activity, gpuApps, capture, purgeable
     }
 
     var sources: [Source] {
@@ -203,6 +222,10 @@ extension SamplingDemand {
             case .devices: return devices
             case .accessories: return accessories
             case .peripherals: return peripherals
+            case .activity: return activity
+            case .gpuApps: return gpuApps
+            case .capture: return capture
+            case .purgeable: return purgeable
             }
         }
     }

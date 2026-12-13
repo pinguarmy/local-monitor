@@ -336,6 +336,14 @@ extension AppDelegate {
         if previewMonitor !== monitor {
             // The Devices tab's peripherals and name choice, as the live panel has them (or the fixture's).
             previewMonitor.seedPeripherals(fixture ? PreviewFixtures.peripherals : monitor.peripheralStore.readings)
+            // The activity readings likewise: a preview model never reads them.
+            if fixture {
+                PreviewFixtures.seedActivity(previewMonitor.activityStore)
+            } else {
+                previewMonitor.activityStore.publish(monitor.activityStore.readings)
+                previewMonitor.activityStore.publish(gpuApps: monitor.activityStore.gpuApps)
+                previewMonitor.activityStore.publish(purgeable: monitor.activityStore.purgeable)
+            }
             previewMonitor.deviceSettings.setHidesNames(harness.hideNames || monitor.deviceSettings.hidesNames)
             previewMonitor.deviceSettings.setShowsAllBluetooth(fixture || monitor.deviceSettings.showsAllBluetooth)
         }

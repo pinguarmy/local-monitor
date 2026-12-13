@@ -695,6 +695,68 @@ struct DSFineBar: View, Equatable {
     }
 }
 
+// MARK: - State band
+
+/// A state over a long window as one row of the disk bar's cells (3 pt, 1 pt apart, 6 pt high),
+/// oldest on the left: lit where the state held, the track where it did not, no cell where
+/// nothing was recorded; the window's time labels under it, as a chart's axis has them.
+struct DSStateBand: View, Equatable {
+    /// One flag per cell, oldest first; nil: not recorded.
+    let cells: [Bool?]
+    let axis: DSTimeAxis
+    /// What the band shows, for VoiceOver, and the hours it spans.
+    var label: String = ""
+    var hours = 24
+    @DSTheme() private var palette
+
+    static let pitch: CGFloat = 4
+    static let barHeight: CGFloat = 6
+    /// The bar, the ticks under it and a line of tick labels.
+    static let height: CGFloat = 22
+
+    /// Cells across `width`, at the disk bar's pitch.
+    static func cells(width: CGFloat) -> Int { DSSegments.fineCount(width: width) }
+
+    /// "16 of 24 hours": how long the state held, for VoiceOver.
+    static func spoken(_ cells: [Bool?], hours: Int) -> String {
+        guard !cells.isEmpty else { return DSStrings.noReadingsYet }
+        let lit = Double(cells.filter { $0 == true }.count) / Double(cells.count) * Double(hours)
+        return DSStrings.hoursOf(Int(lit.rounded()), hours)
+    }
+
+    var body: some View {
+        if !cells.isEmpty {
+            let colors = palette
+            let cells = cells
+            let axis = axis
+            let width = CGFloat(cells.count) * Self.pitch - 1
+            Canvas { context, size in
+                var lit = Path()
+                var track = Path()
+                for (index, cell) in cells.enumerated() {
+                    guard let cell else { continue }
+                    let rect = CGRect(x: CGFloat(index) * Self.pitch, y: 0, width: Self.pitch - 1, height: Self.barHeight)
+                    if cell { lit.addPath(.dsRounded(rect, radius: 0.75)) } else { track.addPath(.dsRounded(rect, radius: 0.75)) }
+                }
+                context.fill(track, with: .color(colors.track.color))
+                context.fill(lit, with: .color(colors.color(DSTone.normal.fillInk())))
+                var ticks = Path()
+                for (index, text) in axis.labels.enumerated() {
+                    let x = axis.x(index: index, width: width)
+                    let tickX = min(width - 0.5, DSSeriesLayout.crisp(x))
+                    ticks.move(to: CGPoint(x: tickX, y: Self.barHeight + 2))
+                    ticks.addLine(to: CGPoint(x: tickX, y: Self.barHeight + 5))
+                    let anchor: DSTextAnchor = index == 0 ? .leading : (index == axis.labels.count - 1 ? .trailing : .center)
+                    context.dsDraw(DSType.text(text, .tick, colors.color(.ink3)), x: x, baseline: size.height - 2, anchor: anchor)
+                }
+                context.stroke(ticks, with: .color(colors.color(.axis)), lineWidth: 1)
+            }
+            .frame(width: width, height: Self.height)
+            .dsInstrument(label: label, value: Self.spoken(cells, hours: hours))
+        }
+    }
+}
+
 // MARK: - Tick gauge
 
 enum DSTickGaugeLayout {

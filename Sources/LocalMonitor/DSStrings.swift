@@ -101,6 +101,8 @@ enum DSStrings {
     static var sortedAscending: String { tr(en: "sorted, smallest first", zh: "已排序，从小到大") }
     static var notSorted: String { tr(en: "not sorted", zh: "未排序") }
     static func more(_ count: Int) -> String { tr(en: "\(count) more", zh: "还有 \(count) 个") }
+    /// How long a state band's state held: "16 of 24 hours".
+    static func hoursOf(_ hours: Int, _ total: Int) -> String { tr(en: "\(hours) of \(total) hours", zh: "\(total) 小时中的 \(hours) 小时") }
     static func grouped(_ name: String, count: Int) -> String { name + groupCount(count) }
     /// The count after a process group's name: " × 12".
     static func groupCount(_ count: Int) -> String { " × \(count)" }

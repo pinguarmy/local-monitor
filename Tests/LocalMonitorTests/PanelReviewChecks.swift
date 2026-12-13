@@ -303,14 +303,16 @@ private func runPanelLayoutChecks(_ check: (Bool, String) -> Void) {
                                    initialProcesses: PreviewFixtures.processes, extras: PreviewFixtures.extras,
                                    usesDeviceMonitor: false, previewSampling: true)
         let pages = PanelPageStates()
+        // With the activity readings: the note under the map counts the threads too.
+        PreviewFixtures.seedActivity(monitor.activityStore)
         let system = pageHeight(SystemPageView(store: monitor.systemStore, processes: monitor.processStore,
                                                extras: monitor.extrasStore, state: pages.system, hover: pages.hover,
-                                               ui: PanelUIState(), showMemory: {}))
+                                               ui: PanelUIState(), activity: monitor.activityStore, showMemory: {}))
         check(system > 300 && system <= MonitorPanel.viewportHeight,
               "System with temperature tiles fits the viewport (\(language.rawValue): \(Int(system)) pt)")
         pages.memory.setMode(.map)
         let map = pageHeight(MemoryPageView(store: monitor.systemStore, processes: monitor.processStore, state: pages.memory,
-                                            hover: pages.hover, ui: PanelUIState()))
+                                            hover: pages.hover, ui: PanelUIState(), activity: monitor.activityStore))
         check(map > 300 && map <= MonitorPanel.viewportHeight,
               "Memory in map view fits the viewport (\(language.rawValue): \(Int(map)) pt)")
     }

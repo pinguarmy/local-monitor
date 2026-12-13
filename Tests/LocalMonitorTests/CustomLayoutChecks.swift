@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import BatteryCore
 import SystemCore
+import DeviceCore
 
 // Developer mode: the packer, the layout's JSON and validation, the Default layout against the
 // standard tabs, the demand of a tab and the model following it, the edits with undo, and every
@@ -145,6 +146,30 @@ private func runLayoutCodingChecks(_ check: (Bool, String) -> Void) {
         let processes = kind.demand.processes != nil || kind.demand.link || kind.demand.sensors
         check(!processes || kind.demand.system, "registry: \(kind.rawValue) asks for the system reads its reads ride on")
     }
+    let activity: [BlockKind] = [.thermalPressure, .sleepWake, .inputIdle, .processCounts]
+    check(activity.allSatisfy { $0.demand == SamplingDemand(activity: true) } && BlockKind.gpuApps.demand == SamplingDemand(gpuApps: true)
+            && BlockKind.capture.demand == SamplingDemand(capture: true)
+            && BlockKind.purgeable.demand == SamplingDemand(system: true, purgeable: true),
+          "registry: each activity block reads its own reading, the sleep band none (the recorder's history)")
+    check(BlockKind.allCases.filter { $0.demand.purgeable } == [.purgeable]
+            && BlockKind.allCases.filter { $0.demand.gpuApps } == [.gpuApps]
+            && BlockKind.allCases.filter { $0.demand.capture } == [.capture],
+          "registry: purgeable space, GPU time per app and capture are read only for the block that shows them")
+    check(activity.allSatisfy { $0.category == .system || $0.category == .memory } && BlockKind.purgeable.category == .network
+            && BlockKind.capture.category == .devices && BlockKind.gpuApps.category == .system,
+          "registry: the new blocks are listed with the instruments of their kind")
+    for language in AppLanguage.allCases {
+        L10n.language = language
+        let names = BlockKind.allCases.map { $0.name }
+        let sources = SamplingDemand.Source.allCases.map { L10n.readSource($0) }
+        let chinese = language == .simplifiedChinese
+        let new: [BlockKind] = [.gpuApps, .thermalPressure, .sleepWake, .inputIdle, .processCounts, .purgeable, .capture]
+        // Tab sections share names with their compact blocks (another group); a new block's is its own.
+        check(new.allSatisfy { kind in names.filter { $0 == kind.name }.count == 1 && containsCJK(kind.name) == chinese }
+                && Set(sources).count == sources.count,
+              "registry (\(language.rawValue)): every block and source has a name of its own, in the language")
+    }
+    L10n.language = .english
 }
 
 @MainActor
@@ -359,6 +384,7 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
                                    initialProcesses: PreviewFixtures.processes, extras: PreviewFixtures.extras,
                                    usesDeviceMonitor: false, previewSampling: true, initialRecorded: PreviewFixtures.recorded)
         monitor.seedPeripherals(PreviewFixtures.peripherals)
+        PreviewFixtures.seedActivity(monitor.activityStore)
         let battery = BatteryModel(read: { PreviewFixtures.battery })
         let context = BlockContext(monitor: monitor, battery: battery, pages: PanelPageStates(), ui: PanelUIState(), showMemory: {})
         for kind in BlockKind.allCases where !kind.isSection {
@@ -371,8 +397,10 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
                       "fit (\(language.rawValue)): \(kind.rawValue) \(blockSize.width)×\(blockSize.height) is \(Int(ideal.width))×\(Int(ideal.height)) in \(Int(room))×\(Int(height))")
             }
         }
-        // Tiles: every label and value in its share of the block (they do not widen the row).
+        // Tiles: every label and value in its share of the block (they do not widen the row);
+        // the activity tiles with their longest words and numbers.
         let snapshot = PreviewFixtures.system
+        let worst = worstActivityReadings()
         let power = PowerPageModel.make(battery: PreviewFixtures.battery, history: PreviewFixtures.history, systemPower: nil)
         let groups: [(BlockKind, [Int: [DSTile]])] = [
             (.machine, Dictionary(uniqueKeysWithValues: [4, 2, 1].map {
@@ -382,6 +410,11 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
                        2: PowerBlock.tiles(power.health?.tiles ?? [], kind: .health, width: 2)]),
             (.electrical, [4: PowerBlock.tiles(power.electrical, kind: .electrical, width: 4),
                            2: PowerBlock.tiles(power.electrical, kind: .electrical, width: 2)]),
+            (.processCounts, [4: ActivityTilesBlock.tiles(.processCounts, readings: worst, width: 4),
+                              2: ActivityTilesBlock.tiles(.processCounts, readings: worst, width: 2)]),
+            (.inputIdle, [1: ActivityTilesBlock.tiles(.inputIdle, readings: worst, width: 1)]),
+            (.thermalPressure, [2: ActivityTilesBlock.tiles(.thermalPressure, readings: worst, width: 2)]),
+            (.capture, [4: ActivityTilesBlock.tiles(.capture, readings: worst, width: 4)]),
         ]
         for (kind, byWidth) in groups {
             for (width, tiles) in byWidth where !tiles.isEmpty {
@@ -389,7 +422,9 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
                 for (index, tile) in tiles.enumerated() {
                     let tileRoom = pitch - (index == 0 ? 0 : 13)
                     let label = DSTextRole.tileLabel.style.width(of: tile.label)
-                    let value = DSStatTile.valueWidth(tile.value) ?? DSTextRole.word.style.width(of: tile.value.spoken) + 41
+                    var mark: CGFloat = 0
+                    if case .ladder(let level, _) = tile.value { mark = level.size.width + 7 }
+                    let value = DSStatTile.valueWidth(tile.value) ?? DSTextRole.word.style.width(of: tile.value.spoken) + mark
                     check(label <= tileRoom && value <= tileRoom,
                           "fit (\(language.rawValue)): \(kind.rawValue) tile \(tile.label) in a \(width)-column block")
                 }
@@ -398,6 +433,20 @@ private func runBlockFitChecks(_ check: (Bool, String) -> Void) {
         withExtendedLifetime(battery) {}
     }
     L10n.language = .english
+}
+
+/// The longest values the activity tiles show: the longest pressure word, a headset's state,
+/// a long idle time and five-digit counts.
+@MainActor
+private func worstActivityReadings() -> ActivityReadings {
+    let words = ThermalPressure.allCases.map { L10n.thermalPressure($0) }
+    let longest = words.max { DSTextRole.word.style.width(of: $0) < DSTextRole.word.style.width(of: $1) } ?? ""
+    var readings = ActivityReadings.make(system: SystemActivity(inputIdleSeconds: 9 * 86_400 + 23 * 3_600, processCount: 12_345,
+                                                                userProcessCount: 12_345, threadCount: 123_456),
+                                         capture: CaptureActivity(microphone: .inUseOrPlaying, camera: .notInUse), now: Date())
+    readings.thermalPressure = longest
+    readings.thermalPressureLevel = 5
+    return readings
 }
 
 /// The heat strip block keeps a row per core while its height has room for the strip's own

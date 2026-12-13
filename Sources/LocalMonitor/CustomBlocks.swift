@@ -82,6 +82,15 @@ struct BlockView: View {
         case .accessories, .devices:
             DeviceListBlock(kind: item.kind, size: size, room: room, store: monitor.deviceStore, extras: monitor.extrasStore,
                             peripherals: monitor.peripheralStore, settings: monitor.deviceSettings, ui: context.ui)
+        case .thermalPressure, .inputIdle, .processCounts, .capture:
+            ActivityTilesBlock(kind: item.kind, size: size, room: room, activity: monitor.activityStore, ui: context.ui)
+        case .gpuApps:
+            GPUAppsBlock(activity: monitor.activityStore)
+        case .sleepWake:
+            SleepWakeBlock(size: size, room: room, activity: monitor.activityStore, store: monitor.systemStore,
+                           range: context.pages.range)
+        case .purgeable:
+            PurgeableBlock(room: room, store: monitor.systemStore, activity: monitor.activityStore, ui: context.ui)
         }
     }
 
@@ -660,6 +669,157 @@ private struct DeviceListBlock: View {
             used += DevicesLayout.rowHeight * (row.wraps ? 2 : 1)
             return used <= height
         })
+    }
+}
+
+// MARK: - Activity
+
+/// The activity readings as tiles: thermal pressure on its ladder of five, the time since the
+/// last input, the process and thread counts (from four columns the current user's too), and
+/// the microphone and camera in words, warm while in use (side by side, or one over the other
+/// at two columns). A reading that was not read has no tile.
+@MainActor
+struct ActivityTilesBlock: View {
+    let kind: BlockKind
+    let size: BlockSize
+    let room: CGFloat
+    @ObservedObject var activity: ActivityStore
+    let ui: PanelUIState
+
+    var body: some View {
+        let tiles = Self.tiles(kind, readings: activity.readings, width: size.width)
+        if tiles.isEmpty {
+            BlockPlaceholder(kind: kind)
+        } else {
+            let perRow = size.height > 1 ? 1 : tiles.count
+            CopyTileRow(tiles: tiles, perRow: perRow, ui: ui, pitch: room / CGFloat(perRow)).equatable()
+        }
+    }
+
+    static func tiles(_ kind: BlockKind, readings: ActivityReadings, width: Int) -> [DSTile] {
+        switch kind {
+        case .thermalPressure:
+            guard let word = readings.thermalPressure, let level = readings.thermalPressureLevel else { return [] }
+            let ladder = DSLadderLevel(steps: ThermalPressure.allCases.count, level: level)
+            return [DSTile(label: L10n.activityThermalPressure, value: .ladder(ladder, word: word))]
+        case .inputIdle:
+            return readings.inputIdleParts.map { [DSTile(label: L10n.activityInputIdle, value: .reading($0))] } ?? []
+        case .processCounts:
+            let counts: [(String, String?)] = [(L10n.activityProcesses, readings.processes),
+                                               (L10n.activityUserProcesses, width >= 4 ? readings.userProcesses : nil),
+                                               (L10n.activityThreads, readings.threads)]
+            return counts.compactMap { label, value in value.map { DSTile(label: label, value: .number($0)) } }
+        default:
+            let states: [(String, String?, Bool)] = [(L10n.activityMicrophone, readings.microphone, readings.microphoneInUse),
+                                                     (L10n.activityCamera, readings.camera, readings.cameraInUse)]
+            return states.compactMap { label, word, inUse in
+                word.map { DSTile(label: label, value: .word($0), tone: inUse ? .warning : .normal) }
+            }
+        }
+    }
+}
+
+/// The current user's apps by GPU time as a "Top" line, as the System tab's CPU and memory
+/// have them; "none" when none used the GPU in the window.
+@MainActor
+private struct GPUAppsBlock: View {
+    @ObservedObject var activity: ActivityStore
+
+    var body: some View {
+        if let apps = activity.gpuApps {
+            VStack(alignment: .leading, spacing: 0) {
+                DSSectionHeader(L10n.gpuAppsSection, meta: apps.isEmpty ? [.note(L10n.gpuAppsNone)] : [])
+                DSTopLine(items: apps.map { DSTopItem(name: $0.name, unit: $0.percent) }).equatable()
+            }
+        } else {
+            BlockPlaceholder(kind: .gpuApps)
+        }
+    }
+}
+
+/// How long the Mac has been awake and since when, and its last sleep; at four columns and two
+/// rows the last 24 hours as a band, lit where the recorder recorded (awake, screen on: it
+/// stops while the Mac sleeps, the display sleeps or the screen is locked). No read of its
+/// own: the band is the recorded history the charts draw.
+@MainActor
+private struct SleepWakeBlock: View {
+    let size: BlockSize
+    let room: CGFloat
+    @ObservedObject var activity: ActivityStore
+    let store: SystemStore
+    @ObservedObject var range: ChartRangeState
+
+    var body: some View {
+        let readings = activity.readings
+        if let awake = readings.awakeFor {
+            let wide = size.width >= 4
+            let since = readings.awakeSince.map { DSMetaItem.reading(nil, L10n.sinceTime($0)) }
+            VStack(alignment: .leading, spacing: 0) {
+                DSSectionHeader(L10n.activityAwakeFor,
+                                meta: [.reading(nil, awake, strong: true)] + (wide ? [since].compactMap { $0 } : []))
+                DSMetaLine(items: wide ? Self.lastSleep(readings) : [since].compactMap { $0 }).equatable()
+                if size.height > 1 {
+                    if range.recording {
+                        DSStateBand(cells: Self.band(store.recorded.minutes.window(), cells: DSStateBand.cells(width: room)),
+                                    axis: ChartRange.oneDay.axis, label: L10n.blockName(.sleepWake))
+                            .equatable()
+                            .help(L10n.awakeBandHelp)
+                            .padding(.top, 10)
+                        // What the cells mean: the recorder stops while the Mac sleeps, and also
+                        // while the display sleeps or the screen is locked.
+                        DSMetaLine(items: [.symbolReading("square.fill", L10n.awakeBandAwake),
+                                           .symbolReading("square.fill", L10n.awakeBandAsleep, ink: .track)])
+                            .equatable()
+                            .padding(.top, 2)
+                    } else {
+                        DSCaption(text: L10n.awakeBandNeedsRecording).padding(.top, 8)
+                    }
+                }
+            }
+        } else {
+            BlockPlaceholder(kind: .sleepWake)
+        }
+    }
+
+    /// "last sleep 23:41 · 7 h 40 min", "last sleep 2d 03h ago", or that it has not slept.
+    static func lastSleep(_ readings: ActivityReadings) -> [DSMetaItem] {
+        if let at = readings.sleptAt {
+            return [.reading(L10n.lastSleepKey, at)] + (readings.sleptFor.map { [.reading(nil, $0)] } ?? [])
+        }
+        if let ago = readings.lastSleep { return [.reading(L10n.lastSleepKey, ago)] }
+        return [.note(L10n.noSleepSinceStartup)]
+    }
+
+    /// The minutes of the day in `cells` stretches, oldest first: lit where most of a
+    /// stretch's minutes were recorded, nil before the first recorded minute.
+    static func band(_ minutes: [RecordedPoint], cells: Int) -> [Bool?] {
+        guard cells > 0, let first = minutes.firstIndex(where: { !$0.isGap }) else { return [] }
+        return (0..<cells).map { cell -> Bool? in
+            let start = max(first, cell * minutes.count / cells)
+            let end = (cell + 1) * minutes.count / cells
+            guard start < end else { return nil }
+            let recorded = minutes[start..<end].filter { !$0.isGap }.count
+            return recorded * 2 >= end - start
+        }
+    }
+}
+
+/// The System tab's disk cell with each volume's purgeable space under it (what macOS can free
+/// for important work), read for this block only; one volume and "N more".
+@MainActor
+private struct PurgeableBlock: View {
+    let room: CGFloat
+    @ObservedObject var store: SystemStore
+    @ObservedObject var activity: ActivityStore
+    let ui: PanelUIState
+
+    var body: some View {
+        if let snapshot = store.snapshot,
+           let disk = SystemPageModel.disk(snapshot, displayed: SnapshotContinuity.displayed(snapshot, carried: store.carried)) {
+            DiskCell(disk: CellBlock.fitted(disk, rows: 1), width: room, ui: ui, purgeable: activity.purgeable)
+        } else {
+            BlockPlaceholder(kind: .purgeable)
+        }
     }
 }
 

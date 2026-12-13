@@ -305,6 +305,9 @@ struct DiskCell: View {
     let ui: PanelUIState
     /// A one-row disk block: the header over the volumes' bars, without their lines.
     var compact = false
+    /// Purgeable space by volume id ("40.8 GB"): a line under each volume that has some, in
+    /// place of the read and write rates (the purgeable space block).
+    var purgeable: [String: String]? = nil
     @DSTheme() private var palette
 
     var body: some View {
@@ -322,13 +325,14 @@ struct DiskCell: View {
                                 DSType.text(volume.usage, .meta, .ink2, in: palette).dsSingleLine()
                             }
                         }
+                        if let amount = purgeable?[volume.id] { rate(L10n.purgeableKey, amount) }
                     }
                     .copyOnClick("\(volume.name) \(volume.usage)", ui)
                 }
                 if disk.moreVolumes > 0 && !compact {
                     DSType.text(DSStrings.more(disk.moreVolumes), .meta, .ink3, in: palette)
                 }
-                if !compact && (disk.read != nil || disk.write != nil) {
+                if !compact && purgeable == nil && (disk.read != nil || disk.write != nil) {
                     HStack(spacing: 0) {
                         if let read = disk.read { rate(L10n.readKey, read) }
                         Spacer(minLength: 8)

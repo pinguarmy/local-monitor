@@ -36,6 +36,10 @@ extension L10n {
         case .devices: return "iPhone"
         case .accessories: return tr(en: "Bluetooth", zh: "蓝牙")
         case .peripherals: return tr(en: "peripherals", zh: "外设")
+        case .activity: return tr(en: "activity", zh: "活动")
+        case .gpuApps: return tr(en: "GPU apps", zh: "GPU 应用")
+        case .capture: return tr(en: "mic/camera", zh: "麦克风/摄像头")
+        case .purgeable: return tr(en: "purgeable", zh: "可清除")
         }
     }
     static var readsNothing: String { tr(en: "reads nothing", zh: "不读取") }
@@ -125,6 +129,13 @@ extension L10n {
         case .electrical: return electricalSection
         case .accessories: return tr(en: "Bluetooth batteries", zh: "蓝牙配件电量")
         case .devices: return tr(en: "Device list", zh: "设备列表")
+        case .gpuApps: return gpuAppsSection
+        case .thermalPressure: return activityThermalPressure
+        case .sleepWake: return tr(en: "Sleep and wake", zh: "睡眠与唤醒")
+        case .inputIdle: return tr(en: "Input idle", zh: "输入闲置")
+        case .processCounts: return tr(en: "Processes and threads", zh: "进程与线程")
+        case .purgeable: return tr(en: "Purgeable space", zh: "可清除空间")
+        case .capture: return tr(en: "Microphone and camera", zh: "麦克风与摄像头")
         }
     }
 
