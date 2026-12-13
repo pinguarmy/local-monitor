@@ -14,10 +14,16 @@ RELEASE_FLAGS=(-swift-version 5 -O -whole-module-optimization -sdk "$SDK" -targe
   -module-cache-path "$OUT/module-cache"
   -file-prefix-map "$ROOT=/src/LocalMonitor" -debug-prefix-map "$ROOT=/src/LocalMonitor")
 
+# The frameworks the three libraries use, linked by every executable (app, CLI, tests):
+# IOKit; CoreWLAN (Wi-Fi link); AppKit and CoreGraphics (displays); CoreAudio and CoreMediaIO
+# (audio devices, microphone and camera in use); GameController; IOBluetooth and
+# CoreBluetooth (the app's opt-in Bluetooth list; the CLI never calls them).
+FRAMEWORKS=(-framework IOKit -framework CoreWLAN -framework AppKit -framework CoreGraphics -framework CoreAudio
+  -framework CoreMediaIO -framework GameController -framework IOBluetooth -framework CoreBluetooth)
+
 # build_core_libraries <directory> [extra swiftc flags...]
 # Compiles BatteryCore, SystemCore and DeviceCore into <directory> as lib<Module>.a plus
-# <Module>.swiftmodule. The frameworks they use (IOKit, CoreWLAN, and DeviceCore's AppKit,
-# CoreGraphics, CoreAudio, CoreMediaIO, GameController, IOBluetooth, CoreBluetooth) are linked by the executables.
+# <Module>.swiftmodule.
 build_core_libraries() {
   local directory="$1" module sources
   shift

@@ -1,5 +1,6 @@
 #!/bin/bash
-# The project's CI, run on our own machines instead of hosted macOS runners.
+# The project's CI. GitHub Actions runs "full" and "package" on a macOS runner
+# (.github/workflows/ci.yml); the same commands run on any Mac before a merge.
 #
 #   scripts/ci-local.sh static    Any OS, Linux included; needs only bash and python3.
 #                                 Privacy guard, script syntax, test registration.
@@ -8,8 +9,7 @@
 #                                 x86_64 tests run too when Rosetta 2 is installed.
 #   scripts/ci-local.sh package   macOS with Xcode (XCTest): swift test from Package.swift.
 #
-# GitHub runs only "static" (.github/workflows/ci.yml). "full" and "package" run on a Mac
-# before a change is merged. Nothing here installs software or needs root.
+# Nothing here installs software or needs root.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$ROOT"
@@ -31,43 +31,7 @@ print(f'{len(sys.argv) - 1} Python scripts parse')
 PY
 
   step "test registration"
-  python3 - <<'PY'
-import pathlib, re
-root = pathlib.Path('.')
-# Core modules: every func test... must be listed in that directory's StandaloneRunner.swift.
-for module in ('BatteryCoreTests', 'SystemCoreTests', 'DeviceCoreTests'):
-    directory = root / 'Tests' / module
-    runner = directory / 'StandaloneRunner.swift'
-    sources = [p for p in sorted(directory.glob('*.swift')) if p != runner]
-    if not runner.is_file() or not sources:
-        raise SystemExit(f'{module}: missing StandaloneRunner.swift or test sources')
-    defined = set()
-    for path in sources:
-        defined |= set(re.findall(r'\bfunc (test\w+)\(', path.read_text()))
-    registered = set(re.findall(r'\.(test\w+)\b', runner.read_text()))
-    if not defined or defined != registered:
-        raise SystemExit(f'{module}: unregistered={sorted(defined - registered)}, unknown={sorted(registered - defined)}')
-    print(f'{module}: {len(defined)} tests, all registered')
-# UI checks: every top-level run...Checks function must be called from PresentationRunner.swift
-# (directly or through another check function), or it never runs.
-ui = root / 'Tests' / 'LocalMonitorTests'
-texts = {p: p.read_text() for p in sorted(ui.glob('*.swift'))}
-defined = set()
-for text in texts.values():
-    defined |= set(re.findall(r'^func (run\w*Checks)\(', text, re.M))
-called = set()
-for text in texts.values():
-    called |= set(re.findall(r'\b(run\w*Checks)\(', text))
-# A definition matches itself, so count only names that also appear as a call elsewhere.
-uncalled = []
-for name in sorted(defined):
-    uses = sum(len(re.findall(r'\b' + name + r'\(', t)) for t in texts.values())
-    if uses < 2:
-        uncalled.append(name)
-if uncalled:
-    raise SystemExit(f'LocalMonitorTests: check functions never called: {uncalled}')
-print(f'LocalMonitorTests: {len(defined)} check functions, all called')
-PY
+  python3 scripts/check-test-registration.py
 }
 
 full_checks() {
@@ -90,6 +54,9 @@ full_checks() {
   mkdir -p "$previews"
   step "launch, open and close the panel"
   "$app" --smoke-test --interaction-test --language en
+  if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+    /usr/bin/arch -x86_64 "$app" --smoke-test --interaction-test --language en
+  fi
 
   step "sampling lifecycle and previews"
   for language in en zh-Hans; do

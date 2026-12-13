@@ -14,9 +14,8 @@ bash "$ROOT/scripts/build-direct.sh"
 source "$ROOT/scripts/direct-core.sh"
 TESTING="$OUT/testing"
 build_core_libraries "$TESTING" -enable-testing
-# The same frameworks as build-direct.sh links.
-COMMON=(-swift-version 5 -sdk "$SDK" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library -I "$TESTING" -L "$TESTING" -lBatteryCore -lSystemCore -lDeviceCore -framework IOKit -framework CoreWLAN
-  -framework AppKit -framework CoreGraphics -framework CoreAudio -framework CoreMediaIO -framework GameController -framework IOBluetooth -framework CoreBluetooth)
+COMMON=(-swift-version 5 -sdk "$SDK" -target "$ARCH-apple-macosx13.0" -module-cache-path "$OUT/module-cache" -parse-as-library
+  -I "$TESTING" -L "$TESTING" -lBatteryCore -lSystemCore -lDeviceCore "${FRAMEWORKS[@]}")
 # Run a test binary only after checking it is exactly the selected architecture, so an
 # x86_64 pass cannot silently test a native build. A foreign slice runs via `arch`, which
 # fails loudly (instead of falling back) when Rosetta 2 is not installed.
@@ -33,31 +32,8 @@ run_test_binary() {
     /usr/bin/arch "-$ARCH" "$bin"
   fi
 }
-# Every standalone runner keeps a hand-written list of cases. Fail before compiling when a
-# defined test is not registered (it would silently never run) or a registered one is gone.
-python3 - "$ROOT" <<'PY'
-import pathlib, re, sys
-root = pathlib.Path(sys.argv[1])
-total = 0
-for module in ('BatteryCoreTests', 'SystemCoreTests', 'DeviceCoreTests'):
-    directory = root / 'Tests' / module
-    runner = directory / 'StandaloneRunner.swift'
-    sources = [path for path in sorted(directory.glob('*.swift')) if path != runner]
-    if not runner.is_file() or not sources:
-        raise SystemExit(f'{module}: missing StandaloneRunner.swift or test sources')
-    defined = set()
-    for path in sources:
-        defined |= set(re.findall(r'\bfunc (test\w+)\(', path.read_text()))
-    registered = set(re.findall(r'\.(test\w+)\b', runner.read_text()))
-    if not defined:
-        raise SystemExit(f'{module}: no test functions found')
-    if defined != registered:
-        raise SystemExit(f'{module}: standalone registration mismatch: '
-                         f'unregistered={sorted(defined - registered)}, unknown={sorted(registered - defined)}')
-    total += len(defined)
-    print(f'Standalone registration: {module}: {len(defined)} tests, all registered')
-print(f'Standalone registration: {total} tests across all modules')
-PY
+# A test that is defined but not registered would silently never run.
+python3 "$ROOT/scripts/check-test-registration.py" "$ROOT"
 printf 'Standalone tests: architecture %s, output %s\n' "$ARCH" "$OUT"
 # Standalone module tests: compile every Tests/<dir>/*.swift as one binary with its own @main.
 # A missing or empty test directory is a hard failure, never a silent skip.
