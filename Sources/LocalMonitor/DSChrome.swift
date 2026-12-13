@@ -757,7 +757,8 @@ struct DSTopItem: Equatable, Identifiable {
     var spoken: String { "\(name) \(number)\(unit)" }
 }
 
-/// The "Top" status line: a key and up to three consumers. Names truncate, values never do.
+/// The "Top" status line: a key and up to three consumers, as many as fit with whole names
+/// (at least one, whose name may then be cut). Values never truncate.
 /// With `showsChevron` the line ends in a chevron: the page wraps it in a button to a tab;
 /// with a `note` it ends in that note, in ink3 ("per core": what the values are of).
 /// Without items nothing is drawn.
@@ -824,28 +825,38 @@ struct DSTopLine: View, Equatable {
 
     var body: some View {
         if !items.isEmpty {
-            let shown = Array(items.prefix(Self.slots))
-            let key = DSStrings.top(count: shown.count)
-            HStack(alignment: .firstTextBaseline, spacing: Self.keyGap) {
-                DSType.text(key, .tileLabel, .ink3, in: palette)
-                    .dsSingleLine()
-                DSTopLineFlow(gap: Self.slotGap) {
-                    ForEach(Array(shown.enumerated()), id: \.offset) { _, entry in
-                        item(entry)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let note {
-                    DSType.text(note, .meta, .ink3, in: palette).dsSingleLine()
+            // Whole names read better than three cut ones: show as many of the top consumers
+            // as fit at their natural width (three, then two), else one, cut if it must be.
+            ViewThatFits(in: .horizontal) {
+                line(count: 3)
+                line(count: 2)
+                line(count: 1)
+            }
+            .dsInstrument(label: DSStrings.top(count: min(Self.slots, items.count)),
+                          value: [Self.spoken(items), note].compactMap { $0 }.joined(separator: DSStrings.listSeparator))
+        }
+    }
+
+    private func line(count: Int) -> some View {
+        let shown = Array(items.prefix(min(count, Self.slots)))
+        return HStack(alignment: .firstTextBaseline, spacing: Self.keyGap) {
+            DSType.text(DSStrings.top(count: shown.count), .tileLabel, .ink3, in: palette)
+                .dsSingleLine()
+            DSTopLineFlow(gap: Self.slotGap) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, entry in
+                    item(entry)
                 }
             }
-            .padding(.trailing, showsChevron ? Self.chevronRoom : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 14)
-            .overlay(alignment: .trailing) {
-                if showsChevron { DSChevronMark(direction: .right) }
+            if let note {
+                DSType.text(note, .meta, .ink3, in: palette).dsSingleLine()
             }
-            .dsInstrument(label: key, value: [Self.spoken(items), note].compactMap { $0 }.joined(separator: DSStrings.listSeparator))
+        }
+        .padding(.trailing, showsChevron ? Self.chevronRoom : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 14)
+        .overlay(alignment: .trailing) {
+            if showsChevron { DSChevronMark(direction: .right) }
         }
     }
 }
