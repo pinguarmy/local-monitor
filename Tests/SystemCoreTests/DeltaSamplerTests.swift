@@ -5,9 +5,9 @@ import Darwin
 import XCTest
 #endif
 
-/// `PerCoreLoadReader` and `InterfaceRateReader` run the same samplers as `SystemReader`;
-/// these check the samplers' stepping (baseline, 0.1 s rule, wraps, resets) on fixed inputs.
-final class NarrowReaderTests: XCTestCase {
+/// `SystemReader`'s CPU and network samplers: their stepping (baseline, 0.1 s rule, wraps,
+/// resets) on fixed inputs.
+final class DeltaSamplerTests: XCTestCase {
     private func requireSendable<T: Sendable>(_ value: T) {}
 
     private func ticks(_ user: UInt32, _ idle: UInt32) -> CPUTicks {
@@ -68,27 +68,15 @@ final class NarrowReaderTests: XCTestCase {
         XCTAssertNil(sampler.baseline)
     }
 
-    func testPerCoreSampleCarriesTheSamplersCounts() {
-        let sampler = CPUTickSampler(logicalCoreCount: 4, coreKinds: [.performance, .performance, .efficiency, .efficiency])
-        let rows = [CPUCoreStats(index: 0, kind: .performance, usagePercent: 40)]
-        let sample = PerCoreLoadReader.sample(timestamp: Date(timeIntervalSince1970: 0),
-                                              measurement: CPUTickSampler.Measurement(usagePercent: 12, cores: rows), sampler: sampler)
-        XCTAssertEqual(sample.usagePercent ?? -1, 12, accuracy: 0)
-        XCTAssertEqual(sample.cores ?? [], rows)
-        XCTAssertEqual(sample.performanceCoreCount, 2)
-        XCTAssertEqual(sample.efficiencyCoreCount, 2)
-        requireSendable(sample)
-    }
-
     func testInterfaceRateSamplerUsesThePerInterfaceRules() {
         let sampler = NetworkRateSampler()
         let first = [InterfaceCounters(index: 4, received: 1_000, sent: 500, name: "en0", kind: .wifi),
                      InterfaceCounters(index: 7, received: 10, sent: 10, name: "en5", kind: .ethernet)]
-        let initial = InterfaceRateReader.sample(timestamp: Date(), stats: sampler.measure(interfaces: first, uptime: 10))
-        XCTAssertNil(initial.downloadBytesPerSecond)
-        XCTAssertNil(initial.uploadBytesPerSecond)
-        XCTAssertNil(initial.intervalSeconds)
-        XCTAssertEqual(initial.interfaces?.map { $0.name } ?? [], ["en0", "en5"])
+        let initial = sampler.measure(interfaces: first, uptime: 10)
+        XCTAssertNil(initial?.downloadBytesPerSecond)
+        XCTAssertNil(initial?.uploadBytesPerSecond)
+        XCTAssertNil(initial?.intervalSeconds)
+        XCTAssertEqual(initial?.interfaces?.map { $0.name } ?? [], ["en0", "en5"])
         // Too soon: no rates, baseline kept.
         XCTAssertNil(sampler.measure(interfaces: first, uptime: 10.05)?.downloadBytesPerSecond)
         XCTAssertEqual(sampler.baseline?.uptime ?? -1, 10, accuracy: 0)
@@ -96,31 +84,28 @@ final class NarrowReaderTests: XCTestCase {
         let big: UInt64 = 5 << 32
         let second = [InterfaceCounters(index: 4, received: big, sent: 4_500, name: "en0", kind: .wifi),
                       InterfaceCounters(index: 7, received: 2_010, sent: 10, name: "en5", kind: .ethernet)]
-        let rates = InterfaceRateReader.sample(timestamp: Date(), stats: sampler.measure(interfaces: second, uptime: 12))
-        XCTAssertEqual(rates.downloadBytesPerSecond ?? -1, Double(big - 1_000 + 2_000) / 2, accuracy: 0.5)
-        XCTAssertEqual(rates.uploadBytesPerSecond ?? -1, 2_000, accuracy: 0)
-        XCTAssertEqual(rates.intervalSeconds ?? -1, 2, accuracy: 0)
-        XCTAssertEqual(rates.interfaces?.first(where: { $0.name == "en5" })?.downloadBytesPerSecond ?? -1, 1_000, accuracy: 0)
+        let rates = sampler.measure(interfaces: second, uptime: 12)
+        XCTAssertEqual(rates?.downloadBytesPerSecond ?? -1, Double(big - 1_000 + 2_000) / 2, accuracy: 0.5)
+        XCTAssertEqual(rates?.uploadBytesPerSecond ?? -1, 2_000, accuracy: 0)
+        XCTAssertEqual(rates?.intervalSeconds ?? -1, 2, accuracy: 0)
+        XCTAssertEqual(rates?.interfaces?.first(where: { $0.name == "en5" })?.downloadBytesPerSecond ?? -1, 1_000, accuracy: 0)
         // en5 stepped backwards in download (it was re-created): the total download has no
         // rate, upload still has one; never a partial sum.
         let third = [InterfaceCounters(index: 4, received: big + 4_000, sent: 4_500, name: "en0", kind: .wifi),
                      InterfaceCounters(index: 7, received: 5, sent: 2_010, name: "en5", kind: .ethernet)]
-        let reset = InterfaceRateReader.sample(timestamp: Date(), stats: sampler.measure(interfaces: third, uptime: 14))
-        XCTAssertNil(reset.downloadBytesPerSecond)
-        XCTAssertEqual(reset.uploadBytesPerSecond ?? -1, 1_000, accuracy: 0)
-        XCTAssertEqual(reset.interfaces?.first(where: { $0.name == "en0" })?.downloadBytesPerSecond ?? -1, 2_000, accuracy: 0)
+        let reset = sampler.measure(interfaces: third, uptime: 14)
+        XCTAssertNil(reset?.downloadBytesPerSecond)
+        XCTAssertEqual(reset?.uploadBytesPerSecond ?? -1, 1_000, accuracy: 0)
+        XCTAssertEqual(reset?.interfaces?.first(where: { $0.name == "en0" })?.downloadBytesPerSecond ?? -1, 2_000, accuracy: 0)
         // A failed listing: no interfaces, no rates, and the baseline is gone.
-        let failed = InterfaceRateReader.sample(timestamp: Date(), stats: sampler.measure(interfaces: nil, uptime: 16))
-        XCTAssertNil(failed.interfaces)
-        XCTAssertNil(failed.downloadBytesPerSecond)
+        XCTAssertNil(sampler.measure(interfaces: nil, uptime: 16))
         XCTAssertNil(sampler.baseline)
         // No interface up: an empty list, not a failure, and no rates.
-        let none = InterfaceRateReader.sample(timestamp: Date(), stats: sampler.measure(interfaces: [], uptime: 18))
-        XCTAssertTrue(none.interfaces?.isEmpty ?? false)
-        XCTAssertNil(none.downloadBytesPerSecond)
+        let none = sampler.measure(interfaces: [], uptime: 18)
+        XCTAssertTrue(none?.interfaces?.isEmpty ?? false)
+        XCTAssertNil(none?.downloadBytesPerSecond)
         sampler.reset()
         XCTAssertNil(sampler.baseline)
-        requireSendable(none)
     }
 
     /// The background recorder reads `SystemReadParts.background`: every counter it charts,
@@ -132,6 +117,8 @@ final class NarrowReaderTests: XCTestCase {
         XCTAssertTrue(background.contains(.cpu) && background.contains(.memory) && background.contains(.network)
                       && background.contains(.diskIO) && background.contains(.gpu))
         XCTAssertEqual(SystemReadParts.all.subtracting(background), .volumes)
+        // The parts with a baseline: every one but the GPU's own percentage and the volumes.
+        XCTAssertEqual(SystemReadParts.deltas, background.subtracting(.gpu))
         requireSendable(background)
         let every = SystemReader.backgroundDriveRefreshInterval
         XCTAssertEqual(every, 60, accuracy: 0)

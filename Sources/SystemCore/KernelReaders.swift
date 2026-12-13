@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import IOKit
 
-// The native reads behind SystemReader and SystemLoadReader that need no state beyond
+// The native reads behind SystemReader that need no state beyond
 // constants: sysctl, Mach host statistics and the CPU topology. Every decision about the
 // values lives in SystemMetrics so it can be tested without a kernel.
 
@@ -82,15 +82,6 @@ final class MemoryReader {
     static func activityCounters(_ info: vm_statistics64_data_t) -> VMActivityCounters {
         VMActivityCounters(pageIns: info.pageins, pageOuts: info.pageouts, swapIns: info.swapins, swapOuts: info.swapouts,
                            compressions: info.compressions, decompressions: info.decompressions)
-    }
-
-    /// The menu bar path: one Mach call, no sysctl. Nil when the read or a constant is unavailable.
-    func usedAndTotalBytes(host: host_t) -> (used: UInt64, total: UInt64)? {
-        guard let total = totalBytes, pageSize > 0, let info = Self.statistics(host: host) else { return nil }
-        let used = SystemMetrics.usedBytes(totalBytes: total, pageSize: pageSize, internalPages: UInt64(info.internal_page_count),
-                                           purgeablePages: UInt64(info.purgeable_count), wiredPages: UInt64(info.wire_count),
-                                           compressorPages: UInt64(info.compressor_page_count))
-        return (used, total)
     }
 
     func swapUsage() -> (total: UInt64, used: UInt64)? {

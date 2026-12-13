@@ -8,8 +8,8 @@ import SystemCore
 /// popover thinks. The menu bar reads run only for a metric that needs them. Nil means no
 /// timer. The rules that take a page are the standard panel's: `SamplingDemand.page(_:)`.
 enum SamplingPolicy {
-    /// The system reader feeds the System and Memory tabs: every 2 s while one of them is
-    /// visible, 5 s in Low Power Mode. Otherwise: no timer.
+    /// The panel's system reads (through the recorder) feed the System and Memory tabs: every
+    /// 2 s while one of them is visible, 5 s in Low Power Mode. Otherwise none.
     static func systemInterval(panelVisible: Bool, page: MonitorPage, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
         systemInterval(panelVisible: panelVisible, demand: .page(page), isSleeping: isSleeping, lowPower: lowPower)
     }
@@ -213,9 +213,10 @@ enum SamplingPolicy {
         }
     }
 
-    /// Background sampling for the menu bar item: only for a metric that shows a live reading,
-    /// every 3 s (6 s in Low Power Mode), paused while the Mac sleeps, the display sleeps or
-    /// the screen is locked. Battery and icon-only modes run no background sampling at all.
+    /// The menu bar item's cadence when it alone makes the recorder read (`recorderPlan`): only
+    /// for a metric that shows a live reading, every 3 s (6 s in Low Power Mode), paused while
+    /// the Mac sleeps, the display sleeps or the screen is locked. Battery and icon-only modes
+    /// read nothing.
     static func menuBarInterval(metric: MenuBarMetric, isSleeping: Bool, lowPower: Bool) -> TimeInterval? {
         guard metric.needsLoadSampling, !isSleeping else { return nil }
         return lowPower ? 6 : 3

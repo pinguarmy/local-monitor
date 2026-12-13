@@ -5,15 +5,13 @@ import SystemCore
 
 // Status item rules that keep the menu bar quiet: a title whose width does not depend on the
 // number of digits, the "what changed" rule that lets an update skip the button, the cached
-// images, and the reading a load sample is reduced to before it may wake the main thread.
+// images, and the reading a sample is reduced to before it may wake the main thread.
 
-private func load(cpu: Double?, memoryPercent: Double? = 50) -> SystemLoadSample {
-    SystemLoadSample(timestamp: Date(), cpuUsagePercent: cpu,
-                     memoryUsedBytes: memoryPercent.map { UInt64(($0 * 10).rounded()) },
-                     memoryTotalBytes: memoryPercent == nil ? nil : 1000)
+private func load(cpu: Double?, memoryPercent: Double? = 50) -> MenuBarValues {
+    MenuBarValues(cpu: cpu, memory: memoryPercent)
 }
 
-/// The reading the sampler would deliver for a load sample (what the status item is given).
+/// The reading the recorder would deliver for a sample (what the status item is given).
 private func reading(cpu: Double?, memoryPercent: Double? = 50) -> MenuBarReading {
     MenuBarReading(cpuPercent: StatusItemPresentation.wholePercentValue(cpu),
                    memoryPercent: StatusItemPresentation.wholePercentValue(memoryPercent))
@@ -75,15 +73,15 @@ func runStatusItemUpdateChecks(_ check: (Bool, String) -> Void) {
 
     // The reading a sample is reduced to: only a change of it needs the main thread.
     var builder = MenuBarReadingBuilder()
-    check(builder.reading(metric: .cpu, load: load(cpu: 23.4)) == MenuBarReading(cpuPercent: 23), "cpu reading")
-    check(builder.reading(metric: .cpu, load: load(cpu: nil)) == MenuBarReading(), "cpu before the first delta")
-    check(builder.reading(metric: .memory, load: load(cpu: nil, memoryPercent: 60.4)) == MenuBarReading(memoryPercent: 60),
+    check(builder.reading(metric: .cpu, load(cpu: 23.4)) == MenuBarReading(cpuPercent: 23), "cpu reading")
+    check(builder.reading(metric: .cpu, load(cpu: nil)) == MenuBarReading(), "cpu before the first delta")
+    check(builder.reading(metric: .memory, load(cpu: nil, memoryPercent: 60.4)) == MenuBarReading(memoryPercent: 60),
           "memory reading")
-    check(builder.reading(metric: .memory, load: load(cpu: 5, memoryPercent: nil)) == MenuBarReading(), "memory not read")
-    check(builder.reading(metric: .cpu, load: load(cpu: 23.4)) == builder.reading(metric: .cpu, load: load(cpu: 22.6)),
+    check(builder.reading(metric: .memory, load(cpu: 5, memoryPercent: nil)) == MenuBarReading(), "memory not read")
+    check(builder.reading(metric: .cpu, load(cpu: 23.4)) == builder.reading(metric: .cpu, load(cpu: 22.6)),
           "samples with the same whole percent give equal readings")
-    check(builder.reading(metric: .battery, load: load(cpu: 23)) == MenuBarReading()
-            && builder.reading(metric: .iconOnly, load: load(cpu: 23)) == MenuBarReading(),
+    check(builder.reading(metric: .battery, load(cpu: 23)) == MenuBarReading()
+            && builder.reading(metric: .iconOnly, load(cpu: 23)) == MenuBarReading(),
           "battery and icon only show no load number")
     // Title, tooltip and accessibility value depend on the sample only through that number.
     for metric in [MenuBarMetric.cpu, .memory] {

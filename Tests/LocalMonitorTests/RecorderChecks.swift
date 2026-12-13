@@ -2,10 +2,11 @@ import Foundation
 import AppKit
 import Combine
 import SystemCore
+import BatteryCore
 
-// The background recorder: the in-memory tiers (downsampling, rollover, gap rules, windows,
-// footprint), the chart ranges, the recorder's cadence and what it reads while the panel is
-// closed (fake readers), the menu bar's share of its samples, and the model with it on.
+// The system sampler: the in-memory tiers (downsampling, rollover, gap rules, windows,
+// footprint), the chart ranges, the recorder's plan and what it reads for the history, the menu
+// bar and the open panel (fake readers), the menu bar's share of its samples, and the model.
 
 @MainActor
 func runRecorderChecks(_ check: (Bool, String) -> Void) {
@@ -17,8 +18,10 @@ func runRecorderChecks(_ check: (Bool, String) -> Void) {
     runRecorderPolicyChecks(check)
     runMenuBarFeedChecks(check)
     runRecorderEngineChecks(check)
-    runFedLoadSamplerChecks(check)
+    runRecorderPartsChecks(check)
     runFedQuietChecks(check)
+    runMenuBarEarlyReadChecks(check)
+    runMenuBarModelChecks(check)
     runRecordedModelChecks(check)
     runRecorderSettingsChecks(check)
     L10n.language = .english
@@ -88,22 +91,20 @@ private func runBucketTierChecks(_ check: (Bool, String) -> Void) {
 @MainActor
 private func runRecordedHistoryChecks(_ check: (Bool, String) -> Void) {
     // Gap markers before a session.
-    check(RecordedHistory.gapMarkerCount(pause: 120, interval: 2, capacity: 300, padsPause: true) == 59,
+    check(RecordedHistory.gapMarkerCount(pause: 120, interval: 2, capacity: 300) == 59,
           "a 2-minute pause at 2 s leaves the 59 samples it would have held")
-    check(RecordedHistory.gapMarkerCount(pause: 3, interval: 2, capacity: 300, padsPause: true) == 1
-            && RecordedHistory.gapMarkerCount(pause: -5, interval: 2, capacity: 300, padsPause: true) == 1,
+    check(RecordedHistory.gapMarkerCount(pause: 3, interval: 2, capacity: 300) == 1
+            && RecordedHistory.gapMarkerCount(pause: -5, interval: 2, capacity: 300) == 1,
           "at least one gap marker, also for a clock set back")
-    check(RecordedHistory.gapMarkerCount(pause: 86_400, interval: 2, capacity: 300, padsPause: true) == 300,
+    check(RecordedHistory.gapMarkerCount(pause: 86_400, interval: 2, capacity: 300) == 300,
           "at most the fine tier's capacity")
-    check(RecordedHistory.gapMarkerCount(pause: 600, interval: 2, capacity: 300, padsPause: false) == 1
-            && RecordedHistory.gapMarkerCount(pause: .nan, interval: 2, capacity: 300, padsPause: true) == 1,
-          "one marker when the pause is not padded (the panel's own sessions) or unknown")
+    check(RecordedHistory.gapMarkerCount(pause: .nan, interval: 2, capacity: 300) == 1, "one marker for an unknown pause")
 
     var history = RecordedHistory()
-    history.append(point(0, cpu: 1), startsSession: true, interval: 2, padsPause: true)
+    history.append(point(0, cpu: 1), startsSession: true, interval: 2)
     check(history.fine.count == 1, "the first sample ever has nothing to separate")
     for index in 1...10 { history.append(point(Double(index) * 2, cpu: 10), startsSession: false) }
-    history.append(point(140, cpu: 20), startsSession: true, interval: 2, padsPause: true)
+    history.append(point(140, cpu: 20), startsSession: true, interval: 2)
     let entries = history.fine.suffix(300)
     let markers = entries.filter { $0.isGap }
     let markerTimes = markers.map { $0.time.timeIntervalSinceReferenceDate }
@@ -116,10 +117,20 @@ private func runRecordedHistoryChecks(_ check: (Bool, String) -> Void) {
           "the coarse tiers get no markers: the paused buckets are empty")
     check(hour.cpuUsagePercent.timestamps.allSatisfy { $0.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10) == 0 },
           "hour buckets start on 10-second boundaries")
-    var unpadded = RecordedHistory()
-    unpadded.append(point(0, cpu: 1), startsSession: true)
-    unpadded.append(point(600, cpu: 1), startsSession: true)
-    check(unpadded.fine.count == 3 && unpadded.fine.suffix(3)[1].isGap, "without padding a session gap is one marker, as before")
+
+    // The battery's power is one more trace, in every tier, signed, never zero for missing.
+    var power = RecordedHistory()
+    for index in 0..<6 {
+        let watts: Double? = index == 2 ? nil : (index < 3 ? -4.5 : 18.5)
+        let sample = RecordedPoint(time: Date(timeIntervalSinceReferenceDate: Double(index) * 2), cpu: 5, batteryPower: watts)
+        power.append(sample, startsSession: false)
+    }
+    check(power.window(.twoMinutes, interval: 2).batteryPower.values.suffix(6) == [-4.5, -4.5, nil, 18.5, 18.5, 18.5],
+          "the battery trace keeps its sign and its gap")
+    check(power.window(.oneHour, interval: 2).batteryPower.values.suffix(2) == [7, 18.5],
+          "a bucket averages the measured watts only")
+    check(RecordedPoint(time: Date(), batteryPower: .nan).isGap && !RecordedPoint(time: Date(), batteryPower: 0).isGap,
+          "no battery reading is a gap; zero watts is a reading")
 
     // Windows at the sampling interval.
     var long = RecordedHistory()
@@ -147,7 +158,7 @@ private func runRecordedHistoryChecks(_ check: (Bool, String) -> Void) {
     check(seeded.window(.twoMinutes, interval: 2).cpuUsagePercent.values == [5, nil, 7], "a seeded history keeps samples and gaps")
 
     // Footprint: fixed by the capacities, far under a megabyte even with many cores.
-    check(MemoryLayout<BucketTier.BucketMeans>.stride == 28, "a closed bucket is seven 32-bit means")
+    check(MemoryLayout<BucketTier.BucketMeans>.stride == 32, "a closed bucket is eight 32-bit means")
     let eightCores = RecordedHistory.footprintBytes(coreCount: 8)
     let manyCores = RecordedHistory.footprintBytes(coreCount: 64)
     check(eightCores < 100 * 1024 && manyCores < 256 * 1024,
@@ -232,24 +243,41 @@ private func runChartRangeChecks(_ check: (Bool, String) -> Void) {
 // MARK: - Policy
 
 private func runRecorderPolicyChecks(_ check: (Bool, String) -> Void) {
-    check(SamplingPolicy.recorderInterval(enabled: false, isSuspended: false, lowPower: false) == nil,
-          "off: no recorder at all (everything as before)")
-    check(SamplingPolicy.recorderInterval(enabled: true, isSuspended: true, lowPower: false) == nil,
-          "asleep, display asleep or locked: the recorder pauses")
-    check(SamplingPolicy.recorderInterval(enabled: true, isSuspended: false, lowPower: false) == 2
-            && SamplingPolicy.recorderInterval(enabled: true, isSuspended: false, lowPower: true) == 5,
-          "every 2 s, 5 s in Low Power Mode")
+    func plan(enabled: Bool = false, suspended: Bool = false, open: Bool = false, sampling: Bool = false,
+              menuBar: MenuBarMetric = .battery, battery: Bool = true, lowPower: Bool = false) -> RecorderPlan {
+        SamplingPolicy.recorderPlan(enabled: enabled, suspended: suspended, panelOpen: open, panelSampling: sampling,
+                                    menuBar: menuBar, hasBattery: battery, lowPower: lowPower)
+    }
+    check(plan() == .stopped && plan(menuBar: .iconOnly) == .stopped,
+          "off, the panel closed, a battery or icon-only menu bar: nothing reads")
+    check(plan(enabled: true, suspended: true, open: true, menuBar: .cpu) == .stopped,
+          "asleep, display asleep or locked: nothing reads")
+    let recording = plan(enabled: true)
+    check(recording.interval == 2 && plan(enabled: true, lowPower: true).interval == 5 && recording.parts == .background
+            && recording.records && recording.battery && !recording.panelOpen,
+          "recording: every 2 s (5 s in Low Power Mode), counters and statistics and the battery's power")
+    check(!plan(enabled: true, battery: false).battery, "no battery read on a Mac without one")
+    let open = plan(open: true)
+    check(open.interval == 2 && open.records && open.parts == .background && open.panelOpen && !open.panelSampling,
+          "the recorder off, the panel open: the history is kept while it is open")
+    check(plan(open: true, sampling: true).panelSampling && !plan(sampling: true).panelSampling,
+          "only an open panel samples")
+    let menu = plan(menuBar: .cpu)
+    check(menu.interval == 3 && plan(menuBar: .cpu, lowPower: true).interval == 6 && menu.parts == [.cpu, .memory]
+            && !menu.records && !menu.battery,
+          "the menu bar alone: what the style shows at its cadence, nothing recorded")
+    check(plan(menuBar: .cores).parts == .cpu && plan(menuBar: .network).parts == .network
+            && plan(menuBar: .cpuMemory).parts == [.cpu, .memory] && plan(menuBar: .cpuGraph).parts == [.cpu, .memory],
+          "each style reads only what it draws")
+    check(MenuBarMetric.allCases.allSatisfy { $0.parts.isSubset(of: .background) }, "a menu bar style never reads volumes")
     check(SamplingPolicy.recorderLeeway(interval: 2, panelSampling: false) == 1
             && abs(SamplingPolicy.recorderLeeway(interval: 2, panelSampling: true) - 0.4) < 1e-9,
           "a generous leeway while nothing is shown, the usual one while the panel samples")
-    check(SamplingPolicy.recorderParts(panelSampling: false) == .background
-            && !SamplingPolicy.recorderParts(panelSampling: false).contains(.volumes)
-            && SamplingPolicy.recorderParts(panelSampling: true) == .all,
-          "counters and statistics only while hidden, everything the tab shows while it samples")
     check(SamplingPolicy.menuBarTickDivisor(recorderInterval: 2, lowPower: false) == 2
             && SamplingPolicy.menuBarTickDivisor(recorderInterval: 5, lowPower: true) == 1
+            && SamplingPolicy.menuBarTickDivisor(recorderInterval: 3, lowPower: false) == 1
             && SamplingPolicy.menuBarTickDivisor(recorderInterval: 0, lowPower: false) == 1,
-          "the menu bar takes every other tick (4 s), every tick at 5 s")
+          "the menu bar takes every other tick (4 s), every tick at 5 s and at its own cadence")
 }
 
 // MARK: - Menu bar feed
@@ -278,6 +306,9 @@ private func runMenuBarFeedChecks(_ check: (Bool, String) -> Void) {
           "an extra read (panel open, ⌘R) counts in the average but is never delivered by itself")
     check(!take(30, .tick) && !take(30, .tick), "a reading that draws the same is not delivered")
     check(take(50, .tick, divisor: 1) && cpu == [nil, 19, 2, 15, 30, 50], "every tick at a divisor of 1")
+    check(!take(90, .early) && take(30, .tick, divisor: 1) && cpu.last == 60,
+          "after the first tick an early read (the panel's) is only averaged in: its window holds the app's own burst")
+    check(take(nil, .first) && take(25, .early), "a new session warms up again")
     var late = MenuBarFeed(metric: .cpu, generation: 2)
     check(late.consume(makeSystemSnapshot(at: 0, usage: 7), read: .tick, divisor: 2)?.cpuPercent == 7,
           "a feed's very first read is delivered whatever it is")
@@ -304,7 +335,7 @@ private func runMenuBarFeedChecks(_ check: (Bool, String) -> Void) {
 @MainActor
 private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
     let parts = Locked<[SystemReadParts]>([])
-    let resets = Locked(0)
+    let resets = Locked<[SystemReadParts]>([])
     let panelTicks = Locked(0)
     let delivered = Locked<[Int?]>([])
     let readOnMainThread = Locked(false)
@@ -313,13 +344,13 @@ private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
         if Thread.isMainThread { readOnMainThread.update { $0 = true } }
         parts.update { $0.append(requested) }
         return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 5)
-    }, resetBaselines: { resets.update { $0 += 1 } })
+    }, resetBaselines: { reset in resets.update { $0.append(reset) } }, readBattery: { -4.5 })
     recorder.setPanelTick { panelTicks.update { $0 += 1 } }
     recorder.setMenuBarFeed(metric: .cpu, generation: 7) { reading, generation in
         if generation == 7 { delivered.update { $0.append(reading.cpuPercent) } }
     }
     let interval: TimeInterval = 0.3
-    recorder.apply(RecorderPlan(interval: interval))
+    recorder.apply(RecorderPlan(interval: interval, battery: true))
     check(pumpMainRunLoop(timeout: 3) { parts.get().count >= 4 }, "the recorder reads on its own: first, early and regular reads")
 
     // Paused (sleep, locked screen): no read, and the next session starts after a gap.
@@ -327,75 +358,98 @@ private func runRecorderEngineChecks(_ check: (Bool, String) -> Void) {
     pumpMainRunLoop(timeout: 0.1) { false }
     let atStop = parts.get().count
     check(parts.get().allSatisfy { $0 == .background }, "while hidden it reads counters and statistics only")
-    check(resets.get() == 1 && recorder.hiddenReadCount == atStop && recorder.panelReadCount == 0,
+    check(resets.get() == [.all] && recorder.hiddenReadCount == atStop && recorder.panelReadCount == 0,
           "one session, one baseline reset; every read counted as hidden")
     check(delivered.get().first == 5, "the menu bar gets the session's first read at once")
-    check(recorder.currentHistory().fine.count == atStop && !recorder.currentHistory().fine.suffix(1)[0].isGap,
-          "every read is recorded")
+    let recorded = recorder.currentHistory().fine
+    check(recorded.count == atStop && !recorded.suffix(1)[0].isGap && recorded.suffix(1)[0].batteryPower == -4.5,
+          "every read is recorded, with the battery's power")
+    check(recorder.menuReadCount == atStop && recorder.meanMenuReadMilliseconds != nil, "each read fed the menu bar, timed")
+    check(recorder.latestSnapshot == nil, "a stopped recorder keeps no latest read")
     check(!readOnMainThread.get(), "the recorder never reads on the main thread")
     pumpMainRunLoop(timeout: 0.7) { false }
     check(parts.get().count == atStop, "nothing is read while the recorder is paused")
-    recorder.apply(RecorderPlan(interval: interval))
+    recorder.apply(RecorderPlan(interval: interval, battery: true))
     check(pumpMainRunLoop(timeout: 2) { parts.get().count > atStop }, "it resumes")
     // The read is counted before it is recorded: wait for the history.
-    check(pumpMainRunLoop(timeout: 2) { recorder.currentHistory().fine.suffix(300).contains { $0.isGap } } && resets.get() == 2,
-          "a resumed session resets the baselines and leaves a gap")
+    check(pumpMainRunLoop(timeout: 2) { recorder.currentHistory().fine.suffix(300).contains { $0.isGap } }
+            && resets.get().count == 2, "a resumed session resets the baselines and leaves a gap")
 
     // While the panel samples, a tick is the panel's: the recorder reads nothing itself.
-    recorder.apply(RecorderPlan(interval: interval, panelSampling: true))
+    recorder.apply(RecorderPlan(interval: interval, battery: true, panelSampling: true, panelOpen: true))
     pumpMainRunLoop(timeout: 0.1) { false }
     let hiddenBefore = recorder.hiddenReadCount
     check(pumpMainRunLoop(timeout: 2) { panelTicks.get() >= 2 }, "ticks go to the panel while it samples")
     check(recorder.hiddenReadCount == hiddenBefore, "no hidden read while the panel samples")
     let panelRead = queue.sync { recorder.readForPanel(.tick) }
-    check(parts.get().last == .all && panelRead.history?.fine.count == recorder.currentHistory().fine.count
-            && recorder.panelReadCount == 1, "the panel's read takes everything and is recorded with the rest")
+    check(parts.get().last == .all && panelRead?.history?.fine.count == recorder.currentHistory().fine.count
+            && recorder.panelReadCount == 1 && panelRead?.reset == false,
+          "the panel's read takes everything, keeps the baselines and is recorded with the rest")
     check(recorder.lastReadUptime.map { ProcessInfo.processInfo.systemUptime - $0 < 1 } == true, "the latest read's time is known")
 
-    // Stopped: a panel read still queued is not recorded.
-    let taken = recorder.stopAndTakeHistory()
+    // Stopped: a panel read still queued reads nothing.
+    recorder.apply(.stopped)
+    let readsAtStop = queue.sync { parts.get().count }
     let late = queue.sync { recorder.readForPanel(.extra) }
-    check(late.history == nil && recorder.currentHistory().fine.count == taken.fine.count, "a read after the stop is not recorded")
+    check(late == nil && parts.get().count == readsAtStop, "a panel read after the stop reads nothing")
     let ticksAtStop = panelTicks.get()
     pumpMainRunLoop(timeout: 0.7) { false }
     check(panelTicks.get() == ticksAtStop, "the timer stops with the recorder")
-
-    // A history recorded elsewhere is taken over.
-    var elsewhere = RecordedHistory()
-    elsewhere.append(point(1, cpu: 3), startsSession: false)
-    recorder.adopt(elsewhere)
-    check(queue.sync { recorder.currentHistory().fine.count } == 1, "adopt replaces the history before the recorder restarts")
 }
 
+/// What the recorder reads, for whom: for the menu bar alone only the style's parts, nothing
+/// recorded; parts the previous read left out (the panel opened with the recorder off) are read
+/// at once, and only their baselines start over; the open panel gets each read; closed again,
+/// back to the menu bar's parts.
 @MainActor
-private func runFedLoadSamplerChecks(_ check: (Bool, String) -> Void) {
-    let ownReads = Locked(0)
-    let sampler = LoadSampler(read: {
-        ownReads.update { $0 += 1 }
-        return SystemLoadSample(timestamp: Date(), cpuUsagePercent: 1, memoryUsedBytes: 1, memoryTotalBytes: 2)
+private func runRecorderPartsChecks(_ check: (Bool, String) -> Void) {
+    let parts = Locked<[SystemReadParts]>([])
+    let resets = Locked<[SystemReadParts]>([])
+    let samples = Locked<[Bool]>([])
+    let batteryReads = Locked(0)
+    let queue = DispatchQueue(label: "local.monitor.tests.recorder-parts", qos: .utility)
+    let recorder = SystemRecorder(queue: queue, read: { requested in
+        parts.update { $0.append(requested) }
+        return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 9)
+    }, resetBaselines: { reset in resets.update { $0.append(reset) } }, readBattery: {
+        batteryReads.update { $0 += 1 }
+        return 12
     })
-    let queue = DispatchQueue(label: "local.monitor.tests.fed", qos: .utility)
-    let recorder = SystemRecorder(queue: queue, read: { _ in makeSystemSnapshot(at: 0, usage: 42) }, resetBaselines: {})
-    sampler.setRecorder(recorder)
-    sampler.update(metric: .cpu)
-    check(!sampler.isRunning && sampler.isFed && sampler.interval == nil, "fed by the recorder: no timer of its own")
-    recorder.apply(RecorderPlan(interval: 0.3))
-    check(pumpMainRunLoop(timeout: 3) { sampler.reading?.cpuPercent == 42 }, "the menu bar shows the recorder's sample")
-    check(ownReads.get() == 0 && sampler.readCount == 0, "the menu bar does not read again")
-    sampler.setSleeping(true)
-    check(!sampler.isFed && !sampler.isRunning, "asleep: neither fed nor reading")
-    sampler.setSleeping(false)
-    sampler.setRecorder(nil)
-    check(sampler.isRunning && !sampler.isFed, "without the recorder it reads on its own again")
-    check(pumpMainRunLoop(timeout: 2) { ownReads.get() >= 1 }, "its own reads resume")
-    sampler.stop()
+    recorder.setPanelSample { _, history in samples.update { $0.append(history != nil) } }
+    let menu = RecorderPlan(interval: 0.3, parts: [.cpu, .memory], records: false)
+    recorder.apply(menu)
+    check(pumpMainRunLoop(timeout: 3) { parts.get().count >= 3 }, "the menu bar alone: first, early and regular reads")
+    check(parts.get().allSatisfy { $0 == [.cpu, .memory] } && batteryReads.get() == 0, "only the style's parts, no battery")
+    check(recorder.currentHistory().isEmpty && recorder.latestSnapshot != nil, "nothing recorded; the latest read is kept")
+    check(samples.get().isEmpty, "a closed panel gets nothing")
+
+    // The panel opens with the recorder off: what the history needs is read at once.
+    let before = queue.sync { parts.get().count }
+    let resetsBefore = resets.get().count
+    recorder.apply(RecorderPlan(interval: 0.3, battery: true, panelOpen: true))
+    check(pumpMainRunLoop(timeout: 1) { parts.get().count > before }, "the parts it lacked are read at once")
+    check(Array(resets.get().suffix(from: resetsBefore)) == [SystemReadParts.background.subtracting([.cpu, .memory])],
+          "only the baselines of the parts the previous read left out start over")
+    check(pumpMainRunLoop(timeout: 2) { samples.get().count >= 2 } && samples.get().allSatisfy { $0 },
+          "the open panel gets each read with the history")
+    check(recorder.currentHistory().fine.suffix(1).first?.batteryPower == 12 && batteryReads.get() >= 2,
+          "recorded, with the battery's power")
+
+    // Closed again with the recorder off: the menu bar's parts, nothing recorded or delivered.
+    recorder.apply(menu)
+    let atClose = queue.sync { parts.get().count }
+    let recordedAtClose = recorder.currentHistory().fine.count
+    let samplesAtClose = samples.get().count
+    check(pumpMainRunLoop(timeout: 2) { parts.get().count > atClose + 1 }, "the menu bar's reads go on")
+    check(parts.get().suffix(from: atClose).allSatisfy { $0 == [.cpu, .memory] }
+            && recorder.currentHistory().fine.count == recordedAtClose && samples.get().count == samplesAtClose,
+          "hidden time with the recorder off is not recorded, and a closed panel gets nothing")
     recorder.apply(.stopped)
 }
 
-/// A number style whose number stays the same costs the main thread nothing while the recorder
-/// feeds it: every tick is read and recorded, but only a reading that draws something new
-/// reaches the main actor and the status item. Memory is the style this matters for: it is
-/// fed from the same samples as CPU, whose value moves on almost every tick.
+/// A number style whose number stays the same costs the main thread nothing: every tick is read
+/// and recorded, but only a reading that draws something new is delivered. Memory is the style
+/// this matters for: it is fed from the same samples as CPU, whose value moves on almost every tick.
 @MainActor
 private func runFedQuietChecks(_ check: (Bool, String) -> Void) {
     for metric in [MenuBarMetric.memory, .cpu] {
@@ -405,33 +459,109 @@ private func runFedQuietChecks(_ check: (Bool, String) -> Void) {
             let count: Int = reads.update { $0 += 1; return $0 }
             // CPU moves by 7 points a read; memory stays at 6 of 8 bytes (75 %).
             return makeSystemSnapshot(at: Double(count), usage: Double(count * 7 % 90), memoryUsed: 6)
-        }, resetBaselines: {})
-        let sampler = LoadSampler()
-        sampler.setRecorder(recorder)
-        sampler.update(metric: metric)
-        let published = Locked(0)
-        let observer: AnyCancellable = sampler.$reading.dropFirst().sink { _ in published.update { $0 += 1 } }
-        // A 2 s cadence: the menu bar takes every other tick. The first read of the session is
-        // the recorder's own; the ticks are driven here, so the check does not wait for them.
-        recorder.apply(RecorderPlan(interval: 2))
-        let started: Bool = pumpMainRunLoop(timeout: 3) { published.get() == 1 }
+        }, resetBaselines: { _ in })
+        let published = Locked<[MenuBarReading]>([])
+        recorder.setMenuBarFeed(metric: metric, generation: 1) { reading, _ in published.update { $0.append(reading) } }
+        // A 2 s cadence with the panel sampling: its ticks are driven here, so the check does not
+        // wait for them; the menu bar takes every other one.
+        recorder.apply(RecorderPlan(interval: 2, panelSampling: true, panelOpen: true))
         for _ in 0..<12 { _ = queue.sync { recorder.readForPanel(.tick) } }
-        pumpMainRunLoop(timeout: 0.3) { false }
         recorder.apply(.stopped)
-        observer.cancel()
-        sampler.stop()
+        queue.sync {}
         let tag = metric.rawValue
-        check(started && reads.get() >= 13 && sampler.readCount == 0, "the recorder read every tick for the menu bar (\(tag))")
+        check(reads.get() == 12, "the recorder read every tick for the menu bar (\(tag))")
         if metric == .memory {
-            check(published.get() == 1 && sampler.reading?.memoryPercent == 75,
-                  "memory: an unchanged number reaches the main thread once, however much the CPU moves")
+            check(published.get().count == 1 && published.get().first?.memoryPercent == 75,
+                  "memory: an unchanged number is delivered once, however much the CPU moves")
         } else {
-            check(published.get() >= 6, "cpu: a moving number is delivered again and again (the check above can fail)")
+            check(published.get().count >= 6, "cpu: a moving number is delivered again and again (the check above can fail)")
         }
     }
 }
 
-// MARK: - Model with the recorder on
+/// The menu bar's early reads after a session starts: the number measured over the app's own
+/// launch is replaced before the first regular tick.
+@MainActor
+private func runMenuBarEarlyReadChecks(_ check: (Bool, String) -> Void) {
+    let returned = Locked<[TimeInterval]>([])
+    let delivered = Locked<[Int?]>([])
+    let queue = DispatchQueue(label: "local.monitor.tests.early", qos: .utility)
+    let recorder = SystemRecorder(queue: queue, read: { _ in
+        let count = returned.update { times -> Int in
+            times.append(ProcessInfo.processInfo.systemUptime)
+            return times.count
+        }
+        // No percentage on the first read, the launch burst in the warm-up window, then the real load.
+        let usage: Double? = count == 1 ? nil : (count == 2 ? 19 : 2)
+        return makeSystemSnapshot(at: Double(count), usage: usage)
+    }, resetBaselines: { _ in })
+    recorder.setMenuBarFeed(metric: .cpu, generation: 1) { reading, _ in delivered.update { $0.append(reading.cpuPercent) } }
+    let plan = SamplingPolicy.recorderPlan(enabled: false, suspended: false, panelOpen: false, panelSampling: false,
+                                           menuBar: .cpu, hasBattery: false, lowPower: false)
+    let started = ProcessInfo.processInfo.systemUptime
+    recorder.apply(plan)
+    check(pumpMainRunLoop { delivered.get().count >= 3 }, "the first read and both early reads are delivered")
+    let times = returned.get()
+    // Scheduled on the recorder's queue from the first read; 5 ms for the clock read in between.
+    if times.count >= 3, let interval = plan.interval {
+        check(times[1] - times[0] >= SamplingPolicy.minimumDeltaWindow - 0.005, "the warm-up read comes a quarter second after the first")
+        check(times[2] - times[0] >= SamplingPolicy.settledReadDelay - 0.005, "a second early read is scheduled after a reset")
+        check(times[2] - started < interval, "and precedes the first regular tick")
+    } else {
+        check(false, "three reads were recorded")
+    }
+    check(Array(delivered.get().prefix(3)) == [nil, 19, 2], "placeholder, the launch-window value, then the settled value")
+    recorder.apply(.stopped)
+}
+
+/// The model's menu bar: with the recorder off and the panel closed the recorder reads only what
+/// the style shows and records nothing; battery and icon only read nothing; a new style shows the
+/// latest read at once; nothing reads while the Mac sleeps or after the app quits.
+@MainActor
+private func runMenuBarModelChecks(_ check: (Bool, String) -> Void) {
+    let parts = Locked<[SystemReadParts]>([])
+    let monitor = MonitorModel(processRead: { emptyProcesses() }, usesDeviceMonitor: false, systemReadParts: { requested in
+        parts.update { $0.append(requested) }
+        return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 42, memoryUsed: 6)
+    })
+    monitor.setMenuBarMetric(.battery)
+    pumpMainRunLoop(timeout: 0.4) { false }
+    check(parts.get().isEmpty && monitor.menuBar.reading == nil, "battery: nothing is read")
+    monitor.setMenuBarMetric(.cpu)
+    check(pumpMainRunLoop(timeout: 3) { monitor.menuBar.reading?.cpuPercent == 42 }, "cpu: the menu bar shows the recorder's read")
+    check(parts.get().allSatisfy { $0 == [.cpu, .memory] } && monitor.recorder.currentHistory().isEmpty,
+          "the recorder off and the panel closed: CPU and memory only, nothing recorded")
+    monitor.setMenuBarMetric(.memory)
+    check(monitor.menuBar.reading == nil, "a new style drops the old style's reading")
+    check(pumpMainRunLoop(timeout: 1) { monitor.menuBar.reading?.memoryPercent == 75 }, "and shows the latest read at once")
+    let loadReads = parts.get().count
+    monitor.setMenuBarMetric(.network)
+    check(pumpMainRunLoop(timeout: 2) { parts.get().count > loadReads } && parts.get().last == .network,
+          "network reads the interface counters only, at once")
+    monitor.setMenuBarMetric(.cores)
+    check(pumpMainRunLoop(timeout: 2) { parts.get().last == .cpu }, "core bars read the CPU ticks only")
+    monitor.setRecorderSuspended(true)
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let asleep = parts.get().count
+    pumpMainRunLoop(timeout: 0.5) { false }
+    check(parts.get().count == asleep, "nothing reads while the Mac sleeps")
+    monitor.setRecorderSuspended(false)
+    check(pumpMainRunLoop(timeout: 2) { parts.get().count > asleep }, "the reads resume on wake")
+    monitor.setMenuBarMetric(.iconOnly)
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let iconOnly = parts.get().count
+    pumpMainRunLoop(timeout: 0.5) { false }
+    check(parts.get().count == iconOnly && monitor.menuBar.reading == nil, "icon only stops the reads and clears the value")
+    monitor.setMenuBarMetric(.cpu)
+    monitor.stopRecorder()
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let quit = parts.get().count
+    monitor.setMenuBarMetric(.memory)
+    pumpMainRunLoop(timeout: 0.5) { false }
+    check(parts.get().count == quit, "nothing reads again after the app quits")
+}
+
+// MARK: - Model
 
 @MainActor
 private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
@@ -450,13 +580,17 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
     }, extraSources: sources, usesDeviceMonitor: false, systemReadParts: { requested in
         parts.update { $0.append(requested) }
         return makeSystemSnapshot(at: Date().timeIntervalSince1970, usage: 12)
-    })
-    check(!monitor.recorderEnabled && parts.get().isEmpty, "the model's recorder is off until it is turned on")
+    }, batteryPowerRead: { -4.5 })
+    let battery = BatteryModel(read: { BatterySnapshot(isPresent: true, percentage: 50, powerSource: "Battery Power") })
+    monitor.battery = battery
+    check(!monitor.recorderEnabled && parts.get().isEmpty, "nothing reads until something needs it")
     monitor.setRecording(true)
     check(pumpMainRunLoop(timeout: 3) { parts.get().count >= 3 }, "on: it records with the panel closed")
     check(parts.get().allSatisfy { $0 == .background } && processReads.get() == 0 && calls.get().isEmpty,
           "hidden: no process sweep, no host, Wi-Fi, temperature or accessory read")
     check(monitor.systemReadCount == 0 && !monitor.isSampling, "the panel takes no read of its own while closed")
+    check(pumpMainRunLoop(timeout: 1) { monitor.recorder.currentHistory().fine.suffix(1).first?.batteryPower == -4.5 },
+          "the battery's power is recorded with every read")
 
     // Opening the panel shows what was recorded at once, then reads everything.
     let recorded = monitor.recorder.currentHistory().fine.count
@@ -468,11 +602,18 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
     let entries = monitor.systemStore.recorded.fine.suffix(300)
     check(!entries.contains { $0.isGap } && monitor.systemStore.history.cpuUsagePercent.last?.value == 12,
           "no gap and no first sample without a value when the panel opens")
-    check(monitor.liveInterval == SamplingPolicy.recorderInterval(enabled: true, isSuspended: false,
-                                                                  lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled),
-          "the header's live interval is the recorder's")
+    check(monitor.liveInterval == SamplingPolicy.systemSampleInterval, "the header's live interval is the recorder's")
 
-    // Closed again: the recorder carries on with its light reads, nothing else.
+    // The Power tab: the recorder's own reads give the strip its CPU and memory and the battery
+    // chart its history.
+    monitor.select(.power)
+    check(monitor.tabValues.values.cpuPercent == 12 && monitor.tabValues.values.memoryPercent == 50,
+          "the strip keeps the recorder's latest CPU and memory")
+    let revision = monitor.systemStore.recorded.revision
+    check(pumpMainRunLoop(timeout: 3) { monitor.systemStore.recorded.revision > revision },
+          "the battery chart follows the recorder's reads")
+
+    // Closed again: the recorder carries on with its own reads, nothing else.
     monitor.stop()
     pumpMainRunLoop(timeout: 0.2) { false }
     let sweeps = processReads.get()
@@ -480,7 +621,8 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
     let hidden = monitor.recorder.hiddenReadCount
     check(pumpMainRunLoop(timeout: 3.5) { monitor.recorder.hiddenReadCount > hidden }, "the same timer records after the close")
     check(processReads.get() == sweeps && calls.get().count == extraCalls && parts.get().last == .background,
-          "after the close: no process sweep, no Wi-Fi or temperature read, only the light read")
+          "after the close: no process sweep, no Wi-Fi or temperature read, only the recorder's counters")
+    check(monitor.tabValues.values.cpuPercent == nil, "a closed panel's strip keeps no CPU value")
 
     // Suspended (locked screen): paused, and a gap when it resumes.
     monitor.setRecorderSuspended(true)
@@ -493,15 +635,26 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
     check(pumpMainRunLoop(timeout: 2) { monitor.recorder.currentHistory().fine.suffix(300).contains { $0.isGap } },
           "the locked time is a gap")
 
-    // Off: everything as before; the history recorded so far stays.
+    // Off with the panel closed and an icon-only menu bar: no reads; what was recorded stays.
     let before = monitor.recorder.currentHistory().fine.count
     monitor.setRecording(false)
     pumpMainRunLoop(timeout: 0.1) { false }
     let atOff = parts.get().count
     pumpMainRunLoop(timeout: 0.6) { false }
     check(!monitor.recorderEnabled && parts.get().count == atOff, "off: no background read")
-    check(monitor.systemStore.recorded.fine.count >= before, "turning it off keeps what was recorded")
+    let kept = monitor.recorder.currentHistory().fine.count
+    check(kept >= before, "turning it off keeps what was recorded")
+
+    // Off, the panel open: the history goes on while it is open, after a gap for the time it was closed.
+    monitor.updateVisibility(true)
+    check(pumpMainRunLoop(timeout: 2) { monitor.recorder.currentHistory().fine.count > kept + 1 },
+          "the open panel records with the recorder off")
+    check(monitor.recorder.currentHistory().fine.point(kept).isGap, "the time it was closed is a gap")
     monitor.stop()
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let closed = parts.get().count
+    pumpMainRunLoop(timeout: 0.6) { false }
+    check(parts.get().count == closed, "closed again with the recorder off: nothing reads")
 }
 
 // MARK: - Settings and menu

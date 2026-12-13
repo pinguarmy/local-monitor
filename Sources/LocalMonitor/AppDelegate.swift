@@ -120,7 +120,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Menu bar choice; `--menu-bar-metric` overrides it for one run without persisting.
     lazy var menuBar: MenuBarSettings = MenuBarSettings(hasBattery: self.model.snapshot.availability != .absent,
                                                         override: HarnessOptions().menuBarMetric)
-    let loadSampler = LoadSampler()
     /// "Record in Background"; `--recorder on|off` overrides it for one run without persisting.
     lazy var recorderSettings = RecorderSettings(override: HarnessOptions().recorder)
     private var recorderObserver: AnyCancellable?
@@ -191,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         metricObserver = menuBar.$metric.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.menuBarMetricChanged() }
         }
-        loadObserver = loadSampler.$reading.sink { [weak self] _ in
+        loadObserver = monitor.menuBar.$reading.sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.updateStatus() }
         }
         pageObserver = monitor.$page.removeDuplicates().dropFirst().sink { [weak self] _ in
@@ -205,27 +204,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
         observeVisibility()
         powerModeObserver = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.applyVisibility()
-                self.loadSampler.powerStateChanged()
-            }
+            Task { @MainActor [weak self] in self?.applyVisibility() }
         }
         recorderObserver = recorderSettings.$enabled.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.applyRecorderSetting() }
         }
         applyRecorderSetting()
         setUpDeveloperMode()
-        loadSampler.update(metric: menuBar.metric)
+        monitor.setMenuBarMetric(menuBar.metric)
         updateStatus()
         startHarnessIfRequested()
     }
 
-    /// The background recorder on or off, and the menu bar's samples from it or its own.
+    /// Record in Background on or off.
     private func applyRecorderSetting() {
         let enabled = recorderSettings.enabled
         monitor.setRecording(enabled)
-        loadSampler.setRecorder(enabled ? monitor.recorder : nil)
         pages.range.setRecording(enabled)
     }
 
@@ -291,7 +285,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let seen = PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended)
             || PanelVisibility.samples(shown: customWindow.isVisible, occluded: false, suspended: suspended)
         monitor.updateVisibility(seen, sleeping: suspended)
-        loadSampler.setSleeping(suspended)
     }
 
     /// Follows the shown panel's window: a pinned panel stays "shown" on another Space, behind
@@ -328,7 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func menuBarMetricChanged() {
-        loadSampler.update(metric: menuBar.metric)
+        monitor.setMenuBarMetric(menuBar.metric)
         updateStatus()
     }
 
@@ -340,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// button at all, and one with a new number must not also replace the image.
     private func updateStatus() {
         guard let button = item?.button else { return }
-        let content = StatusItemPresentation.content(metric: menuBar.metric, battery: model.snapshot, reading: loadSampler.reading)
+        let content = StatusItemPresentation.content(metric: menuBar.metric, battery: model.snapshot, reading: monitor.menuBar.reading)
         let changes = StatusItemPresentation.changes(from: appliedStatus, to: content)
         guard !changes.isEmpty else { return }
         appliedStatus = content
@@ -420,7 +413,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         monitor.stop()
         monitor.stopRecorder()
-        loadSampler.stop()
         pendingPowerRefresh?.cancel()
         pendingPowerRefresh = nil
         if let powerSource {

@@ -3,8 +3,8 @@ import AppKit
 import BatteryCore
 import SystemCore
 
-// Menu bar metric rules: default and stored choice, status item content for every metric and
-// state in both languages, glyph fallbacks, and the background sampler's lifecycle.
+// Menu bar metric rules: default and stored choice, what each style reads, status item content
+// for every metric and state in both languages, and glyph fallbacks.
 @MainActor
 func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     // Default and stored choice.
@@ -20,12 +20,12 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(MenuBarMetric.resolve(stored: "cpu", hasBattery: true) == .cpu && MenuBarMetric.resolve(stored: "battery", hasBattery: false) == .battery,
           "an old stored value still resolves")
     check(MenuBarMetric.allCases.filter { !$0.needsLoadSampling } == [.battery, .iconOnly], "battery and icon only never sample")
-    // The cheapest reader that gives the shown values: the load reader for CPU and memory, the
-    // narrow per-core reader for the core bars and the interface rate reader for network.
-    check(MenuBarMetric.allCases.filter { $0.reader == .load } == [.cpu, .cpuGraph, .memory, .cpuMemory],
-          "CPU and memory variants use the load reader")
-    check(MenuBarMetric.allCases.filter { $0.reader == .cores } == [.cores], "core bars use the per-core reader")
-    check(MenuBarMetric.allCases.filter { $0.reader == .network } == [.network], "network uses the interface rate reader")
+    // Each style reads only what it draws: CPU and memory for the numbers and the lines, the CPU
+    // ticks for the core bars, the interface counters for network.
+    check(MenuBarMetric.allCases.filter { $0.parts == [.cpu, .memory] } == [.cpu, .cpuGraph, .memory, .cpuMemory],
+          "CPU and memory variants read CPU and memory")
+    check(MenuBarMetric.allCases.filter { $0.parts == .cpu } == [.cores], "core bars read the CPU ticks")
+    check(MenuBarMetric.allCases.filter { $0.parts == .network } == [.network], "network reads the interface counters")
     check(MenuBarMetric.allCases.filter { $0.isGraphic } == [.cpuGraph, .cores, .cpuMemory, .network], "graphic variants")
 
     let suite = "local-monitor-ui-tests-\(UUID().uuidString)"
@@ -71,12 +71,10 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     let absent = BatterySnapshot(isPresent: false, availability: .absent)
     let unreadable = BatterySnapshot(isPresent: false, availability: .unknown, readErrors: [.registryUnavailable])
     var builder = MenuBarReadingBuilder()
-    let firstLoad = builder.reading(metric: .memory, load: SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil,
-                                                                             memoryUsedBytes: 6, memoryTotalBytes: 10))
+    let firstLoad = builder.reading(metric: .memory, MenuBarValues(memory: 60))
     let load = MenuBarReading(cpuPercent: 23, memoryPercent: 60)
-    let noMemory = builder.reading(metric: .memory, load: SystemLoadSample(timestamp: Date(), cpuUsagePercent: 5,
-                                                                            memoryUsedBytes: nil, memoryTotalBytes: nil))
-    check(firstLoad == MenuBarReading(memoryPercent: 60) && noMemory == MenuBarReading(), "memory reading from the load sample")
+    let noMemory = builder.reading(metric: .memory, MenuBarValues(cpu: 5))
+    check(firstLoad == MenuBarReading(memoryPercent: 60) && noMemory == MenuBarReading(), "memory reading from the values")
 
     for language in AppLanguage.allCases {
         L10n.language = language
@@ -165,28 +163,6 @@ func runMenuBarChecks(_ check: (Bool, String) -> Void) {
     check(L10n.statusItemCPUMemory(cpu: "23%", memory: "71%") == "CPU 23%，内存 71%", "zh cpu and memory text")
     check(L10n.menuBarShows == "菜单栏显示", "zh menu title")
 
-    // Sampler lifecycle: runs only for CPU / memory, pauses for sleep, never restarts after stop.
-    let sampler = LoadSampler()
-    check(!sampler.isRunning && sampler.reading == nil, "sampler idle at start")
-    sampler.update(metric: .battery)
-    check(!sampler.isRunning && sampler.interval == nil, "battery mode does not sample")
-    sampler.update(metric: .cpu)
-    let expected = SamplingPolicy.menuBarInterval(metric: .cpu, isSleeping: false,
-                                                  lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
-    check(sampler.isRunning && sampler.interval == expected, "cpu mode samples")
-    sampler.setSleeping(true)
-    check(!sampler.isRunning, "sampling pauses across sleep")
-    sampler.setSleeping(false)
-    check(sampler.isRunning, "sampling resumes on wake")
-    sampler.update(metric: .iconOnly)
-    check(!sampler.isRunning && sampler.reading == nil, "icon only stops sampling and clears the value")
-    sampler.update(metric: .memory)
-    check(sampler.isRunning, "memory mode samples")
-    sampler.stop()
-    check(!sampler.isRunning, "stop ends sampling")
-    sampler.update(metric: .cpu)
-    sampler.powerStateChanged()
-    check(!sampler.isRunning, "nothing restarts after stop")
     runMenuBarVariantChecks(check)
 }
 
@@ -215,53 +191,53 @@ private func runMenuBarVariantChecks(_ check: (Bool, String) -> Void) {
 
     // The CPU sparkline keeps its own short history; a gap is not recorded.
     var builder = MenuBarReadingBuilder()
-    func load(_ cpu: Double?, _ memory: Double? = 50) -> SystemLoadSample {
-        SystemLoadSample(timestamp: Date(), cpuUsagePercent: cpu, memoryUsedBytes: memory.map { UInt64($0 * 10) },
-                         memoryTotalBytes: memory == nil ? nil : 1000)
+    func load(_ cpu: Double?, _ memory: Double? = 50) -> MenuBarValues {
+        MenuBarValues(cpu: cpu, memory: memory)
     }
-    _ = builder.reading(metric: .cpuGraph, load: load(nil))
+    _ = builder.reading(metric: .cpuGraph, load(nil))
     check(builder.cpuHistory.isEmpty, "the first read without a delta adds nothing to the sparkline")
-    for index in 0..<40 { _ = builder.reading(metric: .cpuGraph, load: load(Double(index))) }
+    for index in 0..<40 { _ = builder.reading(metric: .cpuGraph, load(Double(index))) }
     check(builder.cpuHistory.count == DSMenuBarSparkline.sampleCount && builder.cpuHistory.last == 39,
           "the sparkline history is bounded at its sample count")
-    let graph = builder.reading(metric: .cpuGraph, load: load(12.4))
+    let graph = builder.reading(metric: .cpuGraph, load(12.4))
     check(graph.cpuPercent == 12 && graph.graphic.map { $0.width } == DSMenuBarSparkline.size.width, "sparkline reading")
     builder.reset()
     check(builder.cpuHistory.isEmpty, "reset clears the sparkline")
 
     // CPU and memory: equal whole percentages give equal readings (no redraw).
-    let dualA = builder.reading(metric: .cpuMemory, load: load(23.4, 71.2))
-    let dualB = builder.reading(metric: .cpuMemory, load: load(22.6, 70.8))
-    let dualC = builder.reading(metric: .cpuMemory, load: load(25, 71))
+    let dualA = builder.reading(metric: .cpuMemory, load(23.4, 71.2))
+    let dualB = builder.reading(metric: .cpuMemory, load(22.6, 70.8))
+    let dualC = builder.reading(metric: .cpuMemory, load(25, 71))
     check(dualA == dualB && dualA != dualC, "cpu and memory reading is quantised to whole percents")
     check(dualA.cpuPercent == 23 && dualA.memoryPercent == 71, "cpu and memory numbers")
 
-    // Cores and network come from the narrow readers.
-    func rates(_ download: Double?, _ upload: Double?) -> InterfaceRateSample {
-        InterfaceRateSample(timestamp: Date(), downloadBytesPerSecond: download, uploadBytesPerSecond: upload,
-                            intervalSeconds: download == nil && upload == nil ? nil : 2, interfaces: [])
+    // Cores and network.
+    func rates(_ download: Double?, _ upload: Double?) -> MenuBarValues {
+        MenuBarValues(download: download, upload: upload)
     }
-    let network = builder.reading(metric: .network, rates: rates(2_527_000, 188_000))
+    let network = builder.reading(metric: .network, rates(2_527_000, 188_000))
     check(network.network?.download?.text == "2.4 M" && network.network?.upload?.text == "184 K", "network rates as printed")
-    let networkSame = builder.reading(metric: .network, rates: rates(2_530_000, 188_100))
+    let networkSame = builder.reading(metric: .network, rates(2_530_000, 188_100))
     check(network == networkSame, "network reading is quantised to the printed rates")
-    check(builder.reading(metric: .network, rates: rates(nil, nil))
+    check(builder.reading(metric: .network, rates(nil, nil))
             == MenuBarReadingBuilder.placeholder(metric: .network), "network before the first delta is the placeholder")
-    func cores(_ rows: [CPUCoreStats]?, usage: Double?) -> PerCoreLoadSample {
-        PerCoreLoadSample(timestamp: Date(), usagePercent: usage, cores: rows, performanceCoreCount: 4, efficiencyCoreCount: 4)
+    func cores(_ rows: [CPUCoreStats]?, usage: Double?) -> MenuBarValues {
+        MenuBarValues(cpu: usage, cores: rows)
     }
-    let noCores = builder.reading(metric: .cores, cores: cores(nil, usage: 30), facts: facts)
+    let noCores = builder.reading(metric: .cores, cores(nil, usage: 30), facts: facts)
     check(noCores == MenuBarReadingBuilder.placeholder(metric: .cores, facts: facts), "a sample without cores keeps the placeholder")
     let rows = (0..<8).map { index in
         CPUCoreStats(index: index, kind: index < 4 ? .performance : .efficiency, usagePercent: Double(index * 10))
     }
-    let coreReading = builder.reading(metric: .cores, cores: cores(rows, usage: 35.4), facts: facts)
+    let coreReading = builder.reading(metric: .cores, cores(rows, usage: 35.4), facts: facts)
     check(coreReading.graphic == .cores(DSMenuBarCoreBars(performance: [0, 10, 20, 30], efficiency: [40, 50, 60, 70])),
           "core bars split by kind in kernel order")
     check(coreReading.cpuPercent == 35, "core bars carry the total CPU percent")
-    check(builder.reading(metric: .cpu, cores: cores(rows, usage: 35), facts: facts) == MenuBarReading()
-            && builder.reading(metric: .cpu, rates: rates(1, 1)) == MenuBarReading(),
-          "a load-reader metric reads nothing from a narrow sample")
+    let all = MenuBarValues(cpu: 35, memory: 50, cores: rows, download: 1, upload: 1)
+    check(builder.reading(metric: .memory, all) == MenuBarReading(memoryPercent: 50)
+            && builder.reading(metric: .cpu, all) == MenuBarReading(cpuPercent: 35)
+            && builder.reading(metric: .battery, all) == MenuBarReading() && builder.reading(metric: .iconOnly, all) == MenuBarReading(),
+          "a style shows only its own values")
 
     // Status item content for graphic variants: no glyph, no title, the graphic, spoken text.
     let absent = BatterySnapshot(isPresent: false, availability: .absent)
@@ -287,7 +263,7 @@ private func runMenuBarVariantChecks(_ check: (Bool, String) -> Void) {
     let widths = Set([dualA, dualC, MenuBarReadingBuilder.placeholder(metric: .cpuMemory)].compactMap { $0.graphic?.width })
     check(widths.count == 1, "cpu and memory image has one width")
     L10n.language = .simplifiedChinese
-    let chineseWidths = Set([builder.reading(metric: .cpuMemory, load: load(23.4, 71.2)),
+    let chineseWidths = Set([builder.reading(metric: .cpuMemory, load(23.4, 71.2)),
                              MenuBarReadingBuilder.placeholder(metric: .cpuMemory)].compactMap { $0.graphic?.width })
     check(chineseWidths.count == 1, "cpu and memory image has one width in Chinese too")
     L10n.language = .english

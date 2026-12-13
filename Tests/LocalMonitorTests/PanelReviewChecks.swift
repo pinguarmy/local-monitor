@@ -308,8 +308,8 @@ private func runTabSwitchSessionChecks(_ check: (Bool, String) -> Void) {
     check(monitor.tabValues.values.cpuPercent == 5, "the sampled tab shows its value")
 
     monitor.select(.power)
-    check(!monitor.isSampling && monitor.tabValues.values.cpuPercent == nil && monitor.tabValues.values.memoryPercent == nil,
-          "leaving System and Memory stops the reads and drops their tab values")
+    check(!monitor.isSampling && monitor.tabValues.values.cpuPercent == 5 && monitor.tabValues.values.memoryPercent == 50,
+          "leaving System and Memory stops the panel's reads; the strip keeps the recorder's latest values")
     monitor.select(.system)
     check(monitor.systemSessionCount == sessions + 1, "coming back from Power starts a new session")
     monitor.stop()

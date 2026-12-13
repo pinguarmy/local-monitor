@@ -209,6 +209,11 @@ public struct MemoryStats: Codable, Sendable {
     /// Kernel page size in bytes (16384 on Apple Silicon, 4096 on Intel).
     public let pageSizeBytes: UInt64?
 
+    /// Used over total in 0...100 (used is capped at total); nil for a total of zero.
+    public var usedPercent: Double? {
+        totalBytes > 0 ? min(Double(usedBytes) / Double(totalBytes) * 100, 100) : nil
+    }
+
     /// Logical bytes stored per physical byte the compressor occupies; nil when it is empty.
     public var compressionRatio: Double? {
         guard let logical = compressorLogicalBytes, compressedBytes > 0 else { return nil }

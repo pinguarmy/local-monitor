@@ -4,9 +4,8 @@ import SystemCore
 
 // When delta reads are taken: the early reads after a baseline reset and the minimum distance
 // between two reads of the System tab.
-// The model and sampler checks run against real timers with fake readers; apart from "before
-// the first regular tick" they only assert lower bounds, so a slow or busy machine cannot
-// fail them.
+// The model checks run against real timers with fake readers; apart from "before the first
+// regular tick" they only assert lower bounds, so a slow or busy machine cannot fail them.
 
 func runReadSchedulePolicyChecks(_ check: (Bool, String) -> Void) {
     // Early reads after a baseline reset: the warm-up, then one that replaces its number.
@@ -93,10 +92,13 @@ func runSystemReadScheduleChecks(_ check: (Bool, String) -> Void) {
     check(published == [1, 2, 3, 4], "every read of the session is published, in order")
     check(monitor.system?.cpu?.usagePercent == 4 && monitor.systemStore.carried == .none, "the store holds the latest measurement")
 
-    // Restarted twice in a row: the read of the abandoned session is discarded, the next one
-    // follows without waiting for a window (its baseline was reset), and it is a first snapshot.
+    // Reopened twice in a row: the read of the abandoned session is discarded, and the next
+    // one, which follows it, is a first snapshot (the recorder stopped in between, so its
+    // baselines were reset).
     slowReads.update { $0 = [0.3] }
+    monitor.updateVisibility(false)
     monitor.updateVisibility(true)
+    monitor.updateVisibility(false)
     monitor.updateVisibility(true)
     check(pumpMainRunLoop { monitor.systemReadCount >= 6 }, "the read after a restart arrives")
     check(published == [1, 2, 3, 4, 6], "a read from before the restart is not published")
@@ -111,45 +113,6 @@ func runSystemReadScheduleChecks(_ check: (Bool, String) -> Void) {
           "no early, deferred or regular read after the panel closes")
     check(published.count == 5, "nothing is published after the panel closes")
     check(!readOnMainThread.get(), "the system reader is never called on the main thread")
-    observer.cancel()
-}
-
-/// The menu bar sampler's early reads: the number measured over the app's own launch is
-/// replaced before the first regular tick.
-@MainActor
-func runLoadSamplerEarlyReadChecks(_ check: (Bool, String) -> Void) {
-    let returned = Locked<[TimeInterval]>([])
-    let sampler = LoadSampler(read: {
-        let count = returned.update { times -> Int in
-            times.append(ProcessInfo.processInfo.systemUptime)
-            return times.count
-        }
-        // No percentage on the first read, the launch burst in the warm-up window, then the real load.
-        let usage: Double? = count == 1 ? nil : (count == 2 ? 19 : 2)
-        return SystemLoadSample(timestamp: Date(), cpuUsagePercent: usage, memoryUsedBytes: 500, memoryTotalBytes: 1000)
-    })
-    var delivered: [Int?] = []
-    let observer = sampler.$reading.dropFirst().compactMap { $0 }.sink { reading in
-        delivered.append(reading.cpuPercent)
-    }
-    let started = ProcessInfo.processInfo.systemUptime
-    sampler.update(metric: .cpu)
-    guard let interval = sampler.interval else {
-        check(false, "the CPU metric is sampled")
-        return
-    }
-    check(pumpMainRunLoop { delivered.count >= 3 }, "the first read and both early reads are delivered")
-    let times = returned.get()
-    // Scheduled on the reader's queue from the first read; 5 ms for the clock read in between.
-    if times.count >= 3 {
-        check(times[1] - times[0] >= SamplingPolicy.minimumDeltaWindow - 0.005, "the warm-up read comes a quarter second after the first")
-        check(times[2] - times[0] >= SamplingPolicy.settledReadDelay - 0.005, "a second early read is scheduled after a reset")
-        check(times[2] - started < interval, "and precedes the first regular tick")
-    } else {
-        check(false, "three reads were recorded")
-    }
-    check(Array(delivered.prefix(3)) == [nil, 19, 2], "placeholder, the launch-window value, then the settled value")
-    sampler.stop()
     observer.cancel()
 }
 

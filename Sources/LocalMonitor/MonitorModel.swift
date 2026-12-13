@@ -4,60 +4,31 @@ import SystemCore
 import BatteryCore
 import DeviceCore
 
-/// The contained non-Sendable reader is touched only by its owning serial queue.
+/// The system and battery power readers of the recorder; touched only on its serial queue.
 private final class SerialSystemReader: @unchecked Sendable {
-    /// Replace the system reader in tests; called on the sampling queue. `injectedParts` also
-    /// sees which parts were asked for (`SystemReadParts`).
-    private let injected: (() -> SystemSnapshot)?
-    private let injectedParts: ((SystemReadParts) -> SystemSnapshot)?
-    /// Created by the first use, on the sampling queue (its first read does the one-time
-    /// lookups), and never by a user who neither opens the System or Memory tab nor records.
+    /// Replaces the readers in tests; called on the sampling queue with the parts asked for.
+    private let injected: ((SystemReadParts) -> SystemSnapshot)?
+    private let injectedBattery: (() -> Double?)?
+    /// Created by the first read, on the sampling queue (it does the one-time lookups then).
     private lazy var system = SystemReader()
 
-    init(read: (() -> SystemSnapshot)?, readParts: ((SystemReadParts) -> SystemSnapshot)? = nil) {
+    init(read: ((SystemReadParts) -> SystemSnapshot)?, battery: (() -> Double?)?) {
         injected = read
-        injectedParts = readParts
+        injectedBattery = battery
     }
 
-    func read(parts: SystemReadParts = .all) -> SystemSnapshot {
-        if let injectedParts { return injectedParts(parts) }
-        if let injected { return injected() }
-        return system.read(parts: parts)
+    func read(parts: SystemReadParts) -> SystemSnapshot {
+        injected?(parts) ?? system.read(parts: parts)
     }
 
-    func resetBaselines() {
-        if injected == nil && injectedParts == nil { system.resetBaselines() }
-    }
-}
-
-/// The light load reader of the tab strip, on the system queue (idle while it is used: it
-/// reads only while neither System nor Memory is sampled).
-private final class SerialLightLoadReader: @unchecked Sendable {
-    private let injected: (() -> SystemLoadSample)?
-    private lazy var reader = SystemLoadReader()
-    private let lock = NSLock()
-    private var liveSession = -1
-
-    init(read: (() -> SystemLoadSample)?) { injected = read }
-
-    /// The strip session whose reads may still run; -1 once the strip stops. A read queued
-    /// just before the panel closed is skipped instead of reading after the close.
-    func setLiveSession(_ session: Int) {
-        lock.lock()
-        liveSession = session
-        lock.unlock()
+    func resetBaselines(_ parts: SystemReadParts) {
+        if injected == nil { system.resetBaselines(parts) }
     }
 
-    func isLive(_ session: Int) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return liveSession == session
-    }
-
-    func read(resetting: Bool) -> SystemLoadSample {
-        if let injected { return injected() }
-        if resetting { reader.resetBaseline() }
-        return reader.read()
+    /// The battery's power; a fake system reader reads no real battery unless given one too.
+    func readBattery() -> Double? {
+        if let injectedBattery { return injectedBattery() }
+        return injected == nil ? BatteryReader.readPower() : nil
     }
 }
 
@@ -71,14 +42,18 @@ protocol DeviceSource: AnyObject, Sendable {
 
 extension DeviceMonitor: DeviceSource {}
 
-/// Panel lifecycle: which tab is shown and the reads that feed it. Every read runs only while
-/// the panel is really visible and its content shows it (`demand`, the visible tab's or the
-/// custom layout's; `SamplingPolicy`; `updateVisibility` gets `sleeping: true` whenever
-/// `PanelSuspension` says nothing can be seen). For the standard tabs:
-/// - System and Memory: the system reader every 2 s on its serial queue, and the process list
-///   on the same ticks (every other one on Memory, every third on System), swept right after
-///   the system read and published with it in one main-thread turn.
-/// - Power: a battery refresh every 5 s, which also feeds the battery power history.
+/// Panel lifecycle: which tab is shown and the reads that feed it. Every system read is the
+/// recorder's (`SystemRecorder`, `SamplingPolicy.recorderPlan`): for Record in Background, the
+/// menu bar style and the open panel. Every other read runs only while the panel is really
+/// visible and its content shows it (`demand`, the visible tab's or the custom layout's;
+/// `SamplingPolicy`; `updateVisibility` gets `sleeping: true` whenever `PanelSuspension` says
+/// nothing can be seen). For the standard tabs:
+/// - System and Memory: the recorder's ticks every 2 s read everything the tab shows on its
+///   serial queue, and the process list on the same ticks (every other one on Memory, every
+///   third on System), swept right after the system read and published with it in one
+///   main-thread turn.
+/// - Power: a battery refresh every 5 s; the battery power chart is the recorder's.
+/// - Every tab: the strip's CPU and memory from the recorder's latest read.
 /// - Devices: one `DeviceMonitor` subscription, read on every attach or detach, on ⌘R and on
 ///   a slow timer for the battery values; the peripherals (`PeripheralSampler`: USB, displays,
 ///   audio, controllers, the opt-in Bluetooth list) on their event sources, ⌘R and the
@@ -140,8 +115,8 @@ final class MonitorModel: ObservableObject {
     private let reader: SerialSystemReader
     private let processes: ProcessSampler
     private let devicesSource: DeviceSource?
-    private var timer: Timer?
-    /// The current sampling interval; nil while neither System nor Memory is sampled.
+    /// The panel's sampling interval (the recorder's ticks drive it); nil while neither System
+    /// nor Memory is sampled.
     private var systemInterval: TimeInterval?
     /// Regular ticks of the current session, for the process reads that ride on them.
     private var tickCount = 0
@@ -149,19 +124,13 @@ final class MonitorModel: ObservableObject {
     private var earlyTimers: [Timer] = []
     /// A requested read that is waiting for `SamplingPolicy.minimumDeltaWindow` to pass.
     private var spacingTimer: Timer?
-    /// When the latest read of the current session returned (system uptime, taken on the
-    /// sampling queue). Nil from a baseline reset until the session's first read is back.
+    /// When the latest panel read of the current session returned (system uptime, taken on
+    /// the sampling queue). Nil until the session's first read is back.
     private var lastReadAt: TimeInterval?
     private var batteryTimer: Timer?
-    /// The tab strip's light load read on the Power tab of a Mac without a battery, where no
-    /// battery timer runs for it to ride on.
-    private var stripTimer: Timer?
-    private let lightReader: SerialLightLoadReader
-    /// The latest light read of this session; nil while the system is sampled or the panel is hidden.
-    private var lightLoad: LightLoad?
-    private var lightSession = 0
-    private var lightActive = false
-    private(set) var lightReadCount = 0
+    /// The recorder's latest read while the panel is open, for the tab strip's CPU and memory
+    /// on the tabs that do not sample the system; nil while the panel is closed.
+    private var latestSample: SystemSnapshot?
     /// A device count was read in this panel session: the strip keeps it on the other tabs
     /// until the panel closes.
     private var devicesReadThisSession = false
@@ -172,6 +141,8 @@ final class MonitorModel: ObservableObject {
     private var devicesMonitored = false
     private var deviceGeneration = 0
     private var panelVisible = false
+    /// The panel is visible and nothing suspends it: the recorder keeps the history.
+    private var panelOpen = false
     private var sleeping = false
     /// At most one system read runs at a time.
     private var inFlight = false
@@ -180,35 +151,43 @@ final class MonitorModel: ObservableObject {
     private var generation = 0
     private(set) var systemReadCount = 0
     private(set) var deviceReadCount = 0
-    /// System sampling sessions started (each resets the reader's baselines and starts the
-    /// history's next segment after a gap); a switch between System and Memory starts none.
+    /// Panel sampling sessions started (System or Memory became visible); a switch between
+    /// System and Memory starts none.
     private(set) var systemSessionCount = 0
     /// A preview's model is never visible: its tab values show whatever it was seeded with.
     private let isPreview: Bool
-    /// The background recorder (`HistoryRecorder.swift`): one timer on `queue` that records
-    /// while `recorderEnabled` and nothing suspends it, and drives the System and Memory tabs'
+    /// The system sampler (`HistoryRecorder.swift`): one timer on `queue` for Record in
+    /// Background, the menu bar and the open panel, which drives the System and Memory tabs'
     /// reads while one of them is visible. Created by its first use.
     private(set) lazy var recorder: SystemRecorder = makeRecorder()
     private(set) var recorderEnabled = false
     /// The Mac, its display or the screen is asleep or locked (`PanelSuspension`): the recorder
     /// pauses. Set by `AppDelegate`; `sleeping` covers the same while the panel is shown.
     private var recorderSuspended = false
+    /// The app is quitting: nothing reads again.
+    private var terminated = false
     /// The user's choice, for the ⋯ menu (`AppDelegate` sets it and applies it).
     weak var recorderSettings: RecorderSettings?
+    /// What the menu bar item shows (`setMenuBarMetric`); the recorder feeds its reading.
+    let menuBar = MenuBarStore()
+    private(set) var menuBarMetric: MenuBarMetric = .iconOnly
+    private var menuBarGeneration = 0
 
-    /// `initial…` values seed preview renders without starting any reads. `systemRead`,
-    /// `processRead`, `devices` and `extraSources` replace the readers in tests; the first two
-    /// are called on their sampling queues. Without `devices` the model uses a
-    /// `DeviceMonitor`, created only when `usesDeviceMonitor` is true (never in previews).
+    /// `initial…` values seed preview renders without starting any reads. `systemRead` (or
+    /// `systemReadParts`, which also sees the parts asked for), `batteryPowerRead`,
+    /// `processRead`, `devices` and `extraSources` replace the readers in tests; the readers are
+    /// called on their sampling queues. Without `devices` the model uses a `DeviceMonitor`,
+    /// created only when `usesDeviceMonitor` is true (never in previews).
     init(initialDevices: DeviceSnapshot? = nil, initialSystem: SystemSnapshot? = nil,
          initialHistory: SystemHistory? = nil, initialProcesses: ProcessSnapshot? = nil,
          initialPowerHistory: MetricHistory? = nil, extras: ExtraReadings = .none,
          systemRead: (() -> SystemSnapshot)? = nil, processRead: (() -> ProcessSnapshot)? = nil,
          devices: DeviceSource? = nil, extraSources: ExtraSources? = nil, usesDeviceMonitor: Bool = true,
-         previewSampling: Bool? = nil, lightRead: (() -> SystemLoadSample)? = nil,
-         initialRecorded: RecordedHistory? = nil, systemReadParts: ((SystemReadParts) -> SystemSnapshot)? = nil) {
-        reader = SerialSystemReader(read: systemRead, readParts: systemReadParts)
-        lightReader = SerialLightLoadReader(read: lightRead)
+         previewSampling: Bool? = nil, initialRecorded: RecordedHistory? = nil,
+         systemReadParts: ((SystemReadParts) -> SystemSnapshot)? = nil, batteryPowerRead: (() -> Double?)? = nil) {
+        var read: ((SystemReadParts) -> SystemSnapshot)? = systemReadParts
+        if read == nil, let systemRead { read = { _ in systemRead() } }
+        reader = SerialSystemReader(read: read, battery: batteryPowerRead)
         systemStore = SystemStore(initialSnapshot: initialSystem, initialHistory: initialHistory, initialRecorded: initialRecorded)
         processStore = ProcessStore(initialSnapshot: initialProcesses)
         deviceStore = DeviceStore(initialSnapshot: initialDevices)
@@ -279,7 +258,6 @@ final class MonitorModel: ObservableObject {
         configureDevices()
         configureAccessories()
         configurePeripherals()
-        configureLightLoad()
         configureTemperatureReset()
         // A tab that stopped being sampled drops its value from the strip.
         updateTabValues()
@@ -287,17 +265,29 @@ final class MonitorModel: ObservableObject {
 
     // MARK: System and processes
 
-    /// Starts, stops or keeps the system sampling session. A switch between System and Memory
-    /// keeps it: both tabs read the same reader at the same interval, so the timer, the
-    /// baselines and the history segment carry on, and only the process cadence follows the
-    /// tab (every tick on Memory, every third on System). Restarting there would reset the
-    /// baselines, add a gap and a sample without rates to every trace, and take the early
-    /// reads again, on every ⌘1 / ⌘2.
+    /// The recorder's plan (`SamplingPolicy.recorderPlan`) and the panel's sampling session.
+    /// The session starts when System or Memory becomes visible, with the recorded history on
+    /// screen at once; the recorder's baselines carry on, so its first snapshot has its deltas
+    /// when the recorder was already reading them. A switch between System and Memory keeps
+    /// the session: both tabs read the same reader at the same interval, so only the process
+    /// cadence follows the tab (every tick on Memory, every third on System). Restarting there
+    /// would add a sample to every trace and take the early reads again, on every ⌘1 / ⌘2.
     private func configureSystemSampling(pageChange: Bool = false) {
-        if recorderEnabled { return configureRecordedSampling(pageChange: pageChange) }
-        let next = SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand,
-                                                 isSleeping: sleeping, lowPower: lowPower)
-        if pageChange, let next, next == systemInterval, timer != nil {
+        let suspended = terminated || recorderSuspended || sleeping
+        let open = panelVisible && !suspended
+        let panel = suspended ? nil
+            : SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping, lowPower: lowPower)
+        let hasBattery = battery.map { $0.snapshot.availability != .absent } ?? false
+        recorder.apply(SamplingPolicy.recorderPlan(enabled: recorderEnabled, suspended: suspended, panelOpen: open,
+                                                   panelSampling: panel != nil, menuBar: menuBarMetric,
+                                                   hasBattery: hasBattery, lowPower: lowPower))
+        if open != panelOpen {
+            panelOpen = open
+            // The strip and the charts start from what the recorder has; nothing stale stays.
+            latestSample = open ? recorder.latestSnapshot : nil
+            if open { systemStore.showRecorded(recorder.currentHistory()) }
+        }
+        if pageChange, let panel, panel == systemInterval {
             if demand.processes != nil {
                 if !processes.isActive { processes.read() }
             } else {
@@ -306,25 +296,20 @@ final class MonitorModel: ObservableObject {
             readSystemExtrasIfDue(opening: true)
             return
         }
-        timer?.invalidate()
-        timer = nil
+        guard panel != systemInterval else { return }
         cancelOneShotReads()
         generation += 1
         lastReadAt = nil
         tickCount = 0
-        let interval = next
-        systemInterval = interval
-        systemStore.setSampling(interval != nil)
-        guard let interval else {
+        systemInterval = panel
+        systemStore.setSampling(panel != nil)
+        guard panel != nil else {
             refreshPending = false
             processes.stop()
             return
         }
         systemSessionCount += 1
-        // Enqueued before the next read. A read already in flight finishes first on the same
-        // serial queue; its result carries the old generation and is discarded. The early
-        // reads are scheduled when the session's first snapshot is back (`scheduleEarlyReads`).
-        queue.async { [reader] in reader.resetBaselines() }
+        systemStore.showRecorded(recorder.currentHistory())
         refreshSystem()
         if demand.processes != nil {
             // The session's first process read: memory now, CPU from the settled early read on.
@@ -332,12 +317,6 @@ final class MonitorModel: ObservableObject {
         } else {
             processes.stop()
         }
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.timerTick() }
-        }
-        timer.tolerance = SamplingPolicy.tolerance(interval: interval)
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     private func cancelOneShotReads() {
@@ -366,7 +345,7 @@ final class MonitorModel: ObservableObject {
     /// list, whose first read of the session was its baseline.
     ///
     /// `systemReads` false: the session's first snapshot already had its deltas (the recorder
-    /// kept its baselines), so only the process list's settled read is taken.
+    /// kept their baselines), so only the process list's settled read is taken.
     private func scheduleEarlyReads(firstReadAt: TimeInterval, systemReads: Bool = true) {
         let now = ProcessInfo.processInfo.systemUptime
         let delays = SamplingPolicy.earlyReadDelays(interval: systemInterval)
@@ -439,30 +418,26 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    /// Manual refresh, sampling (re)start and every timer. Two rules hold for all of them:
+    /// Manual refresh, sampling (re)start and every tick. Two rules hold for all of them:
     /// reads never overlap, and a read is never taken sooner than
-    /// `SamplingPolicy.minimumDeltaWindow` after the previous one of the same session, because
-    /// its CPU usage and network rates are measured over exactly that gap.
+    /// `SamplingPolicy.minimumDeltaWindow` after the recorder's previous one, because its CPU
+    /// usage and network rates are measured over exactly that gap.
     ///
-    /// `withProcesses` also sweeps the process list on the sampling queue right after the system
-    /// read, and `link` (whether with the Wi-Fi link) reads the link and temperatures there, and
-    /// all results are published in the same main-thread turn, so the panel updates once.
-    /// Returns which of those were joined; for one that was not (no read now, or that read
-    /// still running), the caller reads it on its own if it wants it.
-    ///
-    /// With the recorder on, the read goes through it (`SystemRecorder.readForPanel`): it is
-    /// recorded there, `kind` places it in the recorder's cadence, and the spacing counts
-    /// from the recorder's latest read.
+    /// The read goes through the recorder (`SystemRecorder.readForPanel`): it is recorded
+    /// there, and `kind` places it in the recorder's cadence. `withProcesses` also sweeps the
+    /// process list on the sampling queue right after the system read, and `link` (whether
+    /// with the Wi-Fi link) reads the link and temperatures there, and all results are
+    /// published in the same main-thread turn, so the panel updates once. Returns which of
+    /// those were joined; for one that was not (no read now, or that read still running), the
+    /// caller reads it on its own if it wants it.
     @discardableResult
     func refreshSystem(withProcesses: Bool = false, link: Bool? = nil, kind: RecorderRead = .extra) -> JoinedReads {
-        guard panelVisible, demand.system, !sleeping else { return [] }
+        guard systemInterval != nil else { return [] }
         guard !inFlight else {
             refreshPending = true
             return []
         }
-        let recording: SystemRecorder? = recorderEnabled ? recorder : nil
-        let previousRead: TimeInterval? = recording == nil ? lastReadAt : recording?.lastReadUptime
-        let sinceLastRead = previousRead.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let sinceLastRead = recorder.lastReadUptime.map { ProcessInfo.processInfo.systemUptime - $0 }
         let wait = SamplingPolicy.delayBeforeRead(sinceLastRead: sinceLastRead)
         guard wait <= 0 else {
             if spacingTimer == nil {
@@ -481,24 +456,14 @@ final class MonitorModel: ObservableObject {
         let requestGeneration = generation
         let join = withProcesses ? processes.beginJoinedRead() : nil
         let linkJoin = link.flatMap { extras.beginJoinedLink(wifi: $0, temperatures: demand.sensors) }
-        queue.async { [reader, weak self] in
-            let sample: SystemSnapshot
-            let recorded: RecordedHistory?
-            if let recording {
-                let result = recording.readForPanel(kind)
-                sample = result.snapshot
-                recorded = result.history
-            } else {
-                sample = reader.read()
-                recorded = nil
-            }
+        queue.async { [recorder, weak self] in
+            let result = recorder.readForPanel(kind)
             let returnedAt = ProcessInfo.processInfo.systemUptime
             let swept = join?.run()
             let linked = linkJoin?.run()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlight = false
-                self.systemReadCount += 1
                 // Published in this same turn as the system snapshot below: one panel update.
                 if let join {
                     self.processes.finishJoinedRead(join, result: swept)
@@ -506,21 +471,11 @@ final class MonitorModel: ObservableObject {
                 if let linkJoin, let linked {
                     self.extras.finishJoinedLink(linkJoin, result: linked, isWanted: self.wantsLink)
                 }
-                // A read the recorder did not record (it stopped meanwhile) is not shown either.
-                if self.generation == requestGeneration, self.isSampling, recording == nil || recorded != nil {
-                    let isFirstOfSession = self.lastReadAt == nil
-                    self.lastReadAt = returnedAt
-                    if let recorded {
-                        self.systemStore.publish(sample, recorded: recorded)
-                    } else {
-                        self.systemStore.publish(sample)
-                    }
-                    self.updateTabValues()
-                    if isFirstOfSession {
-                        self.scheduleEarlyReads(firstReadAt: returnedAt,
-                                                systemReads: recording == nil || sample.cpu?.usagePercent == nil)
-                        // After the first snapshot: it says whether the Network section shows Wi-Fi.
-                        self.readSystemExtrasIfDue(opening: true)
+                // Nil: the panel stopped sampling before the read was due, and nothing was read.
+                if let result, let recorded = result.history {
+                    self.systemReadCount += 1
+                    if self.generation == requestGeneration, self.isSampling {
+                        self.published(result.snapshot, recorded: recorded, returnedAt: returnedAt, reset: result.reset)
                     }
                 }
                 if self.refreshPending {
@@ -533,6 +488,19 @@ final class MonitorModel: ObservableObject {
         if join != nil { joined.insert(.processes) }
         if linkJoin != nil { joined.insert(.link) }
         return joined
+    }
+
+    /// A panel read is back: shown, and the session's first starts its early reads.
+    private func published(_ snapshot: SystemSnapshot, recorded: RecordedHistory, returnedAt: TimeInterval, reset: Bool) {
+        let isFirstOfSession = lastReadAt == nil
+        lastReadAt = returnedAt
+        systemStore.publish(snapshot, recorded: recorded)
+        latestSample = snapshot
+        updateTabValues()
+        guard isFirstOfSession else { return }
+        scheduleEarlyReads(firstReadAt: returnedAt, systemReads: reset)
+        // After the first snapshot: it says whether the Network section shows Wi-Fi.
+        readSystemExtrasIfDue(opening: true)
     }
 
     /// The reads `refreshSystem` took together with the system read.
@@ -571,10 +539,7 @@ final class MonitorModel: ObservableObject {
         powerStore.beginSession()
         battery?.refresh()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.battery?.refresh()
-                self?.readLightLoad()
-            }
+            Task { @MainActor [weak self] in self?.battery?.refresh() }
         }
         timer.tolerance = SamplingPolicy.tolerance(interval: interval)
         RunLoop.main.add(timer, forMode: .common)
@@ -608,7 +573,6 @@ final class MonitorModel: ObservableObject {
                 guard let self else { return }
                 if self.demand.accessories { self.readAccessories() }
                 if self.demand.peripherals { self.peripherals.read() }
-                self.readLightLoad()
             }
         }
         timer.tolerance = SamplingPolicy.tolerance(interval: interval)
@@ -763,154 +727,82 @@ final class MonitorModel: ObservableObject {
             battery: snapshot ?? battery?.snapshot, devices: deviceStore.snapshot, peripheralCount: peripheralRowCount,
             systemLive: isPreview || systemInterval != nil,
             devicesLive: isPreview || devicesMonitored || devicesReadThisSession,
-            light: lightLoad))
-    }
-
-    /// The strip's CPU % and memory % on the Power and Devices tabs: a light load read when
-    /// the tab appears, one a second later (a CPU percentage needs two reads), then on the
-    /// ticks the tab already has (battery every 5 s, accessories every 30 s). Only a Power tab
-    /// without a battery gets a timer of its own, at the battery cadence. The strip is the
-    /// standard panel's: a custom layout (`demandOverride`) has no such read.
-    private func configureLightLoad() {
-        let active = demandOverride == nil && panelVisible && !sleeping && systemInterval == nil
-            && (page == .power || page == .devices)
-        let ownInterval = active && page == .power && batteryTimer == nil ? (lowPower ? 10.0 : 5.0) : nil
-        if stripTimer?.timeInterval != ownInterval {
-            stripTimer?.invalidate()
-            stripTimer = nil
-            if let ownInterval {
-                let timer = Timer(timeInterval: ownInterval, repeats: true) { [weak self] _ in
-                    Task { @MainActor [weak self] in self?.readLightLoad() }
-                }
-                timer.tolerance = SamplingPolicy.tolerance(interval: ownInterval)
-                RunLoop.main.add(timer, forMode: .common)
-                stripTimer = timer
-            }
-        }
-        guard active != lightActive else { return }
-        lightActive = active
-        lightSession += 1
-        lightReader.setLiveSession(active ? lightSession : -1)
-        lightLoad = nil
-        guard active else { return }
-        readLightLoad(resetting: true)
-        let session = lightSession
-        let settle = Timer(timeInterval: SamplingPolicy.settledReadDelay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.lightSession == session else { return }
-                self.readLightLoad()
-            }
-        }
-        RunLoop.main.add(settle, forMode: .common)
-    }
-
-    private func readLightLoad(resetting: Bool = false) {
-        guard lightActive else { return }
-        let session = lightSession
-        queue.async { [lightReader, weak self] in
-            guard lightReader.isLive(session) else { return }
-            let sample = lightReader.read(resetting: resetting)
-            Task { @MainActor [weak self] in
-                guard let self, self.lightActive, self.lightSession == session else { return }
-                self.lightReadCount += 1
-                self.lightLoad = LightLoad(cpuPercent: sample.cpuUsagePercent ?? self.lightLoad?.cpuPercent,
-                                           memoryPercent: sample.memoryUsedPercent)
-                self.updateTabValues()
-            }
-        }
+            light: latestSample.map { LightLoad(cpuPercent: $0.cpu?.usagePercent, memoryPercent: $0.memory?.usedPercent) }))
     }
 
     func stop() { updateVisibility(false) }
 
-    // MARK: Background recorder
+    // MARK: Recorder
 
     private func makeRecorder() -> SystemRecorder {
         let recorder = SystemRecorder(queue: queue, read: { [reader] in reader.read(parts: $0) },
-                                      resetBaselines: { [reader] in reader.resetBaselines() })
+                                      resetBaselines: { [reader] in reader.resetBaselines($0) },
+                                      readBattery: { [reader] in reader.readBattery() })
         // While the panel samples, a tick is the panel's: the main actor reads what the tab shows.
         recorder.setPanelTick { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.recorderEnabled, self.systemInterval != nil else { return }
+                    guard let self, self.systemInterval != nil else { return }
                     self.timerTick()
                 }
+            }
+        }
+        recorder.setPanelSample { [weak self] snapshot, history in
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.recorderSampled(snapshot, history: history) }
             }
         }
         return recorder
     }
 
-    /// Turns the background recorder on or off. On, it takes over the panel's System and
-    /// Memory reads and the history recorded so far; off, everything is as without it: the
-    /// panel reads only while it shows those tabs, on a timer of its own.
+    /// A read the recorder took on its own while the panel is open and samples no system
+    /// content (Power, Devices): the tab strip's CPU and memory, and the history the battery
+    /// power chart draws.
+    private func recorderSampled(_ snapshot: SystemSnapshot, history: RecordedHistory?) {
+        guard panelOpen, systemInterval == nil else { return }
+        latestSample = snapshot
+        if let history { systemStore.showRecorded(history) }
+        updateTabValues()
+    }
+
+    /// Record in Background on or off. Off, the recorder still reads for the menu bar and the
+    /// open panel, and keeps the history while the panel is open.
     func setRecording(_ enabled: Bool) {
         guard enabled != recorderEnabled else { return }
-        // Whichever way, the panel's sampling session (if any) starts over in the other mode.
-        timer?.invalidate()
-        timer = nil
-        cancelOneShotReads()
-        generation += 1
-        systemInterval = nil
-        if enabled {
-            recorder.adopt(systemStore.recorded)
-        } else {
-            systemStore.showRecorded(recorder.stopAndTakeHistory())
-        }
         recorderEnabled = enabled
         configureSampling()
+    }
+
+    /// The menu bar style: the recorder reads what it shows (with nothing else to read, only
+    /// that) and feeds it its readings (`menuBar`).
+    func setMenuBarMetric(_ metric: MenuBarMetric) {
+        guard metric != menuBarMetric else { return }
+        menuBarMetric = metric
+        menuBarGeneration += 1
+        // A reading of another style means nothing to this one.
+        menuBar.publish(nil)
+        let generation = menuBarGeneration
+        recorder.setMenuBarFeed(metric: metric.needsLoadSampling ? metric : nil, generation: generation) { [weak self] reading, generation in
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, generation == self.menuBarGeneration else { return }
+                    self.menuBar.publish(reading)
+                }
+            }
+        }
+        configureSystemSampling()
     }
 
     /// Sleep, display sleep, screen lock, fast user switching (`PanelSuspension`).
     func setRecorderSuspended(_ suspended: Bool) {
         guard suspended != recorderSuspended else { return }
         recorderSuspended = suspended
-        if recorderEnabled { configureSampling() }
+        configureSampling()
     }
 
-    /// Stops the recorder for good (termination).
+    /// Stops the recorder for good (termination): nothing reads again.
     func stopRecorder() {
-        if recorderEnabled { recorder.apply(.stopped) }
-    }
-
-    /// The recorder's counterpart of `configureSystemSampling`. The recorder runs whatever the
-    /// panel does; the panel's session starts when System or Memory becomes visible, without a
-    /// baseline reset (the recorder's baselines carry on, so the first snapshot has its deltas)
-    /// and with the recorded history on screen at once. A switch between System and Memory
-    /// keeps the session, as without the recorder.
-    private func configureRecordedSampling(pageChange: Bool) {
-        let interval = SamplingPolicy.recorderInterval(enabled: true, isSuspended: recorderSuspended || sleeping,
-                                                        lowPower: lowPower)
-        let panel = interval == nil ? nil
-            : SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping, lowPower: lowPower)
-        if pageChange, let panel, panel == systemInterval {
-            if demand.processes != nil {
-                if !processes.isActive { processes.read() }
-            } else {
-                processes.stop()
-            }
-            readSystemExtrasIfDue(opening: true)
-            return
-        }
-        let opens = panel != nil && panel != systemInterval
-        if panel != systemInterval {
-            cancelOneShotReads()
-            generation += 1
-            lastReadAt = nil
-            tickCount = 0
-            systemInterval = panel
-            systemStore.setSampling(panel != nil)
-            if panel == nil {
-                refreshPending = false
-                processes.stop()
-            }
-        }
-        recorder.apply(RecorderPlan(interval: interval, panelSampling: panel != nil, lowPower: lowPower))
-        guard opens else { return }
-        systemStore.showRecorded(recorder.currentHistory())
-        refreshSystem()
-        if demand.processes != nil {
-            processes.read()
-        } else {
-            processes.stop()
-        }
+        terminated = true
+        configureSampling()
     }
 }

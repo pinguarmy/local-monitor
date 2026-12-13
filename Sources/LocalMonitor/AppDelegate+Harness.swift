@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Darwin
 import DeviceCore
+import SystemCore
 
 /// Launch arguments of the smoke / diagnostics harness. CI and the owner's scripts parse the
 /// stdout markers printed below (UI_SMOKE_READY, UI_STATUS_ITEM, UI_SMOKE_RESULT success=,
@@ -17,8 +18,8 @@ import DeviceCore
 /// --memory-view list|map (the Memory tab's "By app" view in the rendered preview),
 /// --menu-bar-metric battery|cpu|cpuGraph|cores|memory|cpuMemory|network|iconOnly (this run
 /// only, never persisted),
-/// --recorder on|off (the background recorder for this run only, never persisted; off runs
-/// everything as before the recorder existed),
+/// --recorder on|off (Record in Background for this run only, never persisted; off keeps the
+/// history only while the panel is open),
 /// --chart-range 2m|10m|1h|24h (the chart range of the rendered preview),
 /// --bench <seconds> [--bench-panel] [--bench-prewarm] (self-measurement, see AppDelegate+Bench.swift),
 /// --hover-test <seconds> (waits for the pointer to rest on the status item, prints UI_HOVER),
@@ -215,9 +216,10 @@ extension AppDelegate {
 
     /// `--sampling-test`: the panel samples the System tab for 3.2 s, then closes, and nothing
     /// the panel reads may be read afterwards (process list, Wi-Fi, temperatures, batteries,
-    /// devices). With the recorder on (`recorder=on`) its own light reads go on while the panel
-    /// is closed and are counted as `hiddenRecorderReads` (at least one is required); with
-    /// `--recorder off` there are none. With `--preview-page power` or `devices` the live panel then
+    /// devices). The recorder's reads while the panel is closed are `hiddenRecorderReads`: with
+    /// Record in Background on (`recorder=on`) at least one, of the counters it records; with
+    /// `--recorder off` only what the menu bar style shows (at least one), and none for battery
+    /// and icon only. With `--preview-page power` or `devices` the live panel then
     /// visits that tab long enough for its own reads (three battery samples, the accessory and
     /// device reads) before the preview is rendered, so live accessory rows and the battery
     /// power history can be seen; `accessoryRows` and `batteryHistory` count them.
@@ -254,17 +256,19 @@ extension AppDelegate {
                 // Requested reads; one requested just before the close may still come back.
                 let extrasRequested = monitor.extras.lastLinkReadAt
                 let recording = monitor.recorderEnabled
-                let recorderReadsAtClose = recording ? monitor.recorder.hiddenReadCount : 0
-                // The recorder's next tick comes at most an interval and its leeway (3 s) after
-                // the close: a little longer, so a busy machine still shows one.
-                DispatchQueue.main.asyncAfter(deadline: .now() + (recording ? 4.5 : 3.2)) { [self] in
+                let parts: SystemReadParts = recording ? .background : menuBar.metric.parts
+                let recorderReadsAtClose = monitor.recorder.hiddenReadCount
+                // The recorder's next tick comes at most an interval and its leeway (4.5 s at the
+                // menu bar's 3 s) after the close: so long, so a busy machine still shows one.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (parts.isEmpty ? 3.2 : 4.5)) { [self] in
                     let stopped = monitor.systemReadCount == visibleReads && !monitor.isSampling
                         && !monitor.isBatteryTimerRunning && !monitor.isDeviceTimerRunning
                         && !monitor.isSamplingProcesses && monitor.processReadCount == processReads
                         && !monitor.isMonitoringDevices && !monitor.isAccessoryTimerRunning
                         && monitor.extras.lastLinkReadAt == extrasRequested
-                    let hiddenRecorderReads = recording ? monitor.recorder.hiddenReadCount - recorderReadsAtClose : 0
-                    let recorderOK = recording ? hiddenRecorderReads >= 1 : hiddenRecorderReads == 0
+                    let hiddenRecorderReads = monitor.recorder.hiddenReadCount - recorderReadsAtClose
+                    let recorderOK = parts.isEmpty ? hiddenRecorderReads == 0
+                        : hiddenRecorderReads >= 1 && monitor.recorder.lastHiddenParts == parts
                     // Battery and device timers exist only on their own tabs; after the panel closes both must be off.
                     print("SAMPLING_TEST visibleSystemReads=\(visibleReads) hiddenSystemReads=\(monitor.systemReadCount - visibleReads) batteryReadsDuringTest=\(model.readCount - initialBatteryReads) batteryTimer=\(monitor.isBatteryTimerRunning) deviceTimer=\(monitor.isDeviceTimerRunning) hostReads=\(monitor.extras.hostReadCount) linkReads=\(monitor.extras.linkReadCount) wifi=\(monitor.extrasStore.readings.wifi != nil) temperatures=\(monitor.extrasStore.readings.temperatures != nil) systemPower=\(monitor.extrasStore.readings.systemPower != nil) accessoryRows=\(accessoryRows) batteryHistory=\(batteryHistory) recorder=\(recording ? "on" : "off") hiddenRecorderReads=\(hiddenRecorderReads)\(customDemandSuffix)")
                     finishSmoke(success: checks && stopped && recorderOK)

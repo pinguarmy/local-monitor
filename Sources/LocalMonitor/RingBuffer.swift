@@ -80,7 +80,7 @@ extension RingBuffer where Element == MetricSample {
     }
 }
 
-/// One chart window of every metric the System and Memory tabs draw: `capacity` samples, all
+/// One chart window of every metric the System, Memory and Power tabs draw: `capacity` samples, all
 /// traces aligned, a gap sample (`appendGap`, or a point without values) wherever nothing was
 /// measured so no line bridges it. `SystemStore` builds it for the selected range from the
 /// recorded history (`RecordedHistory.window`); the default capacity is the 2-minute window at
@@ -102,6 +102,8 @@ struct SystemHistory: Equatable {
     private(set) var networkUploadBytesPerSecond: MetricHistory
     private(set) var diskReadBytesPerSecond: MetricHistory
     private(set) var diskWriteBytesPerSecond: MetricHistory
+    /// The battery's power in watts, positive while it charges (the Power tab's chart).
+    private(set) var batteryPower: MetricHistory
 
     init(capacity: Int = SystemHistory.defaultCapacity) {
         cpuUsagePercent = MetricHistory(capacity: capacity)
@@ -112,6 +114,7 @@ struct SystemHistory: Equatable {
         networkUploadBytesPerSecond = MetricHistory(capacity: capacity)
         diskReadBytesPerSecond = MetricHistory(capacity: capacity)
         diskWriteBytesPerSecond = MetricHistory(capacity: capacity)
+        batteryPower = MetricHistory(capacity: capacity)
     }
 
     var isEmpty: Bool { cpuUsagePercent.isEmpty }
@@ -131,6 +134,7 @@ struct SystemHistory: Equatable {
         networkUploadBytesPerSecond.record(snapshot.network?.uploadBytesPerSecond, at: time)
         diskReadBytesPerSecond.record(snapshot.diskIO?.readBytesPerSecond, at: time)
         diskWriteBytesPerSecond.record(snapshot.diskIO?.writeBytesPerSecond, at: time)
+        batteryPower.record(nil, at: time)
     }
 
     /// One sample with no value in any trace: where the panel was closed between two sessions.
@@ -143,6 +147,7 @@ struct SystemHistory: Equatable {
         networkUploadBytesPerSecond.record(nil, at: time)
         diskReadBytesPerSecond.record(nil, at: time)
         diskWriteBytesPerSecond.record(nil, at: time)
+        batteryPower.record(nil, at: time)
     }
 
     /// Appends one recorded point (`RecordedHistory` windows): a value it lacks is a gap; a
@@ -157,6 +162,7 @@ struct SystemHistory: Equatable {
         networkUploadBytesPerSecond.record(point.upload, at: time)
         diskReadBytesPerSecond.record(point.diskRead, at: time)
         diskWriteBytesPerSecond.record(point.diskWrite, at: time)
+        batteryPower.record(point.batteryPower, at: time)
     }
 
     /// Sample `index` (0 the oldest) of every trace as one point.
@@ -165,7 +171,7 @@ struct SystemHistory: Equatable {
                       cores: coreUsagePercent[index], memoryUsed: memoryUsedBytes[index].value,
                       gpu: gpuUtilizationPercent[index].value, download: networkDownloadBytesPerSecond[index].value,
                       upload: networkUploadBytesPerSecond[index].value, diskRead: diskReadBytesPerSecond[index].value,
-                      diskWrite: diskWriteBytesPerSecond[index].value)
+                      diskWrite: diskWriteBytesPerSecond[index].value, batteryPower: batteryPower[index].value)
     }
 
     /// The history of one core (kernel CPU number), oldest first, aligned with the other traces.
@@ -183,5 +189,6 @@ struct SystemHistory: Equatable {
         networkUploadBytesPerSecond.removeAll()
         diskReadBytesPerSecond.removeAll()
         diskWriteBytesPerSecond.removeAll()
+        batteryPower.removeAll()
     }
 }

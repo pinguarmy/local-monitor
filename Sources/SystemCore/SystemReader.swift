@@ -25,6 +25,9 @@ public struct SystemReadParts: OptionSet, Sendable, Hashable {
     /// What a recorder reads while nothing is on screen: counters and statistics only, each
     /// a few kernel or registry calls. Volume capacity feeds no chart and is left out.
     public static let background: SystemReadParts = [.cpu, .gpu, .memory, .diskIO, .network]
+    /// The parts measured against the previous read (CPU usage, memory activity, disk and
+    /// network rates): `SystemReader.resetBaselines(_:)` resets their baselines.
+    public static let deltas: SystemReadParts = [.cpu, .memory, .diskIO, .network]
 }
 
 /// A synchronous, read-only collector. Own one instance on the parent's serial sampling queue.
@@ -66,8 +69,7 @@ public final class SystemReader {
 
     private let host: host_t
     private let physicalCoreCount: Int?
-    /// CPU ticks and network counters are sampled by the same code as `PerCoreLoadReader` and
-    /// `InterfaceRateReader` (NarrowReaders.swift).
+    /// The CPU tick and network counter baselines (DeltaSamplers.swift).
     private let cpuSampler: CPUTickSampler
     private let networkSampler = NetworkRateSampler()
     private let memoryReader = MemoryReader()
@@ -95,14 +97,15 @@ public final class SystemReader {
         mach_port_deallocate(mach_task_self_, host)
     }
 
-    /// Call when the panel closes, changes tab or sleeps, and before sampling resumes.
-    /// The next CPU percentages and every rate (network, disk I/O, memory activity) will be nil
-    /// until the following read. Disk capacity is not a delta and keeps its refresh schedule.
-    public func resetBaselines() {
-        cpuSampler.reset()
-        memoryBaseline = nil
-        networkSampler.reset()
-        diskIOBaseline = nil
+    /// Call before sampling resumes after a pause, and for a part that was left out of the
+    /// reads for a while (its baseline is as old as its last read). The next CPU percentages
+    /// and rates (network, disk I/O, memory activity) of `parts` will be nil until the
+    /// following read. Disk capacity is not a delta and keeps its refresh schedule.
+    public func resetBaselines(_ parts: SystemReadParts = .all) {
+        if parts.contains(.cpu) { cpuSampler.reset() }
+        if parts.contains(.memory) { memoryBaseline = nil }
+        if parts.contains(.network) { networkSampler.reset() }
+        if parts.contains(.diskIO) { diskIOBaseline = nil }
     }
 
     public func read() -> SystemSnapshot {

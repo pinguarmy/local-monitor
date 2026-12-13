@@ -110,6 +110,29 @@ public struct BatteryReader: Sendable {
         return (values, telemetry, errors)
     }
 
+    /// The battery's power alone, for a chart that samples it every few seconds: Voltage ×
+    /// Amperage of the battery service, as in `BatterySnapshot.powerWatts`, and nothing else
+    /// (two properties, about 17 µs on an M2). Watts, positive while the battery charges; nil
+    /// without a battery or without a valid pair of values. Any thread.
+    public static func readPower() -> Double? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(service) }
+        return power(voltage: property(service, "Voltage"), amperage: property(service, "Amperage"))
+    }
+
+    /// Voltage [mV] × Amperage [mA] / 1e6 with the decoder's checks: a voltage of 0...30 000 mV
+    /// and a whole, signed amperage within ±30 000 mA. Booleans are not numbers.
+    static func power(voltage: Any?, amperage: Any?) -> Double? {
+        func number(_ value: Any?) -> Double? {
+            guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else { return nil }
+            return value.doubleValue
+        }
+        guard let volts = number(voltage), (0...30_000).contains(volts),
+              let amps = number(amperage), amps.rounded() == amps, abs(amps) <= 30_000 else { return nil }
+        return volts * amps / 1_000_000
+    }
+
     private static func property(_ service: io_registry_entry_t, _ key: String) -> CFTypeRef? {
         IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
     }

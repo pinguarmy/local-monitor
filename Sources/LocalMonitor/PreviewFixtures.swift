@@ -209,7 +209,7 @@ enum PreviewFixtures {
                 resumes = true
             } else {
                 let time: Date = now.addingTimeInterval(age)
-                recorded.append(pastPoint(age: age, at: time), startsSession: resumes, interval: step, padsPause: true)
+                recorded.append(pastPoint(age: age, at: time), startsSession: resumes, interval: step)
                 resumes = false
             }
             age += step

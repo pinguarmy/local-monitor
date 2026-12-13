@@ -1,6 +1,7 @@
 // Compile with -D SYSTEM_STANDALONE -parse-as-library alongside the other files in this folder.
-// --live also reads the real machine: three system reads with one 2-second interval and a
-// reset, three process sweeps, and one reading of each newer reader (see the end of verifyLive).
+// --live also reads the real machine: four system reads with one 2-second interval, a partial
+// and a full reset, three process sweeps, and one reading of each newer reader (see the end of
+// verifyLive).
 #if SYSTEM_STANDALONE
 import Foundation
 import Darwin
@@ -79,13 +80,11 @@ struct StandaloneRunner {
             ("Wi-Fi noise, rate and channel checks", WiFiReaderTests().testNoiseRateAndChannelAreCheckedIndependently),
             ("Wi-Fi band, width and mode values", WiFiReaderTests().testBandWidthAndModeUseOnlyDocumentedRawValues),
             ("Wi-Fi JSON and privacy", WiFiReaderTests().testWiFiSnapshotJSONHasNoNetworkIdentity),
-            ("menu bar load sample", system.testLoadSampleNeedsTwoCPUReadsAndCarriesMemory),
-            ("menu bar memory percent", system.testLoadSampleMemoryPercentNeedsPositiveTotal),
-            ("per-core sampler delta rule", NarrowReaderTests().testPerCoreSamplerFollowsTheSharedDeltaRule),
-            ("per-core sampler wraps and failed reads", NarrowReaderTests().testPerCoreSamplerWrapsTicksAndDropsTheBaselineOnAFailedRead),
-            ("per-core sample counts", NarrowReaderTests().testPerCoreSampleCarriesTheSamplersCounts),
-            ("interface rate sampler rules", NarrowReaderTests().testInterfaceRateSamplerUsesThePerInterfaceRules),
-            ("background read parts", NarrowReaderTests().testBackgroundPartsLeaveOutVolumesAndLookForDrivesSlowly),
+            ("memory used percent", system.testMemoryUsedPercentNeedsAPositiveTotal),
+            ("per-core sampler delta rule", DeltaSamplerTests().testPerCoreSamplerFollowsTheSharedDeltaRule),
+            ("per-core sampler wraps and failed reads", DeltaSamplerTests().testPerCoreSamplerWrapsTicksAndDropsTheBaselineOnAFailedRead),
+            ("interface rate sampler rules", DeltaSamplerTests().testInterfaceRateSamplerUsesThePerInterfaceRules),
+            ("background read parts", DeltaSamplerTests().testBackgroundPartsLeaveOutVolumesAndLookForDrivesSlowly),
             ("host text sanitising", HostInfoTests().testTextKeepsDisplayStringsAndRejectsGarbage),
             ("host version and model tokens", HostInfoTests().testTokensAcceptOnlyCodeCharacters),
             ("host boot time", HostInfoTests().testBootDateRejectsZeroFutureAndMalformedValues),
@@ -124,18 +123,7 @@ struct StandaloneRunner {
 
     private static func verifyLive() throws {
         let reader = SystemReader()
-        let loadReader = SystemLoadReader()
-        let coreReader = PerCoreLoadReader()
-        let rateReader = InterfaceRateReader()
         let processReader = ProcessReader()
-        let firstLoad = loadReader.read()
-        XCTAssertNil(firstLoad.cpuUsagePercent)
-        let firstCores = coreReader.read()
-        XCTAssertNil(firstCores.usagePercent)
-        XCTAssertTrue(firstCores.cores?.allSatisfy { $0.usagePercent == nil } ?? true)
-        let firstRates = rateReader.read()
-        XCTAssertNil(firstRates.downloadBytesPerSecond)
-        XCTAssertNil(firstRates.intervalSeconds)
         let firstProcesses = processReader.read()
         XCTAssertNil(firstProcesses.readableCPUPercent)
         XCTAssertTrue(firstProcesses.readableProcessCount > 0)
@@ -152,27 +140,7 @@ struct StandaloneRunner {
         let secondStart = ProcessInfo.processInfo.systemUptime
         let second = reader.read()
         let secondCost = ProcessInfo.processInfo.systemUptime - secondStart
-        let secondLoad = loadReader.read()
-        let secondCores = coreReader.read()
-        let secondRates = rateReader.read()
-        if let usage = secondCores.usagePercent { XCTAssertTrue((0...100).contains(usage)) }
-        if let cores = secondCores.cores {
-            XCTAssertEqual(cores.count, second.cpu?.logicalCoreCount ?? -1)
-            XCTAssertEqual(cores.map { $0.kind }, second.cpu?.cores?.map { $0.kind } ?? [])
-            XCTAssertTrue(cores.allSatisfy { ($0.usagePercent ?? 0) >= 0 && ($0.usagePercent ?? 0) <= 100 })
-        }
-        XCTAssertEqual(secondCores.performanceCoreCount, second.cpu?.performanceCoreCount)
-        if let interval = secondRates.intervalSeconds {
-            XCTAssertTrue(interval >= 2)
-            XCTAssertTrue((secondRates.downloadBytesPerSecond ?? 0) >= 0 && (secondRates.uploadBytesPerSecond ?? 0) >= 0)
-            XCTAssertEqual(secondRates.interfaces?.map { $0.name } ?? [], second.network?.interfaces?.map { $0.name } ?? [])
-        }
-        coreReader.resetBaseline()
-        rateReader.resetBaseline()
-        XCTAssertNil(coreReader.read().usagePercent)
-        XCTAssertNil(rateReader.read().intervalSeconds)
-        if let usage = secondLoad.cpuUsagePercent { XCTAssertTrue((0...100).contains(usage)) }
-        if let percent = secondLoad.memoryUsedPercent { XCTAssertTrue((0...100).contains(percent)) }
+        if let percent = second.memory?.usedPercent { XCTAssertTrue((0...100).contains(percent)) }
         XCTAssertTrue((second.cpu?.logicalCoreCount ?? 0) > 0)
         XCTAssertTrue(second.uptimeSeconds > first.uptimeSeconds)
         XCTAssertTrue((second.secondsSinceBoot ?? 0) >= second.uptimeSeconds - 1)
@@ -223,6 +191,13 @@ struct StandaloneRunner {
                 XCTAssertTrue(interfaces.reduce(UInt64(0)) { $0 + $1.receivedBytes } == network.receivedBytes)
             }
         }
+        // A part left out of the reads for a while: only its baseline starts over.
+        Thread.sleep(forTimeInterval: 0.2)
+        reader.resetBaselines([.network])
+        let partial = reader.read(parts: [.cpu, .network])
+        XCTAssertTrue(partial.cpu?.usagePercent != nil)
+        XCTAssertNil(partial.network?.intervalSeconds)
+        XCTAssertNil(partial.memory)
         reader.resetBaselines()
         let reset = reader.read()
         XCTAssertNil(reset.cpu?.usagePercent)

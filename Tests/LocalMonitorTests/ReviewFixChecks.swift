@@ -102,11 +102,11 @@ private func runCarriedDeltaChecks(_ check: (Bool, String) -> Void) {
 
     let store = SystemStore()
     store.setSampling(true)
-    store.publish(measured)
+    store.publish(measured, recorded: store.recorded)
     store.setSampling(false)
     // The panel opens again: the session's first snapshot has no deltas of its own.
     store.setSampling(true)
-    store.publish(baseline)
+    store.publish(baseline, recorded: store.recorded)
     let carried = store.carried
     check(carried.coreUsage == [0: 40, 1: 30, 2: 5, 3: 2], "per-core loads are carried into a restarted session")
     check(carried.diskReadBytesPerSecond == 2_000_000 && carried.diskWriteBytesPerSecond == 300_000,
@@ -127,7 +127,7 @@ private func runCarriedDeltaChecks(_ check: (Bool, String) -> Void) {
           "the Memory activity line (swap and pages) stays on a restarted session")
 
     // The warm-up sample replaces every carried value.
-    store.publish(coreSnapshot(at: 20.25, cores: [10, 10, 1, 1], read: 5, write: 5, activity: nil))
+    store.publish(coreSnapshot(at: 20.25, cores: [10, 10, 1, 1], read: 5, write: 5, activity: nil), recorded: store.recorded)
     check(store.carried == .none, "nothing is carried after the session's first snapshot")
 
     // A value is never drawn on another core than the one it was measured on.
@@ -239,38 +239,33 @@ private func runTabStripLightChecks(_ check: (Bool, String) -> Void) {
     let off = PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: 95, memoryUsed: 6), carried: .none,
                                          battery: battery, devices: nil, systemLive: false, devicesLive: false, light: light)
     check(off == PanelTabValues(cpuPercent: 12, memoryPercent: 62, batteryPercent: 70),
-          "on Power and Devices the strip shows the light read's CPU and memory")
+          "on Power and Devices the strip shows the recorder's latest CPU and memory")
     let live = PanelChromeModel.tabValues(system: makeSystemSnapshot(at: 1, usage: 95, memoryUsed: 6), carried: .none,
                                           battery: battery, devices: nil, systemLive: true, devicesLive: false, light: light)
     check(live.cpuPercent == 95 && live.memoryPercent == 75, "while the system is sampled its own values win")
 
-    let reads = Locked(0)
+    let reads = Locked<[SystemReadParts]>([])
     let sources = ExtraSources(host: { PreviewFixtures.host }, wifi: { PreviewFixtures.wifi },
                                temperatures: { PreviewFixtures.temperatures }, accessories: { PreviewFixtures.accessories })
-    let monitor = MonitorModel(systemRead: { PreviewFixtures.system }, processRead: { PreviewFixtures.processes },
-                               extraSources: sources, usesDeviceMonitor: false,
-                               lightRead: {
-                                   let first = reads.get() == 0
-                                   reads.update { $0 += 1 }
-                                   return SystemLoadSample(timestamp: Date(), cpuUsagePercent: first ? nil : 30.2,
-                                                           memoryUsedBytes: 6 << 30, memoryTotalBytes: 8 << 30)
+    let monitor = MonitorModel(processRead: { PreviewFixtures.processes }, extraSources: sources, usesDeviceMonitor: false,
+                               systemReadParts: { parts in
+                                   let first: Bool = reads.update { list -> Bool in
+                                       list.append(parts)
+                                       return list.count == 1
+                                   }
+                                   return makeSystemSnapshot(at: 1, usage: first ? nil : 30.2, memoryUsed: 6)
                                })
     monitor.page = .devices
     monitor.updateVisibility(true)
-    check(pumpMainRunLoop { monitor.tabValues.values.memoryPercent == 75 }, "the Devices tab reads memory % for the strip")
-    check(pumpMainRunLoop(timeout: 3) { monitor.tabValues.values.cpuPercent == 30 },
-          "a second light read a second later gives CPU %")
-    monitor.select(.system)
-    let started = reads.get()
-    monitor.select(.devices)
-    // A read queued just before the close is skipped (`SerialLightLoadReader.isLive`); one
-    // already running may finish, so the count is taken once the close has been seen.
-    _ = pumpMainRunLoop(timeout: 1) { reads.get() > started }
+    check(pumpMainRunLoop { monitor.tabValues.values.memoryPercent == 75 }, "the Devices tab gets memory % for the strip")
+    check(pumpMainRunLoop(timeout: 3) { monitor.tabValues.values.cpuPercent == 30 }, "and CPU % from the warm-up read")
+    check(reads.get().allSatisfy { $0 == .background }, "the strip's values are the recorder's reads: nothing is read twice")
     monitor.stop()
-    let before = reads.get()
+    _ = pumpMainRunLoop(timeout: 0.1) { false }
+    let before = reads.get().count
     _ = pumpMainRunLoop(timeout: 1.3) { false }
-    check(reads.get() == before && monitor.tabValues.values.cpuPercent == nil && monitor.tabValues.values.memoryPercent == nil,
-          "nothing is read for the strip once the panel closes, and its values go")
+    check(reads.get().count == before && monitor.tabValues.values.cpuPercent == nil && monitor.tabValues.values.memoryPercent == nil,
+          "with nothing else to read, nothing is read for the strip once the panel closes, and its values go")
 }
 
 // MARK: - Menu bar titles

@@ -145,6 +145,24 @@ final class PowerTelemetryTests: XCTestCase {
         XCTAssertEqual(BatteryDecoder.decode(powerSources: [withoutTemperature], registry: pack, date: now).temperatureCelsius, 31)
     }
 
+    /// The recorder's battery power: the battery service's two values with the decoder's checks,
+    /// so the chart and the Power tile agree.
+    func testNarrowPowerReadKeepsTheDecodersChecks() {
+        XCTAssertEqual(BatteryReader.power(voltage: 12_504, amperage: -163) ?? 0, -2.038152, accuracy: 1e-9)
+        XCTAssertEqual(BatteryReader.power(voltage: NSNumber(value: 12_000), amperage: NSNumber(value: 1_500)), 18)
+        XCTAssertEqual(BatteryReader.power(voltage: 12_000, amperage: 0), 0)
+        XCTAssertNil(BatteryReader.power(voltage: 40_000, amperage: 100))
+        XCTAssertNil(BatteryReader.power(voltage: -1, amperage: 100))
+        XCTAssertNil(BatteryReader.power(voltage: 12_000, amperage: 1.5))
+        XCTAssertNil(BatteryReader.power(voltage: 12_000, amperage: 30_001))
+        XCTAssertNil(BatteryReader.power(voltage: kCFBooleanTrue as Any, amperage: 100))
+        XCTAssertNil(BatteryReader.power(voltage: 12_000, amperage: "100"))
+        XCTAssertNil(BatteryReader.power(voltage: nil, amperage: 100))
+        let source: [String: Any] = ["Type": "InternalBattery", "Is Present": true, "Power Source State": "Battery Power"]
+        let decoded = BatteryDecoder.decode(powerSources: [source], registry: ["Voltage": 12_504, "Amperage": -163], date: now)
+        XCTAssertEqual(decoded.powerWatts, BatteryReader.power(voltage: 12_504, amperage: -163))
+    }
+
     func testSystemPowerRoundTripsAndOldJSONStillDecodes() throws {
         let old = Data("{\"timestamp\":0,\"isPresent\":true,\"powerSource\":\"AC Power\",\"limitations\":[]}".utf8)
         let decoded = try JSONDecoder().decode(BatterySnapshot.self, from: old)

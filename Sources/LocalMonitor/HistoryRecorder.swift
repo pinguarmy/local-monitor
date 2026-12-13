@@ -2,18 +2,30 @@ import Foundation
 import Combine
 import SystemCore
 
-// The background recorder: one timer on the system queue that keeps the System and Memory
-// charts going while the panel is closed, in memory only (`RecordedHistory`). While the panel
-// shows System or Memory the same timer drives the panel's reads, and the menu bar styles that
-// sample take its samples instead of reading on their own.
+// The system sampler: one timer on the system queue for every system read the app takes. It
+// records the System, Memory and battery power charts (`RecordedHistory`, in memory only) while
+// Record in Background is on or the panel is open, drives the panel's reads while the panel
+// shows System or Memory, feeds the menu bar styles that sample, and gives the tab strip its
+// CPU and memory on the other tabs. With none of these to do it stops.
 
-/// What the recorder does now; sent from the main actor on every change (`MonitorModel`).
+/// What the recorder does now; sent from the main actor on every change (`MonitorModel`,
+/// `SamplingPolicy.recorderPlan`).
 struct RecorderPlan: Equatable, Sendable {
-    /// Seconds between reads (`SamplingPolicy.recorderInterval`); nil stops the recorder.
+    /// Seconds between reads; nil stops the recorder.
     var interval: TimeInterval?
+    /// What a read the recorder takes on its own reads.
+    var parts: SystemReadParts = .background
+    /// Reads go into the history (Record in Background on, or the panel open); otherwise they
+    /// only feed the menu bar.
+    var records = true
+    /// A recorded read also reads the battery's power (a Mac with a battery).
+    var battery = false
     /// The panel shows System or Memory: each tick goes to the main actor, which reads what
-    /// the tab shows (`SystemReadParts.all`, the process list, the Wi-Fi link) as before.
+    /// the tab shows (`SystemReadParts.all`, the process list, the Wi-Fi link).
     var panelSampling = false
+    /// The panel is open: the recorder's own reads go to the main actor too (the tab strip,
+    /// the battery power chart).
+    var panelOpen = false
     var lowPower = false
 
     static let stopped = RecorderPlan(interval: nil)
@@ -21,15 +33,25 @@ struct RecorderPlan: Equatable, Sendable {
 
 /// Where a read stands in the recorder's cadence; decides what the menu bar does with it.
 enum RecorderRead: Equatable, Sendable {
-    /// The first read of a session (after launch, sleep, a locked screen, the recorder off):
-    /// it has no deltas. The menu bar takes it at once.
+    /// The first read of a session (after launch, sleep, a locked screen, nothing to read): it
+    /// has no deltas. The menu bar takes it at once.
     case first
-    /// An early read of a session (`SamplingPolicy.earlyReadDelays`): taken at once too.
+    /// An early read (`SamplingPolicy.earlyReadDelays`): taken at once while the menu bar
+    /// warms up (`MenuBarFeed`).
     case early
     /// A regular tick: the menu bar takes one in `SamplingPolicy.menuBarTickDivisor`.
     case tick
-    /// Anything else (the panel's opening read, ⌘R): counted, never delivered on its own.
+    /// Anything else (the panel's opening read, ⌘R, a read for parts the previous one left
+    /// out): counted, never delivered on its own.
     case extra
+}
+
+/// One read the recorder took: the snapshot, the history as of it (nil: not recorded), and
+/// whether it started a baseline over (its deltas come with the next read).
+struct RecorderReadResult {
+    let snapshot: SystemSnapshot
+    let history: RecordedHistory?
+    let reset: Bool
 }
 
 /// The recorder itself. Everything but the lock-protected history and counters lives on
@@ -37,19 +59,25 @@ enum RecorderRead: Equatable, Sendable {
 final class SystemRecorder: @unchecked Sendable {
     let queue: DispatchQueue
     private let read: (SystemReadParts) -> SystemSnapshot
-    private let resetBaselines: () -> Void
+    private let resetBaselines: (SystemReadParts) -> Void
+    private let readBattery: () -> Double?
 
     // Queue only.
     private var plan = RecorderPlan.stopped
     private var timer: DispatchSourceTimer?
     private var earlyReads: [DispatchWorkItem] = []
-    /// The next recorded read starts a session: it resets the baselines first, and the
-    /// history gets gap markers for the time nothing was measured.
+    /// The next read starts a session: it resets every baseline first, and the history gets
+    /// gap markers for the time nothing was measured.
     private var needsSession = true
     private var session = 0
+    /// What the previous read of the session read: a part it left out has a stale baseline.
+    private var lastParts: SystemReadParts = []
+    /// Whether the previous read went into the history; the next recorded one starts after a gap.
+    private var lastRecorded = false
     private var feed: MenuBarFeed?
     private var deliver: (@Sendable (MenuBarReading, Int) -> Void)?
     private var panelTick: (@Sendable () -> Void)?
+    private var panelSample: (@Sendable (SystemSnapshot, RecordedHistory?) -> Void)?
     /// When the timer last fired (system uptime), to keep its phase when the panel closes.
     private var lastTick: TimeInterval?
 
@@ -57,61 +85,77 @@ final class SystemRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var history: RecordedHistory
     private var lastRead: TimeInterval?
+    private var latest: SystemSnapshot?
     private var hiddenReads = 0
+    private var hiddenParts: SystemReadParts = []
     private var panelReads = 0
+    private var menuReads = 0
+    private var menuReadNanoseconds: UInt64 = 0
 
-    /// `read` and `resetBaselines` are called on `queue` only.
+    /// `read`, `resetBaselines` and `readBattery` are called on `queue` only.
     init(queue: DispatchQueue, history: RecordedHistory = RecordedHistory(),
-         read: @escaping (SystemReadParts) -> SystemSnapshot, resetBaselines: @escaping () -> Void) {
+         read: @escaping (SystemReadParts) -> SystemSnapshot, resetBaselines: @escaping (SystemReadParts) -> Void,
+         readBattery: @escaping () -> Double? = { nil }) {
         self.queue = queue
         self.history = history
         self.read = read
         self.resetBaselines = resetBaselines
+        self.readBattery = readBattery
     }
 
     // MARK: Reading from any thread
 
+    private func locked<T>(_ value: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return value()
+    }
+
     /// The recorded history now (a copy; cheap until either side changes it).
-    func currentHistory() -> RecordedHistory {
-        lock.lock()
-        defer { lock.unlock() }
-        return history
-    }
+    func currentHistory() -> RecordedHistory { locked { history } }
 
-    /// When the latest recorded read returned (system uptime); nil before the first.
-    var lastReadUptime: TimeInterval? {
-        lock.lock()
-        defer { lock.unlock() }
-        return lastRead
-    }
+    /// When the latest read of the running session returned (system uptime); nil while the
+    /// recorder is stopped: its next read starts a session, which measures no delta.
+    var lastReadUptime: TimeInterval? { locked { lastRead } }
 
-    /// Reads the recorder took on its own while the panel did not sample.
-    var hiddenReadCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return hiddenReads
-    }
+    /// The latest read of the running session; nil while the recorder is stopped.
+    var latestSnapshot: SystemSnapshot? { locked { latest } }
+
+    /// Reads the recorder took on its own (not for the panel), and the parts of the latest.
+    var hiddenReadCount: Int { locked { hiddenReads } }
+    var lastHiddenParts: SystemReadParts { locked { hiddenParts } }
 
     /// Reads taken for the panel through the recorder.
-    var panelReadCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return panelReads
+    var panelReadCount: Int { locked { panelReads } }
+
+    /// Reads that fed the menu bar, and the mean time of one on the queue in milliseconds
+    /// (nil before the first): the bench's `menu_reads` and `menu_read_ms`.
+    var menuReadCount: Int { locked { menuReads } }
+    var meanMenuReadMilliseconds: Double? {
+        locked { menuReads == 0 ? nil : Double(menuReadNanoseconds) / Double(menuReads) / 1_000_000 }
     }
 
     // MARK: Control from the main actor
 
     func apply(_ next: RecorderPlan) {
+        // At once, so a read asked for right after a stop does not wait for one before it.
+        if next.interval == nil { forgetSession() }
         queue.async { [self] in
             let previous = plan
             plan = next
             guard let interval = next.interval else {
                 stopTimer()
                 needsSession = true
+                forgetSession()
                 return
             }
             if timer == nil || needsSession {
                 startSession(interval: interval)
+            } else if !next.panelSampling, !next.parts.isSubset(of: lastParts) {
+                // More to read than the previous read took (the panel opened with the recorder
+                // off, another menu bar style): read it now; its deltas come with early reads.
+                hiddenRead(.extra)
+                schedule(interval)
             } else if previous.interval != interval || next.panelSampling && !previous.panelSampling {
                 // A new cadence, or the panel opened (its own read is taken now): the next
                 // tick comes one interval from now.
@@ -123,50 +167,46 @@ final class SystemRecorder: @unchecked Sendable {
         }
     }
 
+    private func forgetSession() {
+        lock.lock()
+        latest = nil
+        lastRead = nil
+        lock.unlock()
+    }
+
     /// Called on the queue at each tick while the panel samples (it then reads on its own).
     func setPanelTick(_ tick: @escaping @Sendable () -> Void) {
         queue.async { [self] in panelTick = tick }
     }
 
-    /// The menu bar style to feed (nil: none) and where its readings go.
+    /// Called on the queue with each read the recorder takes on its own while the panel is
+    /// open, and the history as of it when it was recorded.
+    func setPanelSample(_ sample: @escaping @Sendable (SystemSnapshot, RecordedHistory?) -> Void) {
+        queue.async { [self] in panelSample = sample }
+    }
+
+    /// The menu bar style to feed (nil: none) and where its readings go. A new style gets the
+    /// latest read at once.
     func setMenuBarFeed(metric: MenuBarMetric?, generation: Int, deliver: @escaping @Sendable (MenuBarReading, Int) -> Void) {
         queue.async { [self] in
             feed = metric.map { MenuBarFeed(metric: $0, generation: generation) }
             self.deliver = deliver
-        }
-    }
-
-    /// Takes over a history recorded elsewhere (the panel's own reads while the recorder was
-    /// off), before the recorder starts again.
-    func adopt(_ recorded: RecordedHistory) {
-        queue.async { [self] in
-            lock.lock()
-            history = recorded
-            lock.unlock()
-            needsSession = true
-        }
-    }
-
-    /// Stops the recorder and returns everything it recorded (turning it off).
-    func stopAndTakeHistory() -> RecordedHistory {
-        queue.sync {
-            plan = .stopped
-            stopTimer()
-            needsSession = true
-            return currentHistory()
+            if let latest = latestSnapshot, var current = feed {
+                if let reading = current.consume(latest, read: .extra, divisor: 1) { deliver(reading, generation) }
+                feed = current
+            }
         }
     }
 
     // MARK: Reads on the queue
 
     /// The panel's read, on the queue (from `MonitorModel.refreshSystem`): everything the tab
-    /// shows, recorded like any other sample. Nil history when the recorder is stopped (a
-    /// read that was queued just before it stopped is not recorded).
-    func readForPanel(_ kind: RecorderRead) -> (snapshot: SystemSnapshot, history: RecordedHistory?) {
+    /// shows, recorded like any other sample. Nil, and nothing read, when the panel no longer
+    /// samples (a read queued just before it closed or the recorder stopped).
+    func readForPanel(_ kind: RecorderRead) -> RecorderReadResult? {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard plan.interval != nil else { return (read(.all), nil) }
-        let result = record(parts: .all, kind: kind, hidden: false)
-        return (result.snapshot, result.history)
+        guard plan.interval != nil, plan.panelSampling else { return nil }
+        return record(parts: .all, kind: kind, hidden: false)
     }
 
     private func hiddenRead(_ kind: RecorderRead) {
@@ -175,26 +215,45 @@ final class SystemRecorder: @unchecked Sendable {
         // nothing over that sliver; the next tick reads.
         if kind == .tick, let last = lastReadUptime,
            ProcessInfo.processInfo.systemUptime - last < SamplingPolicy.minimumDeltaWindow { return }
-        _ = record(parts: SamplingPolicy.recorderParts(panelSampling: false), kind: kind, hidden: true)
+        _ = record(parts: plan.parts, kind: kind, hidden: true)
     }
 
-    private func record(parts: SystemReadParts, kind: RecorderRead, hidden: Bool)
-        -> (snapshot: SystemSnapshot, history: RecordedHistory?) {
+    private func record(parts: SystemReadParts, kind: RecorderRead, hidden: Bool) -> RecorderReadResult {
+        let started = DispatchTime.now().uptimeNanoseconds
         let starts = needsSession
         if starts {
-            resetBaselines()
             needsSession = false
             session += 1
         }
+        // A part the previous read left out has a baseline as old as its last read.
+        let stale = starts ? SystemReadParts.all : parts.subtracting(lastParts)
+        if !stale.isEmpty { resetBaselines(stale) }
+        lastParts = parts
         let snapshot = read(parts)
+        let watts = plan.records && plan.battery ? readBattery() : nil
+        let elapsed = DispatchTime.now().uptimeNanoseconds - started
         let returnedAt = ProcessInfo.processInfo.systemUptime
-        let point = RecordedPoint(snapshot)
+        let records = plan.records
         lock.lock()
-        history.append(point, startsSession: starts, interval: plan.interval ?? 2, padsPause: true)
+        if records {
+            history.append(RecordedPoint(snapshot, batteryPower: watts), startsSession: starts || !lastRecorded,
+                           interval: plan.interval ?? 2)
+        }
         lastRead = returnedAt
-        if hidden { hiddenReads += 1 } else { panelReads += 1 }
-        let copy: RecordedHistory? = hidden ? nil : history
+        latest = snapshot
+        if hidden {
+            hiddenReads += 1
+            hiddenParts = parts
+        } else {
+            panelReads += 1
+        }
+        if feed != nil {
+            menuReads += 1
+            menuReadNanoseconds += elapsed
+        }
+        let copy: RecordedHistory? = records && (!hidden || plan.panelOpen) ? history : nil
         lock.unlock()
+        lastRecorded = records
         if var current = feed {
             let divisor = SamplingPolicy.menuBarTickDivisor(recorderInterval: plan.interval ?? 2, lowPower: plan.lowPower)
             if let reading = current.consume(snapshot, read: starts ? .first : kind, divisor: divisor) {
@@ -202,9 +261,13 @@ final class SystemRecorder: @unchecked Sendable {
             }
             feed = current
         }
-        // The panel takes its own early reads (`MonitorModel`); without it the recorder does.
-        if starts && hidden { scheduleEarlyReads() }
-        return (snapshot, copy)
+        let reset = !stale.intersection(.deltas).isEmpty
+        if hidden {
+            // The panel takes its own early reads (`MonitorModel`); without it the recorder does.
+            if reset { scheduleEarlyReads() }
+            if plan.panelOpen { panelSample?(snapshot, copy) }
+        }
+        return RecorderReadResult(snapshot: snapshot, history: copy, reset: reset)
     }
 
     private func startSession(interval: TimeInterval) {
@@ -265,16 +328,21 @@ final class SystemRecorder: @unchecked Sendable {
     }
 }
 
-/// The menu bar's share of the recorder's samples, decided on the recorder's queue: the first
-/// and early reads of a session at once, then one reading every `divisor` ticks with the CPU,
-/// per-core and network values averaged over those ticks (the menu bar redraws at about its
-/// old cadence, and its number covers the whole time since the last one). A reading that would
-/// draw the same as the previous one is not delivered.
+/// The menu bar's share of the recorder's samples, decided on the recorder's queue: while it
+/// warms up (a new style, a new session) the first and early reads at once, then one reading
+/// every `divisor` ticks with the CPU, per-core and network values averaged over the reads
+/// since the previous one (the menu bar redraws at about its old cadence, and its number covers
+/// the whole time since the last one). A reading that would draw the same as the previous one
+/// is not delivered.
 struct MenuBarFeed {
     let metric: MenuBarMetric
     let generation: Int
     private var builder = MenuBarReadingBuilder()
     private var delivered: MenuBarReading?
+    /// Until the first regular tick an early read is delivered at once (a placeholder, the
+    /// warm-up value, the settled value). Afterwards one (the panel's, after it opened) is
+    /// only averaged in: its short window holds the app's own burst.
+    private var warming = true
     private var ticks = 0
     private var cpu = Mean()
     private var download = Mean()
@@ -309,14 +377,23 @@ struct MenuBarFeed {
         }
         let due: Bool
         switch read {
-        case .first, .early: due = true
+        case .first:
+            warming = true
+            due = true
+        case .early: due = warming
         case .tick:
+            warming = false
             ticks += 1
             due = ticks >= max(1, divisor) || delivered == nil
         case .extra: due = delivered == nil
         }
         guard due else { return nil }
-        let reading = build(latest: snapshot)
+        let averaged = snapshot.cpu?.cores.map { list in
+            list.map { CPUCoreStats(index: $0.index, kind: $0.kind, usagePercent: cores[$0.index]?.value) }
+        }
+        let values = MenuBarValues(cpu: cpu.value, memory: snapshot.memory?.usedPercent, cores: averaged,
+                                   download: download.value, upload: upload.value)
+        let reading = builder.reading(metric: metric, values)
         cpu = Mean()
         download = Mean()
         upload = Mean()
@@ -325,30 +402,6 @@ struct MenuBarFeed {
         guard reading != delivered else { return nil }
         delivered = reading
         return reading
-    }
-
-    private mutating func build(latest snapshot: SystemSnapshot) -> MenuBarReading {
-        switch metric.reader {
-        case .load:
-            let load = SystemLoadSample(timestamp: snapshot.timestamp, cpuUsagePercent: cpu.value,
-                                        memoryUsedBytes: snapshot.memory?.usedBytes, memoryTotalBytes: snapshot.memory?.totalBytes)
-            return builder.reading(metric: metric, load: load)
-        case .cores:
-            let averaged = snapshot.cpu?.cores.map { list in
-                list.map { CPUCoreStats(index: $0.index, kind: $0.kind, usagePercent: cores[$0.index]?.value) }
-            }
-            let sample = PerCoreLoadSample(timestamp: snapshot.timestamp, usagePercent: cpu.value, cores: averaged,
-                                           performanceCoreCount: snapshot.cpu?.performanceCoreCount,
-                                           efficiencyCoreCount: snapshot.cpu?.efficiencyCoreCount)
-            return builder.reading(metric: metric, cores: sample)
-        case .network:
-            let rates = InterfaceRateSample(timestamp: snapshot.timestamp, downloadBytesPerSecond: download.value,
-                                            uploadBytesPerSecond: upload.value, intervalSeconds: nil,
-                                            interfaces: snapshot.network?.interfaces)
-            return builder.reading(metric: metric, rates: rates)
-        case .none:
-            return MenuBarReading()
-        }
     }
 }
 

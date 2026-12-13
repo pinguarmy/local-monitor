@@ -98,10 +98,10 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
     store.setSampling(true)
     check(systemChanges == 1, "an unchanged sampling state is not published again")
 
-    store.publish(makeSystemSnapshot(at: 1, usage: nil))
+    store.publish(makeSystemSnapshot(at: 1, usage: nil), recorded: store.recorded)
     check(store.snapshot?.cpu?.usagePercent == nil && store.snapshot?.network?.downloadBytesPerSecond == nil
             && store.carried == .none, "the very first snapshot has nothing to carry and invents nothing")
-    store.publish(makeSystemSnapshot(at: 1.25, usage: 20, download: 100, upload: 40))
+    store.publish(makeSystemSnapshot(at: 1.25, usage: 20, download: 100, upload: 40), recorded: store.recorded)
     check(store.snapshot?.cpu?.usagePercent == 20 && store.carried == .none, "the warm-up sample brings measured values")
     check(systemChanges == 3, "one notification per published sample")
 
@@ -113,7 +113,7 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
     // Read by an observer at the moment `snapshot` changes: the carried values are already there.
     var carriedAtPublication: DeltaValues?
     let publicationObserver = store.$snapshot.dropFirst().sink { _ in carriedAtPublication = store.carried }
-    store.publish(reopened)
+    store.publish(reopened, recorded: store.recorded)
     publicationObserver.cancel()
     let reopenedDeltas = DeltaValues(cpuUsagePercent: 20, downloadBytesPerSecond: 100, uploadBytesPerSecond: 40)
     check(store.carried == reopenedDeltas && carriedAtPublication == reopenedDeltas, "on reopen the delta rows are never absent")
@@ -121,39 +121,34 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
           "the published snapshot is the measured one, field for field")
     check(store.snapshot?.cpu?.usagePercent == nil && store.snapshot?.network?.downloadBytesPerSecond == nil,
           "carried values are never written into the snapshot")
-    store.publish(makeSystemSnapshot(at: 60.25, usage: 35, download: 300, upload: 10))
+    store.publish(makeSystemSnapshot(at: 60.25, usage: 35, download: 300, upload: 10), recorded: store.recorded)
     check(store.snapshot?.cpu?.usagePercent == 35 && store.snapshot?.network?.downloadBytesPerSecond == 300
             && store.carried == .none, "the warm-up sample replaces the carried values")
-    store.publish(makeSystemSnapshot(at: 62, usage: nil))
+    store.publish(makeSystemSnapshot(at: 62, usage: nil), recorded: store.recorded)
     check(store.snapshot?.cpu?.usagePercent == nil && store.carried == .none,
           "only the first snapshot of a session carries values; later gaps are shown as gaps")
 
     // Restart while sampling (tab change, power state): again a first snapshot.
-    store.publish(makeSystemSnapshot(at: 64, usage: 50, download: 1, upload: 2))
+    store.publish(makeSystemSnapshot(at: 64, usage: 50, download: 1, upload: 2), recorded: store.recorded)
     store.setSampling(true)
-    store.publish(makeSystemSnapshot(at: 66, usage: nil))
+    store.publish(makeSystemSnapshot(at: 66, usage: nil), recorded: store.recorded)
     check(store.carried.cpuUsagePercent == 50, "a restart without a stop also starts a new session")
     // Restarted once more before any sample with deltas arrived.
     store.setSampling(true)
-    store.publish(makeSystemSnapshot(at: 66.1, usage: nil))
+    store.publish(makeSystemSnapshot(at: 66.1, usage: nil), recorded: store.recorded)
     check(store.carried == DeltaValues(cpuUsagePercent: 50, downloadBytesPerSecond: 1, uploadBytesPerSecond: 2),
           "a restart before the warm-up sample keeps the carried values")
 
-    // History records what was measured, including the gaps, and survives the close. Every
-    // session after the first starts with a gap, so the chart never joins two sessions.
-    check(store.history.cpuUsagePercent.map { $0.value } == [nil, 20, nil, nil, 35, nil, 50, nil, nil, nil, nil],
-          "history never contains carried values")
-    check(store.history.networkDownloadBytesPerSecond.map { $0.value } == [nil, 100, nil, nil, 300, nil, 1, nil, nil, nil, nil],
-          "network history as measured")
-    check(store.history.memoryUsedBytes.count == 11 && store.history.coreUsagePercent.count == 11
-            && store.history.cpuUsagePercent.first?.timestamp == Date(timeIntervalSince1970: 1),
-          "history is kept across close and reopen, every trace aligned")
-    check(store.history.memoryUsedBytes.values[2] == nil && store.history.memoryUsedBytes.values[3] == 6,
-          "the session gap is a gap in every trace")
-    let bounded = SystemStore(historyCapacity: 4)
-    bounded.setSampling(true)
-    for index in 0..<50 { bounded.publish(makeSystemSnapshot(at: Double(index), usage: Double(index))) }
-    check(bounded.history.cpuUsagePercent.map { $0.value } == [46, 47, 48, 49], "store history stays bounded")
+    // The history is the recorder's (`RecordedHistory`, checked with the recorder): the store
+    // shows the one each sample comes with, and never writes a carried value into it.
+    check(store.history.cpuUsagePercent.isEmpty, "the store records nothing of its own")
+    var recorded = RecordedHistory(fineCapacity: 4)
+    for index in 0..<50 {
+        recorded.append(RecordedPoint(makeSystemSnapshot(at: Double(index), usage: Double(index))), startsSession: false)
+    }
+    store.publish(makeSystemSnapshot(at: 50, usage: nil), recorded: recorded)
+    check(store.recorded == recorded && store.history.cpuUsagePercent.map { $0.value } == [46, 47, 48, 49],
+          "the store shows the recorder's history, bounded by its tiers")
     let seeded = SystemStore(initialSnapshot: makeSystemSnapshot(at: 5, usage: 9))
     check(seeded.snapshot?.cpu?.usagePercent == 9 && seeded.history.cpuUsagePercent.isEmpty && !seeded.isSampling
             && seeded.carried == .none, "a preview seed is displayed but not recorded")
@@ -186,7 +181,7 @@ func runStoreChecks(_ check: (Bool, String) -> Void) {
     var chromeChanges = 0
     let chromeObserver = monitor.objectWillChange.sink { chromeChanges += 1 }
     monitor.systemStore.setSampling(true)
-    monitor.systemStore.publish(makeSystemSnapshot(at: 8, usage: 12))
+    monitor.systemStore.publish(makeSystemSnapshot(at: 8, usage: 12), recorded: monitor.systemStore.recorded)
     monitor.systemStore.setSampling(false)
     monitor.deviceStore.setShowsProgress(true)
     monitor.deviceStore.publish(DeviceSnapshot(status: .timedOut, message: ""))

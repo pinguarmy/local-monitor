@@ -31,7 +31,7 @@ enum MenuBarGraphic: Equatable, Sendable {
 }
 
 /// What the menu bar shows for a style, reduced to what is drawn: whole percentages and the
-/// quantised graphic. `LoadSampler` wakes the main thread only when this value changes.
+/// quantised graphic. The recorder wakes the main thread only when this value changes.
 struct MenuBarReading: Equatable, Sendable {
     var cpuPercent: Int?
     var memoryPercent: Int?
@@ -43,7 +43,7 @@ struct MenuBarReading: Equatable, Sendable {
     }
 }
 
-/// Turns reads into `MenuBarReading`s on the sampling queue. Holds the sparkline's samples,
+/// Turns reads into `MenuBarReading`s on the recorder's queue. Holds the sparkline's samples,
 /// which are kept only while the sparkline style is selected.
 struct MenuBarReadingBuilder {
     private(set) var cpuHistory: [Double?] = []
@@ -67,44 +67,45 @@ struct MenuBarReadingBuilder {
         }
     }
 
-    /// From a `SystemLoadReader` sample (CPU, memory, sparkline, dual line).
-    mutating func reading(metric: MenuBarMetric, load: SystemLoadSample) -> MenuBarReading {
-        let cpu = StatusItemPresentation.wholePercentValue(load.cpuUsagePercent)
-        let memory = StatusItemPresentation.wholePercentValue(load.memoryUsedPercent)
+    /// The reading `metric` draws from `values`.
+    mutating func reading(metric: MenuBarMetric, _ values: MenuBarValues, facts: MachineFacts = .current) -> MenuBarReading {
+        let cpu = StatusItemPresentation.wholePercentValue(values.cpu)
+        let memory = StatusItemPresentation.wholePercentValue(values.memory)
         switch metric {
         case .cpu: return MenuBarReading(cpuPercent: cpu)
         case .memory: return MenuBarReading(memoryPercent: memory)
         case .cpuGraph:
-            if let value = load.cpuUsagePercent, value.isFinite {
+            if let value = values.cpu, value.isFinite {
                 cpuHistory.append(value)
                 if cpuHistory.count > DSMenuBarSparkline.sampleCount { cpuHistory.removeFirst() }
             }
             return MenuBarReading(cpuPercent: cpu, graphic: .sparkline(DSMenuBarSparkline(samples: cpuHistory)))
         case .cpuMemory:
-            return MenuBarReading(cpuPercent: cpu, memoryPercent: memory, graphic: .dual(DSMenuBarDualLine(
-                cpuPercent: load.cpuUsagePercent, memoryPercent: load.memoryUsedPercent)))
-        case .cores, .network, .battery, .iconOnly: return MenuBarReading()
+            let lines = DSMenuBarDualLine(cpuPercent: values.cpu, memoryPercent: values.memory)
+            return MenuBarReading(cpuPercent: cpu, memoryPercent: memory, graphic: .dual(lines))
+        case .cores:
+            guard let cores = values.cores, !cores.isEmpty else { return Self.placeholder(metric: metric, facts: facts) }
+            let load = { (kind: CPUCoreKind) in cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan } }
+            let bars = DSMenuBarCoreBars(performance: load(.performance), efficiency: load(.efficiency), other: load(.unknown))
+            return MenuBarReading(cpuPercent: cpu, graphic: .cores(bars))
+        case .network:
+            let rates = DSMenuBarNetwork(uploadBytesPerSecond: values.upload, downloadBytesPerSecond: values.download)
+            return MenuBarReading(graphic: .network(rates))
+        case .battery, .iconOnly: return MenuBarReading()
         }
     }
+}
 
-    /// From a `PerCoreLoadReader` sample (core bars).
-    mutating func reading(metric: MenuBarMetric, cores sample: PerCoreLoadSample,
-                          facts: MachineFacts = .current) -> MenuBarReading {
-        guard metric == .cores else { return MenuBarReading() }
-        guard let cores = sample.cores, !cores.isEmpty else { return Self.placeholder(metric: metric, facts: facts) }
-        let load = { (kind: CPUCoreKind) in cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan } }
-        return MenuBarReading(cpuPercent: StatusItemPresentation.wholePercentValue(sample.usagePercent),
-                              graphic: .cores(DSMenuBarCoreBars(performance: load(.performance), efficiency: load(.efficiency),
-                                                                other: load(.unknown))))
-    }
-
-    /// From an `InterfaceRateReader` sample (network).
-    mutating func reading(metric: MenuBarMetric, rates: InterfaceRateSample) -> MenuBarReading {
-        guard metric == .network else { return MenuBarReading() }
-        return MenuBarReading(graphic: .network(DSMenuBarNetwork(
-            uploadBytesPerSecond: rates.uploadBytesPerSecond,
-            downloadBytesPerSecond: rates.downloadBytesPerSecond)))
-    }
+/// What a menu bar reading is built from: CPU (total and per core) and the network rates as
+/// means over the samples since the previous reading, memory as of the latest (`MenuBarFeed`).
+/// Nil where nothing was measured.
+struct MenuBarValues: Equatable {
+    var cpu: Double?
+    /// Memory used, 0...100.
+    var memory: Double?
+    var cores: [CPUCoreStats]?
+    var download: Double?
+    var upload: Double?
 }
 
 /// Everything the menu bar item shows, decided without AppKit so tests can assert it.

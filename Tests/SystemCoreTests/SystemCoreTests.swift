@@ -592,39 +592,18 @@ final class SystemCoreTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(SystemSnapshot.self, from: Data(pretty.utf8)).volumes, Self.fullSnapshot().volumes)
     }
 
-    // MARK: Menu bar sample
+    // MARK: Memory percent
 
-    func testLoadSampleNeedsTwoCPUReadsAndCarriesMemory() {
-        let first = CPUTicks(user: 10, system: 20, idle: 30, nice: 40)
-        let second = CPUTicks(user: 20, system: 30, idle: 100, nice: 50)
-        let initial = SystemLoadReader.sample(timestamp: Date(timeIntervalSince1970: 0), ticks: first, previous: nil, window: .establish, logicalCoreCount: 8,
-                                              memoryUsedBytes: 330_000, memoryTotalBytes: 1_000_000)
-        XCTAssertNil(initial.cpuUsagePercent)
-        XCTAssertEqual(initial.memoryUsedBytes, 330_000)
-        XCTAssertEqual(initial.memoryTotalBytes, 1_000_000)
-        XCTAssertEqual(initial.memoryUsedPercent!, 33, accuracy: 0.0001)
-        let later = SystemLoadReader.sample(timestamp: Date(timeIntervalSince1970: 3), ticks: second, previous: first, window: .measure(3), logicalCoreCount: 8,
-                                            memoryUsedBytes: 330_000, memoryTotalBytes: 1_000_000)
-        XCTAssertEqual(later.cpuUsagePercent!, 30, accuracy: 0.0001)
-        // A read that follows its baseline too closely has no percentage, whatever the ticks say.
-        let tooSoon = SystemLoadReader.sample(timestamp: Date(timeIntervalSince1970: 3), ticks: second, previous: first, window: .hold, logicalCoreCount: 8,
-                                              memoryUsedBytes: 330_000, memoryTotalBytes: 1_000_000)
-        XCTAssertNil(tooSoon.cpuUsagePercent)
-        XCTAssertEqual(tooSoon.memoryUsedBytes, 330_000)
-        let failedTicks = SystemLoadReader.sample(timestamp: Date(timeIntervalSince1970: 6), ticks: nil, previous: second, window: .measure(3), logicalCoreCount: 8,
-                                                  memoryUsedBytes: nil, memoryTotalBytes: nil)
-        XCTAssertNil(failedTicks.cpuUsagePercent)
-        XCTAssertNil(failedTicks.memoryUsedBytes)
-        XCTAssertNil(failedTicks.memoryUsedPercent)
-        requireSendable(later)
-    }
-
-    func testLoadSampleMemoryPercentNeedsPositiveTotal() {
-        XCTAssertNil(SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil, memoryUsedBytes: 0, memoryTotalBytes: 0).memoryUsedPercent)
-        XCTAssertNil(SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil, memoryUsedBytes: 5, memoryTotalBytes: nil).memoryUsedPercent)
-        XCTAssertEqual(SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil, memoryUsedBytes: 0, memoryTotalBytes: 8).memoryUsedPercent!, 0, accuracy: 0)
-        XCTAssertEqual(SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil, memoryUsedBytes: 8, memoryTotalBytes: 8).memoryUsedPercent!, 100, accuracy: 0)
-        XCTAssertEqual(SystemLoadSample(timestamp: Date(), cpuUsagePercent: nil, memoryUsedBytes: 9, memoryTotalBytes: 8).memoryUsedPercent!, 100, accuracy: 0)
+    func testMemoryUsedPercentNeedsAPositiveTotal() {
+        func memory(used: UInt64, total: UInt64) -> MemoryStats {
+            MemoryStats(totalBytes: total, usedBytes: used, availableBytes: total &- used, compressedBytes: 0, swapUsedBytes: nil,
+                        pressure: .normal)
+        }
+        XCTAssertNil(memory(used: 0, total: 0).usedPercent)
+        XCTAssertEqual(memory(used: 0, total: 8).usedPercent ?? -1, 0, accuracy: 0)
+        XCTAssertEqual(memory(used: 330_000, total: 1_000_000).usedPercent ?? -1, 33, accuracy: 0.0001)
+        XCTAssertEqual(memory(used: 8, total: 8).usedPercent ?? -1, 100, accuracy: 0)
+        XCTAssertEqual(memory(used: 9, total: 8).usedPercent ?? -1, 100, accuracy: 0)
     }
 
     // MARK: Fixtures

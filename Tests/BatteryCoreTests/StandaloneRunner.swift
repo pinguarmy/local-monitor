@@ -74,6 +74,7 @@ struct StandaloneRunner {
             ("telemetry needs a present battery", PowerTelemetryTests().testSnapshotCarriesTelemetryOnlyForAPresentBattery),
             ("skipped registry containers", PowerTelemetryTests().testContainerReadsAreSkippedOnlyWhenDecodeWouldNotUseThem),
             ("system power Codable", PowerTelemetryTests().testSystemPowerRoundTripsAndOldJSONStillDecodes),
+            ("narrow battery power read", PowerTelemetryTests().testNarrowPowerReadKeepsTheDecodersChecks),
             ("time and adapter Codable", tests.testTimeAndAdapterFieldsRoundTripAndOldJSONStillDecodes),
             ("nominal charge capacity", tests.testNominalChargeCapacityIsReadInMAhAndRoundTrips)
         ]

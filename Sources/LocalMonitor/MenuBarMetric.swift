@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import SystemCore
 
 /// What the menu bar item shows. Raw values are stored in UserDefaults and double as
 /// `--menu-bar-metric` arguments, so they must not be renamed; new styles get short ones.
@@ -14,35 +15,24 @@ enum MenuBarMetric: String, CaseIterable {
     case network
     case iconOnly
 
-    /// The cheapest reader that has what a style shows.
-    enum Reader: Equatable {
-        /// Nothing is sampled (battery uses power events, icon only shows a glyph).
-        case none
-        /// `SystemLoadReader`: total CPU and memory in one host call each (about 20 µs).
-        case load
-        /// `PerCoreLoadReader`: the core bars (one `host_processor_info`, about 0.1 ms).
-        case cores
-        /// `InterfaceRateReader`: network rates (the routing-table listing, about 0.36 ms).
-        case network
-    }
-
     var label: String { L10n.menuBarMetric(self) }
 
-    /// Which background reader a style needs while the panel is closed. Core bars and network
-    /// each use a narrow SystemCore reader that reads only what they draw, instead of a full
-    /// `SystemReader` snapshot (GPU registry, memory, disk drivers, volumes) of which nothing
-    /// was shown: about 7x and 2x cheaper per read on an M2.
-    var reader: Reader {
+    /// What the style needs read while nothing else reads (the recorder off and the panel
+    /// closed): CPU and memory for the numbers and the two lines, the per-core ticks for the
+    /// core bars (they also give the total), the interface counters for network; nothing for
+    /// battery and icon only. Each is a few kernel calls; the GPU registry, the disk drivers
+    /// and the volume list are left out.
+    var parts: SystemReadParts {
         switch self {
-        case .cpu, .memory, .cpuGraph, .cpuMemory: return .load
-        case .cores: return .cores
+        case .cpu, .memory, .cpuGraph, .cpuMemory: return [.cpu, .memory]
+        case .cores: return .cpu
         case .network: return .network
-        case .battery, .iconOnly: return .none
+        case .battery, .iconOnly: return []
         }
     }
 
-    /// Everything but battery and icon only reads in the background while the panel is closed.
-    var needsLoadSampling: Bool { reader != .none }
+    /// Everything but battery and icon only shows a live reading.
+    var needsLoadSampling: Bool { !parts.isEmpty }
 
     /// Styles drawn as one template image (`MenuBarGraphic`) instead of a glyph and a title.
     var isGraphic: Bool {

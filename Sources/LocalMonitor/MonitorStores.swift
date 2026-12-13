@@ -78,36 +78,37 @@ final class SystemStore: ObservableObject {
         self.sampling.set(sampling)
     }
 
-    /// Records a measured sample and publishes it unchanged; called for every sample of a
-    /// session while the recorder is off. Only the first one gets carried values next to it,
-    /// and a gap in the history before it when an earlier session left samples there.
-    func publish(_ measured: SystemSnapshot) {
-        let isFirstOfSession = !sessionHasSnapshot
-        recorded.append(RecordedPoint(measured), startsSession: isFirstOfSession)
-        finishPublishing(measured, isFirstOfSession: isFirstOfSession)
-    }
-
-    /// Publishes a sample the recorder has already recorded, with its history as of that
-    /// sample (`SystemRecorder.readForPanel`).
+    /// Publishes a sample the recorder has recorded, with its history as of that sample
+    /// (`SystemRecorder.readForPanel`), unchanged. Only the first one of a session gets
+    /// carried values next to it.
     func publish(_ measured: SystemSnapshot, recorded: RecordedHistory) {
         self.recorded = recorded
-        finishPublishing(measured, isFirstOfSession: !sessionHasSnapshot)
-    }
-
-    /// Shows the recorder's history without a new snapshot: the panel opens on the charts as
-    /// recorded, before its first read is back.
-    func showRecorded(_ recorded: RecordedHistory) {
-        objectWillChange.send()
-        self.recorded = recorded
-    }
-
-    private func finishPublishing(_ measured: SystemSnapshot, isFirstOfSession: Bool) {
+        let isFirstOfSession = !sessionHasSnapshot
         sessionHasSnapshot = true
         carried = isFirstOfSession
             ? SnapshotContinuity.carried(for: measured,
                                          previouslyDisplayed: SnapshotContinuity.displayed(snapshot, carried: carried))
             : .none
         snapshot = measured
+    }
+
+    /// Shows the recorder's history without a new snapshot: the panel opens on the charts as
+    /// recorded, before its first read is back, and the battery power chart follows the
+    /// recorder's own reads.
+    func showRecorded(_ recorded: RecordedHistory) {
+        objectWillChange.send()
+        self.recorded = recorded
+    }
+}
+
+/// What the menu bar item shows for its style: the recorder's latest reading for it
+/// (`MenuBarFeed`); nil before the first, and for a style without a live reading.
+@MainActor
+final class MenuBarStore: ObservableObject {
+    @Published private(set) var reading: MenuBarReading?
+
+    func publish(_ reading: MenuBarReading?) {
+        if reading != self.reading { self.reading = reading }
     }
 }
 

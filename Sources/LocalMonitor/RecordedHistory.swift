@@ -1,13 +1,13 @@
 import Foundation
 import SystemCore
 
-// The in-memory store behind the System and Memory charts: up to 24 hours at three
-// resolutions, nothing written to disk. Pure values: the recorder owns one on its queue and
-// hands copies to the main actor, the checks drive one directly.
+// The in-memory store behind the System, Memory and battery power charts: up to 24 hours at
+// three resolutions, nothing written to disk. Pure values: the recorder owns one on its queue
+// and hands copies to the main actor, the checks drive one directly.
 
 /// What the charts draw, in the order the tiers store it.
 enum RecordedMetric: Int, CaseIterable {
-    case cpu, memoryUsed, gpu, download, upload, diskRead, diskWrite
+    case cpu, memoryUsed, gpu, download, upload, diskRead, diskWrite, batteryPower
 }
 
 /// One recorded moment: the charted values of a snapshot, as measured. A value that was not
@@ -23,9 +23,12 @@ struct RecordedPoint: Equatable {
     var upload: Double?
     var diskRead: Double?
     var diskWrite: Double?
+    /// The battery's power in watts, positive while it charges (`BatteryReader.readPower`).
+    var batteryPower: Double?
 
     init(time: Date, cpu: Double? = nil, cores: [Double?] = [], memoryUsed: Double? = nil, gpu: Double? = nil,
-         download: Double? = nil, upload: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil) {
+         download: Double? = nil, upload: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil,
+         batteryPower: Double? = nil) {
         self.time = time
         self.cpu = Self.finite(cpu)
         self.cores = cores.map(Self.finite)
@@ -35,15 +38,18 @@ struct RecordedPoint: Equatable {
         self.upload = Self.finite(upload)
         self.diskRead = Self.finite(diskRead)
         self.diskWrite = Self.finite(diskWrite)
+        self.batteryPower = Self.finite(batteryPower)
     }
 
-    /// The same values `SystemHistory.append` records for a snapshot.
-    init(_ snapshot: SystemSnapshot) {
+    /// The same values `SystemHistory.append` records for a snapshot, and the battery's power
+    /// read with it.
+    init(_ snapshot: SystemSnapshot, batteryPower: Double? = nil) {
         let cores = (snapshot.cpu?.cores ?? []).sorted { $0.index < $1.index }.map { $0.usagePercent }
         self.init(time: snapshot.timestamp, cpu: snapshot.cpu?.usagePercent, cores: cores,
                   memoryUsed: snapshot.memory.map { Double($0.usedBytes) }, gpu: snapshot.gpu?.utilizationPercent,
                   download: snapshot.network?.downloadBytesPerSecond, upload: snapshot.network?.uploadBytesPerSecond,
-                  diskRead: snapshot.diskIO?.readBytesPerSecond, diskWrite: snapshot.diskIO?.writeBytesPerSecond)
+                  diskRead: snapshot.diskIO?.readBytesPerSecond, diskWrite: snapshot.diskIO?.writeBytesPerSecond,
+                  batteryPower: batteryPower)
     }
 
     static func gap(at time: Date) -> RecordedPoint { RecordedPoint(time: time) }
@@ -62,6 +68,7 @@ struct RecordedPoint: Equatable {
         case .upload: return upload
         case .diskRead: return diskRead
         case .diskWrite: return diskWrite
+        case .batteryPower: return batteryPower
         }
     }
 
@@ -75,6 +82,7 @@ struct RecordedPoint: Equatable {
         case .upload: upload = value
         case .diskRead: diskRead = value
         case .diskWrite: diskWrite = value
+        case .batteryPower: batteryPower = value
         }
     }
 
@@ -189,6 +197,7 @@ struct BucketTier: Equatable {
     struct BucketMeans: Equatable {
         var cpu: Float = .nan, memoryUsed: Float = .nan, gpu: Float = .nan
         var download: Float = .nan, upload: Float = .nan, diskRead: Float = .nan, diskWrite: Float = .nan
+        var batteryPower: Float = .nan
 
         static let empty = BucketMeans()
 
@@ -202,6 +211,7 @@ struct BucketTier: Equatable {
                 case .upload: return upload
                 case .diskRead: return diskRead
                 case .diskWrite: return diskWrite
+                case .batteryPower: return batteryPower
                 }
             }
             set {
@@ -213,6 +223,7 @@ struct BucketTier: Equatable {
                 case .upload: upload = newValue
                 case .diskRead: diskRead = newValue
                 case .diskWrite: diskWrite = newValue
+                case .batteryPower: batteryPower = newValue
                 }
             }
         }
@@ -332,24 +343,23 @@ struct RecordedHistory: Equatable {
 
     var isEmpty: Bool { fine.isEmpty }
 
-    /// Gap markers the fine tier gets before the first sample of a session: one when the pause
-    /// is not padded (the panel's own sessions while the recorder is off, as before), else as
-    /// many as the unmeasured time would have held at `interval`, so a 10-minute chart after a
-    /// 3-minute sleep shows 3 minutes of nothing. At least one either way, so no line ever
-    /// joins two sessions; at most the tier's capacity.
-    static func gapMarkerCount(pause: TimeInterval, interval: TimeInterval, capacity: Int, padsPause: Bool) -> Int {
-        guard padsPause, pause.isFinite, interval > 0 else { return 1 }
+    /// Gap markers the fine tier gets before the first sample of a session: as many as the
+    /// unmeasured time would have held at `interval`, so a 10-minute chart after a 3-minute
+    /// sleep shows 3 minutes of nothing. At least one, so no line ever joins two sessions; at
+    /// most the tier's capacity.
+    static func gapMarkerCount(pause: TimeInterval, interval: TimeInterval, capacity: Int) -> Int {
+        guard pause.isFinite, interval > 0 else { return 1 }
         let missed = (pause / interval).rounded() - 1
         return Int(min(Double(max(1, capacity)), max(1, missed)))
     }
 
-    /// Records one sample in every tier. `startsSession`: nothing was measured since the
-    /// previous sample (sleep, a locked screen, the recorder or the panel off, launch); the
-    /// fine tier gets gap markers first (`gapMarkerCount`), the coarse tiers need none.
-    mutating func append(_ point: RecordedPoint, startsSession: Bool, interval: TimeInterval = 2, padsPause: Bool = false) {
+    /// Records one sample in every tier. `startsSession`: nothing was recorded since the
+    /// previous sample (sleep, a locked screen, the recorder off with the panel closed,
+    /// launch); the fine tier gets gap markers first (`gapMarkerCount`), the coarse tiers need none.
+    mutating func append(_ point: RecordedPoint, startsSession: Bool, interval: TimeInterval = 2) {
         if startsSession, let last = fine.lastTime {
             let pause = point.time.timeIntervalSince(last)
-            let markers = Self.gapMarkerCount(pause: pause, interval: interval, capacity: fine.capacity, padsPause: padsPause)
+            let markers = Self.gapMarkerCount(pause: pause, interval: interval, capacity: fine.capacity)
             let spacing = pause > 0 ? pause / Double(markers + 1) : 0
             for index in 1...markers {
                 fine.append(.gap(at: last.addingTimeInterval(spacing * Double(index))))
