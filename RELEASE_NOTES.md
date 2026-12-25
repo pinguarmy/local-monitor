@@ -13,8 +13,10 @@ Charts without holes for the time the screen was off, and fixes from a review of
 - Developer Mode: many tabs or long names no longer overflow the strip; a window made by dragging the panel off starts reading at once; the sleep and wake band stays current, and the header no longer says "paused" beside it; a dragged block can go back over the one it passed; renaming a tab follows it when another is deleted; the arrow keys no longer also move a table's selection while editing; the window has no ⌘P, which did nothing there.
 - Purgeable space follows the free space between its reads.
 - Launch at Login opens Login Items in System Settings when macOS wants the approval there. The Network and CPU and Memory menu bar styles show dashes, not an empty place, before their first reading.
-- The Intel build under Rosetta measures each app's CPU time in the right unit. A pinned panel and Developer Mode's window can be edited side by side.
+- The Intel build under Rosetta showed each app's CPU about 42 times too low; it now reads right. A pinned panel and Developer Mode's window can be edited side by side.
 - Command line: `--watch` skips the times it missed instead of catching up in a burst.
+
+Thanks to @pinguarmy, who found the holes in the charts, asked for the review and confirmed the M5 core names on their own Mac.
 
 ## v0.6.0 Beta
 
