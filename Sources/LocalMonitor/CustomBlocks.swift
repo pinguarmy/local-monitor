@@ -739,8 +739,8 @@ private struct GPUAppsBlock: View {
 }
 
 /// How long the Mac has been awake and since when, and its last sleep; at four columns and two
-/// rows the last 24 hours as a band, lit where the recorder recorded (awake, screen on: it
-/// stops while the Mac sleeps, the display sleeps or the screen is locked). No read of its
+/// rows the last 24 hours as a band, lit where the recorder recorded (awake: it stops only
+/// while the Mac sleeps). No read of its
 /// own: the band is the recorded history the charts draw.
 @MainActor
 private struct SleepWakeBlock: View {
@@ -766,8 +766,7 @@ private struct SleepWakeBlock: View {
                             .equatable()
                             .help(L10n.awakeBandHelp)
                             .padding(.top, 10)
-                        // What the cells mean: the recorder stops while the Mac sleeps, and also
-                        // while the display sleeps or the screen is locked.
+                        // What the cells mean: the recorder stops only while the Mac sleeps.
                         DSMetaLine(items: [.symbolReading("square.fill", L10n.awakeBandAwake),
                                            .symbolReading("square.fill", L10n.awakeBandAsleep, ink: .track)])
                             .equatable()

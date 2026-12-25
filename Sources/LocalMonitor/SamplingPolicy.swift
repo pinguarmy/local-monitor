@@ -249,8 +249,9 @@ enum PanelVisibility {
 
 /// Why nothing on screen can be seen even though the popover may still be "shown": the Mac is
 /// asleep, its display is asleep, the screen is locked, or the login session is not the active
-/// one (fast user switching). Any of them suspends every read, panel and menu bar alike, until
-/// it ends. Pure value; `AppDelegate` keeps one and feeds it the workspace notifications.
+/// one (fast user switching). Any of them suspends the panel's and the menu bar's reads until
+/// it ends; Record in Background stops only for `systemAsleep`, when nothing can run, so a
+/// dark or locked screen leaves no hole in the charts. Pure value; `AppDelegate` keeps one and feeds it the workspace notifications.
 struct PanelSuspension: Equatable {
     var systemAsleep = false
     var displayAsleep = false

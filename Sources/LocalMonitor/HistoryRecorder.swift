@@ -25,6 +25,9 @@ struct RecorderPlan: Equatable, Sendable {
     var panelSampling = false
     /// The panel is open: the recorder's own reads go to the main actor too (the tab strip).
     var panelOpen = false
+    /// Nothing on screen can be seen (display asleep, screen locked, another login session in
+    /// front) while the Mac is awake: the recorder goes on and the menu bar gets nothing.
+    var away = false
     var lowPower = false
 
     static let stopped = RecorderPlan(interval: nil)
@@ -148,6 +151,7 @@ final class SystemRecorder: @unchecked Sendable {
                 forgetSession()
                 return
             }
+            if previous.away, !next.away { resumeFeed() }
             if timer == nil || needsSession {
                 startSession(interval: interval)
             } else if !next.panelSampling, !next.parts.isSubset(of: lastParts) {
@@ -190,11 +194,22 @@ final class SystemRecorder: @unchecked Sendable {
         queue.async { [self] in
             feed = metrics.isEmpty ? nil : MenuBarFeed(metrics: metrics, generation: generation)
             self.deliver = deliver
-            if let latest = latestSnapshot, var current = feed {
-                if let readings = current.consume(latest, read: .extra, divisor: 1) { deliver(readings, generation) }
-                feed = current
-            }
+            feedLatest()
         }
+    }
+
+    /// The screen can be seen again: the menu bar takes the latest read at once instead of
+    /// showing the value from before until its next tick.
+    private func resumeFeed() {
+        feed?.resume()
+        feedLatest()
+    }
+
+    /// Hands the latest read to a feed that has delivered nothing yet.
+    private func feedLatest() {
+        guard let latest = latestSnapshot, var current = feed else { return }
+        if let readings = current.consume(latest, read: .extra, divisor: 1) { deliver?(readings, current.generation) }
+        feed = current
     }
 
     // MARK: Reads on the queue
@@ -246,14 +261,15 @@ final class SystemRecorder: @unchecked Sendable {
         } else {
             panelReads += 1
         }
-        if feed != nil {
+        let feeds = feed != nil && !plan.away
+        if feeds {
             menuReads += 1
             menuReadNanoseconds += elapsed
         }
         let copy: RecordedHistory? = records && !hidden ? history : nil
         lock.unlock()
         lastRecorded = records
-        if var current = feed {
+        if feeds, var current = feed {
             let divisor = SamplingPolicy.menuBarTickDivisor(recorderInterval: plan.interval ?? 2, lowPower: plan.lowPower)
             if let readings = current.consume(snapshot, read: starts ? .first : kind, divisor: divisor) {
                 deliver?(readings, current.generation)
@@ -368,6 +384,23 @@ struct MenuBarFeed {
         self.generation = generation
     }
 
+    /// After a time in which it was given nothing: warms up again, and the next read is
+    /// delivered even if it draws the same as the last one.
+    mutating func resume() {
+        delivered = nil
+        warming = true
+        clearMeans()
+    }
+
+    private mutating func clearMeans() {
+        cpu = Mean()
+        download = Mean()
+        upload = Mean()
+        gpu = Mean()
+        cores = [:]
+        ticks = 0
+    }
+
     /// The readings to deliver for this read, one per style, or nil.
     mutating func consume(_ snapshot: SystemSnapshot, read: RecorderRead, divisor: Int) -> [MenuBarReading]? {
         cpu.add(snapshot.cpu?.usagePercent)
@@ -396,12 +429,7 @@ struct MenuBarFeed {
         let values = MenuBarValues(cpu: cpu.value, memory: snapshot.memory?.usedPercent, cores: averaged,
                                    download: download.value, upload: upload.value, gpu: gpu.value)
         let readings = metrics.map { builder.reading(metric: $0, values) }
-        cpu = Mean()
-        download = Mean()
-        upload = Mean()
-        gpu = Mean()
-        cores = [:]
-        ticks = 0
+        clearMeans()
         guard readings != delivered else { return nil }
         delivered = readings
         return readings

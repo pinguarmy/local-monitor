@@ -146,6 +146,8 @@ final class MonitorModel: ObservableObject {
     private var panelVisible = false
     /// The panel is visible and nothing suspends it: the recorder keeps the history.
     private var panelOpen = false
+    /// Nothing on screen can be seen (`PanelSuspension.isSuspended`): the panel and the menu
+    /// bar read nothing; Record in Background goes on while the Mac itself is awake.
     private var sleeping = false
     /// At most one system read runs at a time.
     private var inFlight = false
@@ -164,8 +166,7 @@ final class MonitorModel: ObservableObject {
     /// reads while one of them is visible. Created by its first use.
     private(set) lazy var recorder: SystemRecorder = makeRecorder()
     private(set) var recorderEnabled = false
-    /// The Mac, its display or the screen is asleep or locked (`PanelSuspension`): the recorder
-    /// pauses. Set by `AppDelegate`; `sleeping` covers the same while the panel is shown.
+    /// The Mac is asleep (`PanelSuspension.systemAsleep`): the recorder pauses. Set by `AppDelegate`.
     private var recorderSuspended = false
     /// The app is quitting: nothing reads again.
     private var terminated = false
@@ -280,12 +281,13 @@ final class MonitorModel: ObservableObject {
     /// cadence follows the tab (every tick on Memory, every third on System). Restarting there
     /// would add a sample to every trace and take the early reads again, on every ⌘1 / ⌘2.
     private func configureSystemSampling(pageChange: Bool = false) {
-        let suspended = terminated || recorderSuspended || sleeping
+        let stopped = terminated || recorderSuspended
+        let suspended = stopped || sleeping
         let open = panelVisible && !suspended
         let panel = suspended ? nil
             : SamplingPolicy.systemInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping, lowPower: lowPower)
         let hasBattery = battery.map { $0.snapshot.availability != .absent } ?? false
-        recorder.apply(SamplingPolicy.recorderPlan(enabled: recorderEnabled, suspended: suspended, panelOpen: open,
+        recorder.apply(SamplingPolicy.recorderPlan(enabled: recorderEnabled, suspended: stopped, away: sleeping, panelOpen: open,
                                                    panelSampling: panel != nil, menuBar: menuBarItems,
                                                    hasBattery: hasBattery, lowPower: lowPower))
         if open != panelOpen {
@@ -740,7 +742,9 @@ final class MonitorModel: ObservableObject {
             light: latestSample.map { LightLoad(cpuPercent: $0.cpu?.usagePercent, memoryPercent: $0.memory?.usedPercent) }))
     }
 
-    func stop() { updateVisibility(false) }
+    /// The panel closed. Whether the screen can be seen does not change with it: a panel closed
+    /// by the screen locking must not start the menu bar's reads.
+    func stop() { updateVisibility(false, sleeping: sleeping) }
 
     // MARK: Recorder
 
@@ -807,7 +811,7 @@ final class MonitorModel: ObservableObject {
         configureSystemSampling()
     }
 
-    /// Sleep, display sleep, screen lock, fast user switching (`PanelSuspension`).
+    /// The Mac goes to sleep or wakes (`PanelSuspension.systemAsleep`).
     func setRecorderSuspended(_ suspended: Bool) {
         guard suspended != recorderSuspended else { return }
         recorderSuspended = suspended

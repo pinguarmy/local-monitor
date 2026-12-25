@@ -17,6 +17,7 @@ func runRecorderChecks(_ check: (Bool, String) -> Void) {
     runChartRangeChecks(check)
     runRecorderPolicyChecks(check)
     runMenuBarFeedChecks(check)
+    runAwayFeedChecks(check)
     runRecorderEngineChecks(check)
     runRecorderPartsChecks(check)
     runFedQuietChecks(check)
@@ -243,15 +244,21 @@ private func runChartRangeChecks(_ check: (Bool, String) -> Void) {
 // MARK: - Policy
 
 private func runRecorderPolicyChecks(_ check: (Bool, String) -> Void) {
-    func plan(enabled: Bool = false, suspended: Bool = false, open: Bool = false, sampling: Bool = false,
+    func plan(enabled: Bool = false, suspended: Bool = false, away: Bool = false, open: Bool = false, sampling: Bool = false,
               menuBar: MenuBarMetric = .battery, battery: Bool = true, lowPower: Bool = false) -> RecorderPlan {
-        SamplingPolicy.recorderPlan(enabled: enabled, suspended: suspended, panelOpen: open, panelSampling: sampling,
+        SamplingPolicy.recorderPlan(enabled: enabled, suspended: suspended, away: away, panelOpen: open, panelSampling: sampling,
                                     menuBar: [menuBar], hasBattery: battery, lowPower: lowPower)
     }
     check(plan() == .stopped && plan(menuBar: .iconOnly) == .stopped,
           "off, the panel closed, a battery or icon-only menu bar: nothing reads")
     check(plan(enabled: true, suspended: true, open: true, menuBar: .cpu) == .stopped,
-          "asleep, display asleep or locked: nothing reads")
+          "asleep: nothing reads")
+    let away = plan(enabled: true, away: true, open: true, sampling: true, menuBar: .cpu)
+    check(away.interval == 2 && away.records && away.parts == .background && away.battery && away.away
+            && !away.panelOpen && !away.panelSampling,
+          "display asleep or locked: the background recording goes on, for no panel")
+    check(plan(away: true, open: true, sampling: true, menuBar: .cpu) == .stopped,
+          "display asleep or locked with the recorder off: nothing reads, for the menu bar or a pinned panel")
     let recording = plan(enabled: true)
     check(recording.interval == 2 && plan(enabled: true, lowPower: true).interval == 5 && recording.parts == .background
             && recording.records && recording.battery && !recording.panelOpen,
@@ -328,6 +335,35 @@ private func runMenuBarFeedChecks(_ check: (Bool, String) -> Void) {
     let rates = network.consume(makeSystemSnapshot(at: 4, usage: nil, download: 500, upload: 50), read: .tick, divisor: 2)?.first
     check(rates?.graphic == .network(DSMenuBarNetwork(uploadBytesPerSecond: 40, downloadBytesPerSecond: 400)),
           "network rates are averaged over the ticks")
+}
+
+/// While nothing on screen can be seen the recorder records and the menu bar gets nothing; it
+/// gets the latest read at once when it can be seen again.
+@MainActor
+private func runAwayFeedChecks(_ check: (Bool, String) -> Void) {
+    let reads = Locked(0)
+    let delivered = Locked<[Int?]>([])
+    let queue = DispatchQueue(label: "local.monitor.tests.away", qos: .utility)
+    let recorder = SystemRecorder(queue: queue, read: { _ in
+        let count: Int = reads.update { $0 += 1; return $0 }
+        return makeSystemSnapshot(at: Double(count) * 2, usage: Double(min(count, 90)))
+    }, resetBaselines: { _ in })
+    recorder.setMenuBarFeed(metrics: [.cpu], generation: 1) { readings, _ in delivered.update { $0.append(readings[0].cpuPercent) } }
+    recorder.apply(RecorderPlan(interval: 0.2))
+    check(pumpMainRunLoop(timeout: 3) { delivered.get().count >= 2 }, "in view: the menu bar is fed")
+    recorder.apply(RecorderPlan(interval: 0.2, away: true))
+    queue.sync {}
+    let quiet = delivered.get().count
+    let before = reads.get()
+    check(pumpMainRunLoop(timeout: 3) { reads.get() >= before + 3 }, "out of view: the recorder goes on")
+    queue.sync {}
+    check(delivered.get().count == quiet, "and the menu bar is left alone")
+    check(!recorder.currentHistory().fine.suffix(300).contains { $0.isGap }, "the time out of view is no gap")
+    recorder.apply(RecorderPlan(interval: 60))
+    queue.sync {}
+    check(delivered.get().count == quiet + 1 && delivered.get().last == recorder.latestSnapshot?.cpu?.usagePercent.map { Int($0) },
+          "in view again: the latest read is shown at once")
+    recorder.apply(.stopped)
 }
 
 // MARK: - Recorder engine
@@ -546,6 +582,17 @@ private func runMenuBarModelChecks(_ check: (Bool, String) -> Void) {
     check(parts.get().count == asleep, "nothing reads while the Mac sleeps")
     monitor.setRecorderSuspended(false)
     check(pumpMainRunLoop(timeout: 2) { parts.get().count > asleep }, "the reads resume on wake")
+    // Locked with the panel closed by it: `stop` must not take the lock for over.
+    monitor.updateVisibility(true, sleeping: true)
+    monitor.stop()
+    pumpMainRunLoop(timeout: 0.1) { false }
+    let hiddenReads = parts.get().count
+    pumpMainRunLoop(timeout: 0.5) { false }
+    monitor.setMenuBarMetric(.cpu)
+    pumpMainRunLoop(timeout: 0.5) { false }
+    check(parts.get().count == hiddenReads, "nothing reads for a menu bar behind a locked screen")
+    monitor.updateVisibility(false)
+    check(pumpMainRunLoop(timeout: 2) { monitor.menuBar.reading?.cpuPercent == 42 }, "it is fed again once unlocked")
     monitor.setMenuBarMetric(.iconOnly)
     pumpMainRunLoop(timeout: 0.1) { false }
     let iconOnly = parts.get().count
@@ -626,16 +673,24 @@ private func runRecordedModelChecks(_ check: (Bool, String) -> Void) {
           "after the close: no process sweep, no Wi-Fi or temperature read, only the recorder's counters")
     check(monitor.tabValues.values.cpuPercent == nil, "a closed panel's strip keeps no CPU value")
 
-    // Suspended (locked screen): paused, and a gap when it resumes.
+    // Locked screen, the Mac awake: the recording goes on, without a gap.
+    monitor.updateVisibility(false, sleeping: true)
+    let locked = parts.get().count
+    check(pumpMainRunLoop(timeout: 5) { parts.get().count >= locked + 2 } && parts.get().last == .background,
+          "the recorder goes on behind a locked screen")
+    check(!monitor.recorder.currentHistory().fine.suffix(300).contains { $0.isGap }, "the locked time is no gap")
+    monitor.updateVisibility(false)
+
+    // The Mac asleep: paused, and a gap when it resumes.
     monitor.setRecorderSuspended(true)
     pumpMainRunLoop(timeout: 0.1) { false }
     let paused = parts.get().count
     pumpMainRunLoop(timeout: 0.6) { false }
-    check(parts.get().count == paused, "nothing is recorded while the screen is locked")
+    check(parts.get().count == paused, "nothing is recorded while the Mac sleeps")
     monitor.setRecorderSuspended(false)
-    check(pumpMainRunLoop(timeout: 2) { parts.get().count > paused }, "recording resumes when it is unlocked")
+    check(pumpMainRunLoop(timeout: 2) { parts.get().count > paused }, "recording resumes when it wakes")
     check(pumpMainRunLoop(timeout: 2) { monitor.recorder.currentHistory().fine.suffix(300).contains { $0.isGap } },
-          "the locked time is a gap")
+          "the time asleep is a gap")
 
     // Off with the panel closed and an icon-only menu bar: no reads; what was recorded stays.
     let before = monitor.recorder.currentHistory().fine.count

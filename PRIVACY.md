@@ -1,6 +1,6 @@
 # Privacy
 
-Local Monitor reads system counters and battery information locally. It does not make network requests, upload data or save a history. Readings are taken while you look at a tab. Unless you turn off Record in Background, a light recorder also reads CPU, GPU, memory, network and disk counters and the battery's power every 2 seconds while the panel is closed, so the charts have no gaps; it pauses while the Mac sleeps or the screen is locked. Chart history is kept in memory for up to 24 hours and is gone when the app quits. Nothing read is written to disk.
+Local Monitor reads system counters and battery information locally. It does not make network requests, upload data or save a history. Readings are taken while you look at a tab. Unless you turn off Record in Background, a light recorder also reads CPU, GPU, memory, network and disk counters and the battery's power every 2 seconds while the panel is closed, so the charts have no gaps; it goes on while the display is off, the screen is locked or another user's session is in front, and pauses while the Mac sleeps. Chart history is kept in memory for up to 24 hours and is gone when the app quits. Nothing read is written to disk.
 
 ## Data access
 

@@ -59,12 +59,12 @@ extension L10n {
     static var noSleepSinceStartup: String { tr(en: "no sleep since startup", zh: "开机后未睡眠") }
     /// The tooltip of the 24-hour band of the sleep and wake block.
     static var awakeBandHelp: String {
-        tr(en: "Lit where the Mac was awake with its screen on, as recorded in the background",
-           zh: "亮起处表示 Mac 唤醒且屏幕亮着（来自后台记录）")
+        tr(en: "Lit where the Mac was awake, as recorded in the background",
+           zh: "亮起处表示 Mac 处于唤醒状态（来自后台记录）")
     }
     /// The key under the band: a lit cell, an empty one.
     static var awakeBandAwake: String { tr(en: "awake", zh: "唤醒") }
-    static var awakeBandAsleep: String { tr(en: "asleep or screen off", zh: "睡眠或屏幕关闭") }
+    static var awakeBandAsleep: String { tr(en: "asleep", zh: "睡眠") }
     /// In place of the band while Record in Background is off.
     static var awakeBandNeedsRecording: String {
         tr(en: "Record in Background shows the last 24 hours here.", zh: "开启“后台记录”后，这里显示最近 24 小时。")

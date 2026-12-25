@@ -266,7 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// Sleep, display sleep, screen lock and fast user switching: while any of them holds,
-    /// nothing on screen can be seen, so the panel and the menu bar item stop reading.
+    /// nothing on screen can be seen, so the panel and the menu bar item stop reading. Record in
+    /// Background stops only while the Mac itself sleeps.
     private func observeVisibility() {
         let workspace = NSWorkspace.shared.notificationCenter
         let events: [(Notification.Name, PanelSuspension.Event)] = [
@@ -292,10 +293,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func visibilityEvent(_ event: PanelSuspension.Event) {
-        let wasSuspended = suspension.isSuspended
+        let previous = suspension
         suspension.apply(event)
         if event == .didWake { model.refresh() }
-        guard suspension.isSuspended != wasSuspended else { return }
+        // The Mac falling asleep behind a locked screen changes nothing on screen, but it stops
+        // the recorder.
+        guard suspension.isSuspended != previous.isSuspended || suspension.systemAsleep != previous.systemAsleep else { return }
         applyVisibility()
     }
 
@@ -304,10 +307,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// suspends the session; the menu bar item only while nothing does.
     func applyVisibility() {
         let suspended = suspension.isSuspended
-        monitor.setRecorderSuspended(suspended)
         let seen = PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended)
             || PanelVisibility.samples(shown: customWindow.isVisible, occluded: false, suspended: suspended)
+        // First what can be seen, so a recorder that starts again on wake knows whether the menu
+        // bar is there to be fed.
         monitor.updateVisibility(seen, sleeping: suspended)
+        monitor.setRecorderSuspended(suspension.systemAsleep)
     }
 
     /// Follows the shown panel's window: a pinned panel stays "shown" on another Space, behind

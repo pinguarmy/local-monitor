@@ -2,7 +2,7 @@ import SwiftUI
 
 // The line instruments: scope trace (CPU, memory used), mirror chart (network) with its rate
 // read-out, and the signed history (battery power). One Canvas each, drawn from an array of
-// optional samples, oldest first. A missing sample is a gap in the line.
+// optional samples, oldest first. A gap between readings is drawn as a faint straight segment.
 
 // MARK: - Scope trace
 
@@ -128,6 +128,7 @@ struct DSScopeTrace: View, Equatable {
         let lineEnd = geometry.lineEnd(labels: scale.labels)
         let middle = DSSeriesLayout.crisp((geometry.top + geometry.baseline) / 2)
         let lines = DSSeries.polylines(samples, layout: geometry.layout) { geometry.y($0, maximum: scale.maximum) }
+        let bridges = DSSeries.bridges(samples, layout: geometry.layout) { geometry.y($0, maximum: scale.maximum) }
         let hasTrace = DSSeries.presentCount(samples) >= 2
         let newest: Double? = samples.last ?? nil
         let accent = colors.accent
@@ -136,6 +137,7 @@ struct DSScopeTrace: View, Equatable {
             // Order: tinted area, then the grid on top of it (the inner 50 % rule stays a
             // dotted line through the tint instead of disappearing under it, as in the
             // mockups), then the baseline and the trace's line, then the end dot.
+            layer.dsBridges(bridges, baseline: geometry.baseline, ink: accent, lineWidth: 1.5, fillOpacity: 0.14)
             if hasTrace {
                 layer.dsTraceArea(lines, baseline: geometry.baseline, ink: accent, fillOpacity: 0.14)
             }
@@ -299,13 +301,17 @@ struct DSMirrorChart: View, Equatable {
         let upCeiling = G.ceiling(upload)
         let downLines = downCeiling.map { ceiling in DSSeries.polylines(download, layout: layout) { G.yDownload($0, ceiling: ceiling) } } ?? []
         let upLines = upCeiling.map { ceiling in DSSeries.polylines(upload, layout: layout) { G.yUpload($0, ceiling: ceiling) } } ?? []
+        let downBridges = downCeiling.map { ceiling in DSSeries.bridges(download, layout: layout) { G.yDownload($0, ceiling: ceiling) } } ?? []
+        let upBridges = upCeiling.map { ceiling in DSSeries.bridges(upload, layout: layout) { G.yUpload($0, ceiling: ceiling) } } ?? []
         context.drawLayer { layer in
             if downCeiling != nil {
                 layer.dsDotted(y: G.top, from: 0, to: plotWidth, color: gridColor)
+                layer.dsBridges(downBridges, baseline: G.center, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
                 layer.dsTrace(downLines, baseline: G.center, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
             }
             if upCeiling != nil {
                 layer.dsDotted(y: G.bottom, from: 0, to: plotWidth, color: gridColor)
+                layer.dsBridges(upBridges, baseline: G.center, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
                 layer.dsTrace(upLines, baseline: G.center, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
             }
             // The baseline goes on after the halves: it is the axis both stand on.
@@ -437,8 +443,8 @@ enum DSSignedGeometry {
 /// Battery power over time: charging above the zero line in the accent, discharging below it
 /// in ink2, on a symmetric scale of ± a nice ceiling (10 / 20 / 30 / 60 / 100 W) labelled in
 /// the gutter ("+10 W", "0", "−10"), with the axis's time labels below. 388 × 62 pt. Watts,
-/// positive while charging, oldest first. The line breaks at a missing sample and where the
-/// sign changes. A single reading is its "now" dot; none, the zero line only.
+/// positive while charging, oldest first. The line breaks where the sign changes, and leads
+/// faintly across missing samples. A single reading is its "now" dot; none, the zero line only.
 struct DSSignedHistory: View, Equatable {
     let samples: [Double?]
     var capacity: Int = 60
@@ -488,10 +494,13 @@ struct DSSignedHistory: View, Equatable {
         let parts = DSSeries.split(samples)
         let up = DSSeries.polylines(parts.positive, layout: layout) { G.y($0, ceiling: ceiling) }
         let down = DSSeries.polylines(parts.negative, layout: layout) { G.y($0, ceiling: ceiling) }
+        let bridges = DSSeries.signedBridges(samples, layout: layout) { G.y($0, ceiling: ceiling) }
         let newest: Double? = samples.last ?? nil
         context.drawLayer { layer in
             layer.dsDotted(y: G.top, from: 0, to: topEnd, color: gridColor)
             layer.dsDotted(y: G.bottom, from: 0, to: plotWidth, color: gridColor)
+            layer.dsBridges(bridges.negative, baseline: G.zero, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
+            layer.dsBridges(bridges.positive, baseline: G.zero, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
             layer.dsTrace(down, baseline: G.zero, ink: colors.ink2, lineWidth: 1.25, fillOpacity: 0.13)
             layer.dsTrace(up, baseline: G.zero, ink: colors.accent, lineWidth: 1.5, fillOpacity: 0.14)
             layer.dsLine(from: CGPoint(x: 0, y: G.zero), to: CGPoint(x: plotWidth, y: G.zero), color: axisColor)
