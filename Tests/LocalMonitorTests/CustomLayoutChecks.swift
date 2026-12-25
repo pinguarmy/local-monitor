@@ -310,7 +310,7 @@ private func runLayoutEditChecks(_ check: (Bool, String) -> Void) {
 private func runLibraryDragChecks(_ check: (Bool, String) -> Void) {
     let suite = "LocalMonitorChecks.libraryDrag"
     guard let defaults = UserDefaults(suiteName: suite) else { return check(false, "library drag: test defaults") }
-    let state = CustomPanelState(defaults: defaults, options: HarnessOptions(arguments: ["--layout-preset", "default", "--library"]))
+    let state = CustomPanelState(defaults: defaults, options: HarnessOptions(arguments: ["--developer-mode", "on", "--layout-preset", "default", "--library"]))
     let count = state.layout.tab.items.count
     let first = state.layout.tab.items[0].id
     let top = MonitorPanel.headerHeight + MonitorPanel.tabHeight
