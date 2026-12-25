@@ -146,6 +146,13 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(DSLegendLayout.origins(widths: [60], available: 388) == [0] && DSLegendLayout.origins(widths: [], available: 388).isEmpty, "ds one or no legend item")
     let tight = DSLegendLayout.origins(widths: [100, 100, 100, 100], available: 388)
     check(tight == [0, 106, 212, 318], "ds legend items never touch")
+    let gigabyte = 1_073_741_824.0
+    check(!DSLegendLayout.fits(widths: [100, 100, 100, 100], available: 388) && DSLegendLayout.fits(widths: [90, 90, 90, 90], available: 388)
+            && DSLegendLayout.gigabytes(12.34 * gigabyte, compact: false) == "12.34"
+            && DSLegendLayout.gigabytes(12.34 * gigabyte, compact: true) == "12.3"
+            && DSLegendLayout.gigabytes(128 * gigabyte, compact: true) == "128"
+            && DSLegendLayout.gigabytes(3.59 * gigabyte, compact: true) == "3.59",
+          "ds a legend with no room prints two-digit values with one decimal")
 
     // Composition: fixed order, missing parts drop out, zero is a real reading.
     let gb = 1_073_741_824.0

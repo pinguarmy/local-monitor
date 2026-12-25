@@ -198,6 +198,11 @@ private func runInterfaceChoiceChecks(_ check: (Bool, String) -> Void) {
                               intervalSeconds: 2, interfaces: [wifi, wired])
     check(SystemPageModel.primaryInterface(moving)?.name == "en7",
           "the header names the interface carrying the traffic now, not the one with most bytes since boot")
+    let header = SystemPageModel.network(moving, displayed: DeltaValues(), history: SystemHistory(), wifi: nil)
+    let totals = header?.meta.first { $0.key == L10n.totalKey }?.values.map { $0.text } ?? []
+    let expected = [DSFormat.memory(20_000_000), DSFormat.memory(1_000_000)].compactMap { $0?.spaced }
+    check(totals == ["↓ " + expected[0], "↑ " + expected[1]],
+          "the totals since boot are those of the interface the header names: \(totals)")
     let noRates = [wifi, wired].map {
         NetworkInterfaceStats(name: $0.name, kind: $0.kind, receivedBytes: $0.receivedBytes, sentBytes: $0.sentBytes,
                               downloadBytesPerSecond: nil, uploadBytesPerSecond: nil)

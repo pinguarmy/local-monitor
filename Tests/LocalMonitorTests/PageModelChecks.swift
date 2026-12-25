@@ -591,6 +591,8 @@ private func runChromeChecks(_ check: (Bool, String) -> Void) {
           "copy summary")
     check(PanelChromeModel.liveState(interval: 2) == "live · 2 s" && PanelChromeModel.liveState(interval: nil) == "paused",
           "live state")
+    check(PanelChromeModel.liveInterval(demand: SamplingDemand(activity: true), lowPower: false, hasBattery: true, deviceIssue: nil) == 2,
+          "a custom tab with only activity blocks says live, not paused")
     check(PanelChromeModel.liveInterval(page: .memory, lowPower: false, hasBattery: false, deviceIssue: nil) == 2
             && PanelChromeModel.liveInterval(page: .power, lowPower: true, hasBattery: true, deviceIssue: nil) == 10
             && PanelChromeModel.liveInterval(page: .power, lowPower: false, hasBattery: false, deviceIssue: nil) == nil

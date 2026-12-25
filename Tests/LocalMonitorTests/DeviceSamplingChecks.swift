@@ -6,7 +6,8 @@ import DeviceCore
 // tab is visible and the Mac is awake, a change triggers a silent read, ⌘R a read with
 // progress, and nothing is read anywhere else.
 
-/// A device source whose reads return a prepared result at once.
+/// A device source whose reads return a prepared result, at once or after `setDelay`. Like the
+/// real one it answers a read that overlaps another with `readInProgress`.
 private final class FakeDeviceSource: DeviceSource, @unchecked Sendable {
     private struct State {
         var running = false
@@ -14,6 +15,8 @@ private final class FakeDeviceSource: DeviceSource, @unchecked Sendable {
         var stops = 0
         var reads: [Bool] = []
         var result = DeviceSnapshot(status: .noDevice, message: "")
+        var delay: TimeInterval = 0
+        var reading = 0
         var onChange: (@MainActor @Sendable () -> Void)?
     }
     private let state = Locked(State())
@@ -25,6 +28,7 @@ private final class FakeDeviceSource: DeviceSource, @unchecked Sendable {
     var reads: [Bool] { state.get().reads }
 
     func setResult(_ result: DeviceSnapshot) { state.update { $0.result = result } }
+    func setDelay(_ delay: TimeInterval) { state.update { $0.delay = delay } }
 
     func start(onChange: @escaping @MainActor @Sendable () -> Void) {
         state.update { state in
@@ -45,9 +49,15 @@ private final class FakeDeviceSource: DeviceSource, @unchecked Sendable {
     }
 
     func read(timeout: TimeInterval, staleFallback: Bool) async -> DeviceSnapshot {
-        state.update { state -> DeviceSnapshot in
+        let begun = state.update { state -> (delay: TimeInterval, overlaps: Bool) in
             state.reads.append(staleFallback)
-            return state.result
+            state.reading += 1
+            return (state.delay, state.reading > 1)
+        }
+        if begun.delay > 0 && !begun.overlaps { try? await Task.sleep(nanoseconds: UInt64(begun.delay * 1_000_000_000)) }
+        return state.update { state -> DeviceSnapshot in
+            state.reading -= 1
+            return begun.overlaps ? DeviceSnapshot(status: .timedOut, message: "", issue: .readInProgress) : state.result
         }
     }
 
@@ -91,11 +101,26 @@ func runDeviceSamplingChecks(_ check: (Bool, String) -> Void) {
     check(monitor.showsDeviceProgress, "a manual refresh shows progress")
     check(pumpMainRunLoop { !monitor.showsDeviceProgress } && source.reads == [true, true, false], "a manual read is not stale")
 
+    // ⌘R twice and a plug-in while a read runs: the cards stay, and one more read follows it.
+    source.setDelay(0.15)
+    monitor.refreshVisiblePage()
+    check(pumpMainRunLoop { source.reads.count == 4 }, "a slow manual read starts")
+    monitor.refreshVisiblePage()
+    source.simulateChange()
+    monitor.refreshVisiblePage()
+    pumpMainRunLoop(timeout: 0.05) { false }
+    check(source.reads.count == 4 && monitor.showsDeviceProgress && monitor.devices?.devices.count == 1,
+          "a refresh during a read waits for it and keeps the cards")
+    check(pumpMainRunLoop { source.reads.count == 5 && !monitor.isReadingDevices } && source.reads.last == false
+            && monitor.devices?.issue == nil && monitor.devices?.devices.count == 1 && !monitor.showsDeviceProgress,
+          "then one more read, manual, takes the place of all that waited")
+    source.setDelay(0)
+
     // Suspended (screen locked): the subscription and its timer are released; waking resumes.
     monitor.updateVisibility(true, sleeping: true)
     check(!source.isRunning && !monitor.isDeviceTimerRunning && source.stops == 1, "suspension releases the subscription")
     monitor.updateVisibility(true)
-    check(source.isRunning && source.starts == 2 && pumpMainRunLoop { source.reads.count == 4 }, "waking subscribes and reads again")
+    check(source.isRunning && source.starts == 2 && pumpMainRunLoop { source.reads.count == 6 }, "waking subscribes and reads again")
 
     // Leaving the tab or closing the panel stops everything; a late change reads nothing.
     monitor.select(.system)

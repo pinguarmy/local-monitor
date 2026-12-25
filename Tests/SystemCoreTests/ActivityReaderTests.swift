@@ -76,6 +76,11 @@ final class ActivityReaderTests: XCTestCase {
         let plain = VolumeStats(name: "Macintosh HD", fileSystem: "apfs", totalBytes: 10, freeBytes: 5, availableBytes: 4, isRoot: true, isRemovable: false)
         XCTAssertNil(plain.importantUsageAvailableBytes)
         XCTAssertFalse(String(decoding: try SnapshotJSON.line(plain), as: UTF8.self).contains("Usage"))
+        // Between two queries the capacity follows the space available, so the purgeable part stays.
+        XCTAssertEqual(SystemMetrics.shifted(140, from: 100, to: 70), 110)
+        XCTAssertEqual(SystemMetrics.shifted(140, from: 100, to: 130), 170)
+        XCTAssertEqual(SystemMetrics.shifted(10, from: 100, to: 70), 0)
+        XCTAssertEqual(SystemMetrics.shifted(.max, from: 0, to: 1), .max)
         let rich = plain.withUsageCapacity(important: 6, opportunistic: 3)
         XCTAssertEqual(rich.importantUsageAvailableBytes, 6)
         XCTAssertEqual(rich.opportunisticUsageAvailableBytes, 3)

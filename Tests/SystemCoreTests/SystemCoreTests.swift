@@ -159,7 +159,8 @@ final class SystemCoreTests: XCTestCase {
         XCTAssertEqual(memory.swapTotalBytes, 4_000)
         XCTAssertEqual(memory.swapUsedBytes, 1_000)
         XCTAssertEqual(memory.compressorLogicalBytes, 120_000)
-        XCTAssertEqual(memory.compressionRatio!, 2.4, accuracy: 0.0001)
+        // 120,000 bytes in 50,000 of RAM and 1,000 of swap.
+        XCTAssertEqual(memory.compressionRatio!, 120.0 / 51.0, accuracy: 0.0001)
         XCTAssertEqual(memory.pageSizeBytes, 1000)
         XCTAssertEqual(memory.activity, activity)
     }

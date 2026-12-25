@@ -434,6 +434,17 @@ enum SystemMetrics {
         return number.uint64Value
     }
 
+    /// `value`, measured when a counter stood at `old`, moved by what the counter has changed
+    /// since; never below zero or past the largest value.
+    static func shifted(_ value: UInt64, from old: UInt64, to new: UInt64) -> UInt64 {
+        if new >= old {
+            let (sum, overflow) = value.addingReportingOverflow(new - old)
+            return overflow ? .max : sum
+        }
+        let drop = old - new
+        return value > drop ? value - drop : 0
+    }
+
     // MARK: CPU topology
 
     /// IODeviceTree "cluster-type" of a CPU: one or two bytes ("P\0" / "E\0"), or a string.

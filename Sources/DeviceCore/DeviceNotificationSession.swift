@@ -437,6 +437,8 @@ final class DeviceNotificationSession: @unchecked Sendable {
         let transports = targets.map { DeviceTransport(interfaceType: backend.interfaceType(of: $0.handle)) }
         /// Cards of this read reached over USB (or an unknown transport), for the duplicate check.
         var wiredCards: [ConnectedDeviceSnapshot] = []
+        /// Devices on a cable (or an unknown transport) that this read shows nothing of.
+        var unreadable: Set<Int> = []
         for index in DeviceTransportPolicy.readOrder(transports) {
             let target = targets[index]
             let transport = transports[index]
@@ -448,6 +450,7 @@ final class DeviceNotificationSession: @unchecked Sendable {
                 } else {
                     // The failure is shown as it is; the old reading must not come back later.
                     results.append((sequence: target.sequence, outcome: .failure(status)))
+                    if transport != .wifi { unreadable.insert(target.sequence) }
                     remember(target.sequence) { $0.lastGood = nil }
                 }
             }
@@ -516,7 +519,8 @@ final class DeviceNotificationSession: @unchecked Sendable {
         guard running else { return stopped }
         // A device that was detached while it was being read is not reported at all.
         let outcomes = results.filter { stillAttached.contains($0.sequence) }.map { $0.outcome }
-        return DeviceSnapshotAssembly.snapshot(outcomes: outcomes, frameworkLoaded: loaded)
+        return DeviceSnapshotAssembly.snapshot(outcomes: outcomes, frameworkLoaded: loaded,
+                                               unreadable: !unreadable.isDisjoint(with: stillAttached))
     }
 
     /// Why there is nothing to read. Call with the lock held.

@@ -104,6 +104,8 @@ final class MonitorModel: ObservableObject {
     private var peripheralRowCount: Int?
     /// At most one device read runs at a time, shown or silent.
     private(set) var isReadingDevices = false
+    /// A device read asked for while one was running, taken when that one is back.
+    private var pendingDeviceRead: (userInitiated: Bool, afterChange: Bool)?
     /// Refreshed by the Power tab's timer only; set by AppDelegate and by the previews, whose
     /// model is never visible and so never reads.
     weak var battery: BatteryModel? {
@@ -139,6 +141,10 @@ final class MonitorModel: ObservableObject {
     private var devicesReadThisSession = false
     private var deviceTimer: Timer?
     private var accessoryTimer: Timer?
+    /// The accessories are shown and read; turning true reads them at once.
+    private var accessoriesWanted = false
+    /// When the sleep and wake band last got the recorder's history on its own.
+    private var activityHistoryAt: TimeInterval?
     private var deviceRetry: Timer?
     private var deviceReadTask: Task<Void, Never>?
     private var devicesMonitored = false
@@ -574,12 +580,19 @@ final class MonitorModel: ObservableObject {
     private func configureAccessories() {
         let interval = SamplingPolicy.accessoryInterval(panelVisible: panelVisible, demand: demand, isSleeping: sleeping,
                                                         lowPower: lowPower)
-        if let accessoryTimer, accessoryTimer.timeInterval == interval { return }
-        let appeared = accessoryTimer == nil
+        // Asked of the demand, not of the timer: on a custom tab with only peripherals the timer
+        // runs already when the next tab shows accessories.
+        let wanted = interval != nil && demand.accessories
+        let appeared = wanted && !accessoriesWanted
+        accessoriesWanted = wanted
+        if let accessoryTimer, accessoryTimer.timeInterval == interval {
+            if appeared { readAccessories() }
+            return
+        }
         accessoryTimer?.invalidate()
         accessoryTimer = nil
         guard let interval else { return }
-        if appeared && demand.accessories { readAccessories() }
+        if appeared { readAccessories() }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -654,6 +667,7 @@ final class MonitorModel: ObservableObject {
             deviceReadTask?.cancel()
             deviceReadTask = nil
             isReadingDevices = false
+            pendingDeviceRead = nil
             deviceStore.setShowsProgress(false)
             deviceRetry?.invalidate()
             deviceRetry = nil
@@ -682,13 +696,21 @@ final class MonitorModel: ObservableObject {
     /// Manual refresh: revives a subscription that failed and reports the truthful result.
     func refreshDevices() { readDevices(userInitiated: true) }
 
-    /// One read through the subscription. A newer request replaces an older one (its result is
-    /// ignored); a result that arrives after the tab was hidden is ignored too.
+    /// One read through the subscription. Reads never overlap: the source answers a second one
+    /// at once with "still reading", which would take the cards away. A request that comes
+    /// during a read (⌘R, a device plugged in) is taken when that read is back, however many
+    /// there were. A result that arrives after the tab was hidden is ignored.
     private func readDevices(userInitiated: Bool, afterChange: Bool = false) {
         guard devicesMonitored, let source = devicesSource else { return }
         if userInitiated {
             // A no-op while the subscription is healthy.
             source.start { [weak self] in self?.readDevices(userInitiated: false, afterChange: true) }
+        }
+        if isReadingDevices {
+            pendingDeviceRead = (userInitiated: userInitiated || pendingDeviceRead?.userInitiated == true,
+                                 afterChange: afterChange || pendingDeviceRead?.afterChange == true)
+            if userInitiated { deviceStore.setShowsProgress(true) }
+            return
         }
         deviceRetry?.invalidate()
         deviceRetry = nil
@@ -703,6 +725,12 @@ final class MonitorModel: ObservableObject {
             let result = await source.read(timeout: 8, staleFallback: !userInitiated)
             guard let self, !Task.isCancelled, session == self.deviceGeneration, self.devicesMonitored else { return }
             self.isReadingDevices = false
+            defer {
+                if let next = self.pendingDeviceRead {
+                    self.pendingDeviceRead = nil
+                    self.readDevices(userInitiated: next.userInitiated, afterChange: next.afterChange)
+                }
+            }
             // "Not running": the subscription was stopped under the read; nothing to show.
             if result.status == .unavailable, result.issue == nil, !source.isRunning {
                 self.deviceStore.setShowsProgress(false)
@@ -777,6 +805,13 @@ final class MonitorModel: ObservableObject {
         guard panelOpen, systemInterval == nil else { return }
         latestSample = snapshot
         if tabValues.values.cpuPercent == nil { updateTabValues() }
+        // The sleep and wake band draws the recorder's minutes; beside blocks that read nothing
+        // of the system, nothing else would bring it the new ones.
+        let now = ProcessInfo.processInfo.systemUptime
+        if demand.activity, now - (activityHistoryAt ?? -.infinity) >= SamplingPolicy.activityHistoryInterval {
+            activityHistoryAt = now
+            systemStore.showRecorded(recorder.currentHistory())
+        }
     }
 
     /// Record in Background on or off. Off, the recorder still reads for the menu bar and the

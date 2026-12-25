@@ -252,6 +252,8 @@ final class CustomPanelState: ObservableObject {
     /// The tab whose name is being edited, and the text so far.
     @Published private(set) var renaming: Int?
     @Published var renameText = ""
+    /// The same tab by identity: its place changes when a tab before it is deleted.
+    private(set) var renamingTab: UUID?
     /// A note in the footer for a moment ("layout copied").
     @Published private(set) var note: String?
     /// Opens and closes the panel's window (set by the app; nil in previews and checks).
@@ -272,7 +274,10 @@ final class CustomPanelState: ObservableObject {
         showsLibrary = options.showsLibrary
         if editing { focused = layout.tab.items.first?.id }
         developer.changed = { [weak self] in self?.applyDemand() }
-        layout.changed = { [weak self] in self?.applyDemand() }
+        layout.changed = { [weak self] in
+            self?.followRenamedTab()
+            self?.applyDemand()
+        }
     }
 
     /// From now on the model reads what the visible tab's blocks need while developer mode is
@@ -300,6 +305,9 @@ final class CustomPanelState: ObservableObject {
             focused = nil
             hovered = nil
             renaming = nil
+            renamingTab = nil
+            // A drag that edit mode ended under the pointer (Escape) gets no end of its own.
+            gesture = nil
         }
         if editing != self.editing { self.editing = editing }
     }
@@ -322,13 +330,25 @@ final class CustomPanelState: ObservableObject {
 
     func beginRename(_ index: Int) {
         guard layout.layout.tabs.indices.contains(index) else { return }
+        // Another tab's name being edited is kept, as when its field loses the keyboard.
+        if renaming != nil && renaming != index { endRename(commit: true) }
         renameText = layout.layout.tabs[index].title
+        renamingTab = layout.layout.tabs[index].id
         renaming = index
     }
 
     func endRename(commit: Bool) {
         if commit, let index = renaming { layout.renameTab(index, to: renameText) }
         renaming = nil
+        renamingTab = nil
+    }
+
+    /// The tab being renamed after the layout changed: at its new place, or gone.
+    private func followRenamedTab() {
+        guard let renamingTab else { return }
+        let index = layout.layout.tabs.firstIndex { $0.id == renamingTab }
+        if index != renaming { renaming = index }
+        if index == nil { self.renamingTab = nil }
     }
 
     func show(note: String) {
@@ -381,6 +401,11 @@ final class CustomPanelState: ObservableObject {
     func drag(_ id: UUID, to location: CGPoint) {
         if gesture?.id != id { gesture = (id, layout.item(id)?.size ?? .section, nil, false) }
         if focused != id { focused = id }
+        // Back over its own place: the block it last took the place of can be its target again.
+        if frames[id]?.contains(location) == true {
+            gesture?.target = nil
+            return
+        }
         guard let target = frames.first(where: { $0.key != id && $0.value.contains(location) })?.key,
               target != gesture?.target, let index = layout.index(of: target) else { return }
         gesture?.target = target

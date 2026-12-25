@@ -65,13 +65,19 @@ enum DiagnosticsBatteryReader {
               let connection else { return .failed }
         defer { connInvalidate(connection) }
 
-        // Bound raw socket reads and writes; the process-level gate still covers any SSL-layer hang.
+        // Bound raw socket reads and writes by the time the window has left, so a device on Wi-Fi
+        // that answers slowly gets the longer window it is meant to have; the process-level gate
+        // still covers any SSL-layer hang.
         if let sock = library.connGetSocket?(connection), sock >= 0 {
-            var tv = timeval(tv_sec: 0, tv_usec: 400_000)
+            let wait = socketTimeout(remaining: deadline - ProcessInfo.processInfo.systemUptime)
+            var tv = timeval(tv_sec: Int(wait), tv_usec: Int32((wait - wait.rounded(.down)) * 1_000_000))
             withUnsafeBytes(of: &tv) {
                 setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, $0.baseAddress, socklen_t(MemoryLayout<timeval>.size))
                 setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, $0.baseAddress, socklen_t(MemoryLayout<timeval>.size))
             }
+            // A cable pulled during the exchange is a failed read, never a SIGPIPE that ends the app.
+            var on: Int32 = 1
+            setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         }
 
         guard let response = exchange(connection: connection,
@@ -81,6 +87,14 @@ enum DiagnosticsBatteryReader {
         guard (response["Status"] as? String) == "Success" else { return .failed }
         let values = extractPackValues(response: response)
         return values.isEmpty ? .failed : .values(values)
+    }
+
+    /// How long one socket read or write may block: what is left of the diagnostics window
+    /// (`DeviceTransportPolicy.diagnosticsWindow`), at least 0.1 s because 0 means "for ever",
+    /// and never more than 3 s.
+    static func socketTimeout(remaining: TimeInterval) -> TimeInterval {
+        guard remaining.isFinite else { return 0.4 }
+        return min(3, max(0.1, remaining))
     }
 
     /// Copies whitelisted numeric scalars from the explicit Diagnostics.IORegistry.BatteryData

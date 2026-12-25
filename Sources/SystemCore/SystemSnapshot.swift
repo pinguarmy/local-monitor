@@ -202,7 +202,7 @@ public struct MemoryStats: Codable, Sendable {
     /// Size of the swap files currently allocated; it grows and shrinks, and is 0 with no swap file.
     public let swapTotalBytes: UInt64?
     /// Uncompressed size of everything the compressor holds, in RAM or in swap, so it can
-    /// exceed physical RAM. Divide by `compressedBytes` for the compression ratio.
+    /// exceed physical RAM. `compressionRatio` relates it to what it takes up in both places.
     public let compressorLogicalBytes: UInt64?
     /// Nil until there are two samples at least `SystemReader.minimumDeltaInterval` apart.
     public let activity: MemoryActivity?
@@ -214,10 +214,13 @@ public struct MemoryStats: Codable, Sendable {
         totalBytes > 0 ? min(Double(usedBytes) / Double(totalBytes) * 100, 100) : nil
     }
 
-    /// Logical bytes stored per physical byte the compressor occupies; nil when it is empty.
+    /// Logical bytes stored per byte they take up compressed; nil when the compressor is empty.
+    /// The logical size counts what was swapped out too, and swap holds it compressed, so the
+    /// swap in use counts with the compressor's RAM: without it a swapping Mac would seem to
+    /// compress several times better than it does.
     public var compressionRatio: Double? {
         guard let logical = compressorLogicalBytes, compressedBytes > 0 else { return nil }
-        return Double(logical) / Double(compressedBytes)
+        return Double(logical) / (Double(compressedBytes) + Double(swapUsedBytes ?? 0))
     }
 
     public init(totalBytes: UInt64, usedBytes: UInt64, availableBytes: UInt64, compressedBytes: UInt64, swapUsedBytes: UInt64?, pressure: MemoryPressure,

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // Chrome primitives of the panel: sections, header rows, readouts, tiles, ladders, the tab
 // strip and the footer hints. They take plain values only, so a page maps its data onto them
@@ -611,7 +612,21 @@ struct DSTabCell: View, Equatable {
     /// count), so the label never moves when a value comes or goes; nil keeps room only for a
     /// value that is there (tabs that never have one).
     var valueField: Int? = nil
+    /// A name longer than the cell is cut with an ellipsis (a strip with more tabs than room).
+    var truncates = false
     @DSTheme() private var palette
+
+    /// The space between the label and the value.
+    static let valueGap: CGFloat = 6
+
+    /// The width the cell's content needs.
+    static func width(label: String, value: String?, valueField: Int?, selected: Bool) -> CGFloat {
+        let style = (selected ? DSTextRole.tabLabelSelected : .tabLabel).style
+        let font = NSFont.systemFont(ofSize: style.size, weight: style.weight.nsWeight)
+        let name = (label as NSString).size(withAttributes: [.font: font, .kern: style.tracking]).width
+        guard let field = valueField ?? value.map(valueFieldCharacters) else { return name }
+        return name + valueGap + DSMono.width(characters: max(field, value?.count ?? 0), role: .meta)
+    }
 
     /// What VoiceOver reads: "Memory, 71%".
     static func spoken(label: String, value: String?) -> String {
@@ -626,9 +641,11 @@ struct DSTabCell: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Self.valueGap) {
             DSType.text(label, selected ? .tabLabelSelected : .tabLabel, selected ? .ink1 : .ink2, in: palette)
-                .dsSingleLine()
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: !truncates, vertical: false)
             if let field = valueField ?? value.map(Self.valueFieldCharacters) {
                 DSType.text(value ?? "", .meta, selected ? .ink2 : .ink3, in: palette)
                     .dsSingleLine()

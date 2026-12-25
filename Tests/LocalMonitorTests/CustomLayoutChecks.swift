@@ -333,6 +333,37 @@ private func runLibraryDragChecks(_ check: (Bool, String) -> Void) {
     check(state.hovered == first, "hover: back once the drag ended")
     state.layout.undo()
     check(kinds().count == count, "library drag: one undo step")
+
+    // A block dragged past another and back over its own place can take that place again.
+    let second = state.layout.tab.items[1].id
+    func ids() -> [UUID] { state.layout.tab.items.map { $0.id } }
+    let before = ids()
+    func place(_ order: [UUID]) {
+        for (index, id) in order.enumerated() {
+            state.frames[id] = CGRect(x: 0, y: top + CGFloat(index) * 100, width: 420, height: 100)
+        }
+    }
+    state.frames = [:]
+    place([first, second])
+    state.drag(first, to: CGPoint(x: 100, y: top + 150))
+    let moved = ids()
+    place([second, first])
+    state.drag(first, to: CGPoint(x: 100, y: top + 160))
+    state.drag(first, to: CGPoint(x: 100, y: top + 50))
+    state.endGesture()
+    check(moved.first == second && ids() == before, "drag: back over the block it passed, it takes its place again")
+
+    // The tab being renamed is followed when a tab before it goes.
+    let names = state.layout.layout.tabs.map { $0.title }
+    state.beginRename(2)
+    state.layout.deleteTab(0)
+    check(state.renaming == 1, "rename: follows its tab when one before it is deleted")
+    state.renameText = "Mine"
+    state.endRename(commit: true)
+    check(state.layout.layout.tabs.map { $0.title } == [names[1], "Mine", names[3]], "rename: names the tab it began on")
+    state.beginRename(1)
+    state.layout.deleteTab(1)
+    check(state.renaming == nil, "rename: ends when its tab is deleted")
     defaults.removePersistentDomain(forName: suite)
 }
 

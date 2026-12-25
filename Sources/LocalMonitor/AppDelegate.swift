@@ -261,6 +261,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stopObservingOcclusion()
         // Developer mode's window may still show the panel; otherwise everything stops.
         if customWindow.isVisible { applyVisibility() } else { monitor.stop() }
+        // A popover dragged off the menu bar closes before its window is on screen: asked again
+        // on the next turn, or the window would wait for another event to start reading.
+        if pages.custom.developer.enabled {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.applyVisibility() }
+            }
+        }
         pages.memory.releaseOrder()
         pages.pointerLeft()
     }

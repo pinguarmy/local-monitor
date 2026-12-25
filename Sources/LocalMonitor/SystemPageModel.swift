@@ -293,9 +293,11 @@ enum SystemPageModel {
         }
         let link = interface?.kind == .wifi ? wifi.map(wifiItems) ?? [] : []
         meta += link
-        // Totals since boot only when the Wi-Fi link does not already fill the line.
-        if link.isEmpty, let down = DSFormat.memory(Double(network.receivedBytes)),
-           let up = DSFormat.memory(Double(network.sentBytes)) {
+        // Totals since boot only when the Wi-Fi link does not already fill the line, and those of
+        // the interface the line names, not of all of them.
+        let received = interface?.receivedBytes ?? network.receivedBytes
+        let sent = interface?.sentBytes ?? network.sentBytes
+        if link.isEmpty, let down = DSFormat.memory(Double(received)), let up = DSFormat.memory(Double(sent)) {
             meta.append(DSMetaItem(key: L10n.totalKey, values: [.init(text: "↓ " + down.spaced), .init(text: "↑ " + up.spaced)]))
         }
         let shown = ChartTime.displayMirror(download: history.networkDownloadBytesPerSecond.values,

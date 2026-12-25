@@ -379,11 +379,15 @@ struct DSMenuBarDualLine: Equatable, Sendable {
         let scale = abs(context.userSpaceToDeviceSpaceTransform.a)
         let labels = Self.drawnLabels([cpuLabel, memoryLabel], scale: scale)
         let font = DSMenuBar.labelFont(forLabels: labels)
-        let drawn = rows.map { Row(label: $0.label == cpuLabel ? labels[0] : labels[1], value: $0.value) }
+        var drawn: [(label: String, value: String)] = rows.map { row in
+            (label: row.label == cpuLabel ? labels[0] : labels[1], value: "\(row.value)%")
+        }
+        // Before the first reading: dashes, so the item is never an empty place in the menu bar.
+        if drawn.isEmpty { drawn = labels.map { (label: $0, value: "–") } }
         for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
             DSMenuBar.drawText(row.label, font: font, alpha: DSMenuBar.labelAlpha,
                                x: 0, baseline: baseline, anchor: .leading, in: context)
-            DSMenuBar.drawText("\(row.value)%", font: DSMenuBar.valueFont(), alpha: 1,
+            DSMenuBar.drawText(row.value, font: DSMenuBar.valueFont(), alpha: 1,
                                x: width, baseline: baseline, anchor: .trailing, in: context)
         }
     }
@@ -473,7 +477,12 @@ struct DSMenuBarNetwork: Equatable, Sendable {
 
     func draw(in context: CGContext) {
         let numberRight = Self.arrow.width + Self.arrowGap + Self.numberFieldWidth()
-        let drawn = rows
+        var drawn = rows
+        // Before the first rates: dashes, so the item is never an empty place in the menu bar.
+        if drawn.isEmpty {
+            let none = DSMenuBarRate(number: "–", unit: "")
+            drawn = [Row(isUpload: false, rate: none), Row(isUpload: true, rate: none)]
+        }
         for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
             Self.drawArrow(up: row.isUpload, centerY: baseline - 3.5, in: context)
             DSMenuBar.drawText(row.rate.number, font: DSMenuBar.valueFont(), alpha: 1,

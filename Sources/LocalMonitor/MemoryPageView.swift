@@ -218,6 +218,7 @@ private struct ProcessTableView: View {
     let ui: PanelUIState
     let processes: ProcessStore
     let activity: ActivityStore?
+    @Environment(\.blockKeysEnabled) private var keysEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -235,7 +236,7 @@ private struct ProcessTableView: View {
             }
         }
         .onHover { [state, apps] in state.tableHover($0, apps: apps) }
-        .background(keyboard)
+        .background { if keysEnabled { keyboard } }
     }
 
     /// Hidden buttons carrying the arrow keys; they act on the visible app rows.
@@ -259,6 +260,19 @@ private struct ProcessTableView: View {
     }
 }
 
+/// Whether an instrument's own keys (the process table's arrows) act: not while developer
+/// mode's edit mode has the arrows.
+private struct BlockKeysEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var blockKeysEnabled: Bool {
+        get { self[BlockKeysEnabledKey.self] }
+        set { self[BlockKeysEnabledKey.self] = newValue }
+    }
+}
+
 /// One table row. It observes the highlight, so a hover change re-renders the rows and not
 /// the table that built them.
 @MainActor
@@ -277,8 +291,11 @@ private struct ProcessRowHost: View {
                 if inside { state.setHovered(row.id) } else if highlight.hoveredID == row.id { state.setHovered(nil) }
             }
             .contextMenu { menu }
-            .accessibilityAction(named: Text(verbatim: DSStrings.disclosureAction(isExpanded: row.isExpanded))) {
-                if let id = row.toggleID { state.toggle(id) }
+            .accessibilityActions {
+                // Only a row that opens offers it.
+                if let id = row.toggleID {
+                    Button(DSStrings.disclosureAction(isExpanded: row.isExpanded)) { state.toggle(id) }
+                }
             }
     }
 

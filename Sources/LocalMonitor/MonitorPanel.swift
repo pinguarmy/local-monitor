@@ -340,7 +340,8 @@ struct PanelFooter: View {
     let launchAtLogin: LaunchAtLogin
     let menuBar: MenuBarSettings
     @ObservedObject var ui: PanelUIState
-    let togglePin: () -> Void
+    /// Nil where there is nothing to pin (developer mode's window): no ⌘P hint then.
+    let togglePin: (() -> Void)?
     let quit: () -> Void
     /// Developer mode's caption in place of "local · read-only": what the visible tab reads,
     /// in forms from the longest to the shortest; the first that fits shows, the first is the
@@ -356,8 +357,10 @@ struct PanelFooter: View {
         HStack(alignment: .center, spacing: 12) {
             DSKeycapHint(key: "⌘R", label: L10n.refresh) { monitor.refreshVisiblePage() }
                 .keyboardShortcut("r", modifiers: .command)
-            DSKeycapHint(key: "⌘P", label: L10n.pin, inverted: ui.pinned, action: togglePin)
-                .keyboardShortcut("p", modifiers: .command)
+            if let togglePin {
+                DSKeycapHint(key: "⌘P", label: L10n.pin, inverted: ui.pinned, action: togglePin)
+                    .keyboardShortcut("p", modifiers: .command)
+            }
             DSKeycapHint(key: "⌘Q", label: L10n.quit, action: quit)
                 .keyboardShortcut("q", modifiers: .command)
             Spacer(minLength: 4)

@@ -162,6 +162,10 @@ enum SamplingPolicy {
         return lowPower ? 5 : 2
     }
 
+    /// The sleep and wake band is redrawn this often when no system read brings it the history:
+    /// it draws the 24-hour tier, which gains a sample a minute.
+    static let activityHistoryInterval: TimeInterval = 60
+
     /// The Mac battery is re-read while the panel is visible on the Power tab, so power,
     /// current and temperature stay current: every 5 s, 10 s in Low Power Mode (the battery
     /// power chart is the recorder's). A Mac without a battery has nothing to refresh. Power
@@ -212,14 +216,15 @@ enum SamplingPolicy {
     }
 
     /// A read after an attach that found the device locked, mid-handshake or unreadable is
-    /// tried once more this much later (one retry, not a loop).
+    /// tried once more this much later (one retry, not a loop); also when only one of several
+    /// devices was.
     static let deviceRetryDelay: TimeInterval = 2
 
     static func retriesDeviceRead(status: DeviceReadStatus, issue: DeviceReadIssue?) -> Bool {
         switch status {
         case .requiresUnlockAndTrust, .timedOut: return true
-        case .unavailable: return issue == .deviceUnreadable
-        case .available, .noDevice: return false
+        case .unavailable, .available: return issue == .deviceUnreadable
+        case .noDevice: return false
         }
     }
 

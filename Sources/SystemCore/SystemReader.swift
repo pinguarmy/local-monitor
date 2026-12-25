@@ -82,7 +82,7 @@ public final class SystemReader {
     private var volumeCache: (uptime: Double, root: DiskStats?, volumes: [VolumeStats]?)?
     private var drivesRefreshedAt: Double?
     private let readsUsageCapacity: Bool
-    private var usageCapacity: (uptime: Double, values: [String: (important: UInt64?, opportunistic: UInt64?)])?
+    private var usageCapacity: (uptime: Double, values: [String: (important: UInt64?, opportunistic: UInt64?, available: UInt64)])?
 
     /// `volumeUsageCapacity` adds Finder's available space and the space for deferrable work to
     /// every volume (`VolumeStats.importantUsageAvailableBytes`); off by default for its cost.
@@ -188,18 +188,25 @@ public final class SystemReader {
     }
 
     /// The volumes with their usage capacities, asked again after `usageCapacityRefreshInterval`
-    /// or when a volume was not there the last time.
+    /// or when a volume was not there the last time. In between they follow the space available
+    /// now, so what is purgeable (their difference) does not move with every download.
     private func withUsageCapacity(_ volumes: [VolumeStats], uptime: Double) -> [VolumeStats] {
         var values = usageCapacity?.values ?? [:]
         let fresh = usageCapacity.map { uptime >= $0.uptime && uptime - $0.uptime < Self.usageCapacityRefreshInterval } ?? false
         if !fresh || volumes.contains(where: { values[$0.id] == nil }) {
             values = [:]
-            for volume in volumes { values[volume.id] = VolumeReader.usageCapacity(of: volume) }
+            for volume in volumes {
+                let capacity = VolumeReader.usageCapacity(of: volume)
+                values[volume.id] = (capacity.important, capacity.opportunistic, volume.availableBytes)
+            }
             usageCapacity = (uptime, values)
         }
         return volumes.map { volume in
-            let value = values[volume.id]
-            return volume.withUsageCapacity(important: value?.important ?? nil, opportunistic: value?.opportunistic ?? nil)
+            guard let value = values[volume.id] else { return volume }
+            func now(_ capacity: UInt64?) -> UInt64? {
+                capacity.map { SystemMetrics.shifted($0, from: value.available, to: volume.availableBytes) }
+            }
+            return volume.withUsageCapacity(important: now(value.important), opportunistic: now(value.opportunistic))
         }
     }
 

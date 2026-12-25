@@ -284,7 +284,9 @@ struct MonitorCLI {
                     let results = await collect(active)
                     try FileHandle.standardOutput.write(contentsOf: try encode(results, compact: true))
                     // Lines stay on a fixed schedule; a slow read does not shift the following ones.
-                    line += 1
+                    // Slots missed in a stall (a stopped job, a blocked pipe) are skipped, not caught up.
+                    let elapsed = ProcessInfo.processInfo.systemUptime - start
+                    line = max(line + 1, Int(min(elapsed / interval, 1e15)) + 1)
                     let pause = start + Double(line) * interval - ProcessInfo.processInfo.systemUptime
                     if pause > 0 { try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
                 }

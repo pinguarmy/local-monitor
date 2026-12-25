@@ -342,6 +342,18 @@ enum DSStackedBar {
 }
 
 enum DSLegendLayout {
+    /// Whether the items fit with at least `minGap` between them.
+    static func fits(widths: [CGFloat], available: CGFloat, minGap: CGFloat = 6) -> Bool {
+        widths.reduce(0, +) + minGap * CGFloat(max(0, widths.count - 1)) <= available
+    }
+
+    /// A legend value in GB; `compact` prints one decimal from 10 GB up and none from 100.
+    static func gigabytes(_ bytes: Double, compact: Bool) -> String {
+        let value = bytes / 1_073_741_824
+        guard compact, value.isFinite, value >= 9.995 else { return DSFormat.gigabytes(bytes) ?? "" }
+        return String(format: value < 99.95 ? "%.1f" : "%.0f", value)
+    }
+
     /// Leading edges of legend items of the given widths. Five items spread edge to edge; with
     /// fewer (a part was not read) the gap is capped at 16 pt, the gap of the "Top" line, so
     /// the rest stay together on the left instead of floating apart.
@@ -448,10 +460,23 @@ struct DSCompositionBar: View, Equatable {
                 let baseline = top + 10
                 // Resolved once: each text is measured for the layout and then drawn.
                 let labels = listed.map { context.resolve(DSType.text($0.label, .legendLabel, colors.color(.ink2))) }
-                let values = listed.map { context.resolve(DSType.text(DSFormat.gigabytes($0.bytes) ?? "", .legendValue, colors.color(.ink1))) }
+                func resolved(_ compact: Bool) -> [GraphicsContext.ResolvedText] {
+                    listed.map { part in
+                        let text = DSLegendLayout.gigabytes(part.bytes, compact: compact)
+                        return context.resolve(DSType.text(text, .legendValue, colors.color(.ink1)))
+                    }
+                }
                 let labelWidths = labels.map { context.dsMeasure($0).width }
-                let valueWidths = values.map { context.dsMeasure($0).width }
-                let widths = zip(labelWidths, valueWidths).map { 7 + 5 + $0 + 5 + $1 }
+                func itemWidths(_ values: [GraphicsContext.ResolvedText]) -> [CGFloat] {
+                    zip(labelWidths, values.map { context.dsMeasure($0).width }).map { 7 + 5 + $0 + 5 + $1 }
+                }
+                var values = resolved(false)
+                var widths = itemWidths(values)
+                // Five two-digit readings (a Mac with a lot of memory) lose a decimal, not an edge.
+                if !DSLegendLayout.fits(widths: widths, available: size.width) {
+                    values = resolved(true)
+                    widths = itemWidths(values)
+                }
                 let origins = DSLegendLayout.origins(widths: widths, available: size.width)
                 for index in listed.indices {
                     let x = origins[index]

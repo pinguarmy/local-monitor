@@ -82,6 +82,12 @@ private func runTabSlotChecks(_ check: (Bool, String) -> Void) {
         let with = NSHostingView(rootView: DSTabCell(label: label, value: value, valueField: field).fixedSize()).fittingSize.width
         check(abs(without - with) < 0.5, "a tab keeps its value's room without a value (\(label): \(without) vs \(with) pt)")
     }
+    for selected in [false, true] {
+        let cell = DSTabCell(label: "Memory", value: "71%", selected: selected, valueField: 4)
+        let drawn = NSHostingView(rootView: cell.fixedSize()).fittingSize.width
+        let needed = DSTabCell.width(label: "Memory", value: "71%", valueField: 4, selected: selected)
+        check(abs(drawn - needed) < 1.5, "a tab's measured width is the drawn one: \(needed) vs \(drawn) pt")
+    }
     check(PanelChromeModel.tabs(PanelTabValues()).map { $0.valueField } == [4, 4, 4, 2], "every standard tab keeps its value's room")
 }
 

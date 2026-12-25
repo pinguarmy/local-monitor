@@ -125,7 +125,7 @@ enum PreviewFixtures {
         let memory: MemoryStats = MemoryStats(
             totalBytes: 8 * gib, usedBytes: 5847 * mib, availableBytes: 1772 * mib,
             compressedBytes: 737 * mib, swapUsedBytes: 1239 * mib, pressure: .normal,
-            composition: composition, swapTotalBytes: 2 * gib, compressorLogicalBytes: 1695 * mib,
+            composition: composition, swapTotalBytes: 2 * gib, compressorLogicalBytes: 4545 * mib,
             activity: activity)
         // Volume sizes in decimal gigabytes, as Finder states them: "182 / 245 GB".
         let disk: DiskStats = DiskStats(totalBytes: 245_000_000_000, freeBytes: 63_000_000_000,

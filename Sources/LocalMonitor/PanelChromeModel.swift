@@ -122,7 +122,7 @@ enum PanelChromeModel {
     }
 
     /// The same for the blocks of a custom layout: the system reads' interval, else the
-    /// battery's, the devices' or the accessories'.
+    /// battery's, the devices', the accessories' or the activity readings'.
     static func liveInterval(demand: SamplingDemand, lowPower: Bool, hasBattery: Bool,
                              deviceIssue: DeviceReadIssue?) -> TimeInterval? {
         SamplingPolicy.systemInterval(panelVisible: true, demand: demand, isSleeping: false, lowPower: lowPower)
@@ -131,6 +131,7 @@ enum PanelChromeModel {
             ?? SamplingPolicy.deviceRefreshInterval(panelVisible: true, demand: demand, isSleeping: false,
                                                     lowPower: lowPower, lastIssue: deviceIssue)
             ?? SamplingPolicy.accessoryInterval(panelVisible: true, demand: demand, isSleeping: false, lowPower: lowPower)
+            ?? SamplingPolicy.activityInterval(panelVisible: true, demand: demand, isSleeping: false, lowPower: lowPower)
     }
 
     /// "live · 2 s" or "paused".
