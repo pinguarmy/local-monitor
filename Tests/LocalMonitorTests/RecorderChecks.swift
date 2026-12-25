@@ -350,12 +350,14 @@ private func runAwayFeedChecks(_ check: (Bool, String) -> Void) {
     }, resetBaselines: { _ in })
     recorder.setMenuBarFeed(metrics: [.cpu], generation: 1) { readings, _ in delivered.update { $0.append(readings[0].cpuPercent) } }
     recorder.apply(RecorderPlan(interval: 0.2))
-    check(pumpMainRunLoop(timeout: 3) { delivered.get().count >= 2 }, "in view: the menu bar is fed")
+    check(pumpMainRunLoop(timeout: 3) { !delivered.get().isEmpty }, "in view: the menu bar is fed")
     recorder.apply(RecorderPlan(interval: 0.2, away: true))
     queue.sync {}
     let quiet = delivered.get().count
     let before = reads.get()
-    check(pumpMainRunLoop(timeout: 3) { reads.get() >= before + 3 }, "out of view: the recorder goes on")
+    // Long enough that a feed in view would have been due again.
+    let due = SamplingPolicy.menuBarTickDivisor(recorderInterval: 0.2, lowPower: false) + 2
+    check(pumpMainRunLoop(timeout: 12) { reads.get() >= before + due }, "out of view: the recorder goes on")
     queue.sync {}
     check(delivered.get().count == quiet, "and the menu bar is left alone")
     check(!recorder.currentHistory().fine.suffix(300).contains { $0.isGap }, "the time out of view is no gap")

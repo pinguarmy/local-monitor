@@ -344,7 +344,9 @@ enum DSStackedBar {
 enum DSLegendLayout {
     /// Whether the items fit with at least `minGap` between them.
     static func fits(widths: [CGFloat], available: CGFloat, minGap: CGFloat = 6) -> Bool {
-        widths.reduce(0, +) + minGap * CGFloat(max(0, widths.count - 1)) <= available
+        let content: CGFloat = widths.reduce(0, +)
+        let gaps: CGFloat = minGap * CGFloat(max(0, widths.count - 1))
+        return content + gaps <= available
     }
 
     /// A legend value in GB; `compact` prints one decimal from 10 GB up and none from 100.
@@ -468,7 +470,12 @@ struct DSCompositionBar: View, Equatable {
                 }
                 let labelWidths = labels.map { context.dsMeasure($0).width }
                 func itemWidths(_ values: [GraphicsContext.ResolvedText]) -> [CGFloat] {
-                    zip(labelWidths, values.map { context.dsMeasure($0).width }).map { 7 + 5 + $0 + 5 + $1 }
+                    // The swatch (7 pt), the label and the value, 5 pt apart.
+                    let fixed: CGFloat = 7 + 5 + 5
+                    return zip(labelWidths, values).map { label, value -> CGFloat in
+                        let valueWidth: CGFloat = context.dsMeasure(value).width
+                        return fixed + label + valueWidth
+                    }
                 }
                 var values = resolved(false)
                 var widths = itemWidths(values)
