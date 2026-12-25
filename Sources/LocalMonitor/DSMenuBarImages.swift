@@ -201,21 +201,21 @@ struct DSMenuBarSparkline: Equatable, Sendable {
 
 // MARK: - Core bars
 
-/// One bar per core on a 25 % track, performance cores first with a wider gap before the
-/// efficiency cores. Heights are whole points (0…13): that is the quantised content.
+/// One bar per core on a 25 % track, the fastest kind first with a wider gap before the
+/// next. Heights are whole points (0…13): that is the quantised content.
 struct DSMenuBarCoreBars: Equatable, Sendable {
     static let barHeight = 13
     static let top: CGFloat = 4
     /// Extra space between two clusters, on top of the ordinary gap.
     static let clusterGap: CGFloat = 2
 
-    /// Bar heights in points per cluster (performance, efficiency, others); empty clusters are dropped.
+    /// Bar heights in points per cluster (super, performance, efficiency, others); empty clusters are dropped.
     let groups: [[Int]]
 
     /// Loads in percent, 0…100. A load that is not a number keeps its bar as an empty track,
     /// so the width never depends on a reading.
-    init(performance: [Double], efficiency: [Double], other: [Double] = []) {
-        groups = [performance, efficiency, other].filter { !$0.isEmpty }.map { $0.map { Self.height(percent: $0) } }
+    init(superCores: [Double] = [], performance: [Double], efficiency: [Double], other: [Double] = []) {
+        groups = [superCores, performance, efficiency, other].filter { !$0.isEmpty }.map { $0.map { Self.height(percent: $0) } }
     }
 
     /// Whole points of fill for a load: any load above zero shows at least 1 pt, so a busy

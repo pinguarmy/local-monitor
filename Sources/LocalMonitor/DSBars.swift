@@ -42,7 +42,8 @@ enum DSCoreStripLayout: Equatable {
     static let cellsPerLine = 32
 
     /// - Performance and efficiency cores get columns of their own (P left, E right) while
-    ///   neither needs more than `maxRows` rows.
+    ///   neither needs more than `maxRows` rows; so do an M5 chip's super cores (S) and the
+    ///   other kind it has.
     /// - Otherwise (and without a P/E split, cores labelled C1…Cn) they are balanced over the
     ///   two columns in order, so no column stands half empty.
     /// - Five rows are 12 pt high, fewer 14 pt: the block stays within what the System tab
@@ -51,32 +52,34 @@ enum DSCoreStripLayout: Equatable {
     /// Loads are clamped to 0…100; a load that is not a number is dropped, not drawn as zero.
     static let maxRows = 5
 
-    static func make(performance: [Double], efficiency: [Double], other: [Double] = []) -> DSCoreStripLayout {
+    static func make(superCores: [Double] = [], performance: [Double], efficiency: [Double],
+                     other: [Double] = []) -> DSCoreStripLayout {
         func clean(_ values: [Double]) -> [Double] {
             values.filter { $0.isFinite }.map { min(100, max(0, $0)) }
         }
-        let p = clean(performance)
-        let e = clean(efficiency)
-        let c = clean(other)
-        let total = p.count + e.count + c.count
+        let all: [(label: String, percents: [Double])] = [("S", clean(superCores)), ("P", clean(performance)),
+                                                          ("E", clean(efficiency)), ("C", clean(other))]
+        let clusters = all.filter { !$0.percents.isEmpty }
+        let total = clusters.reduce(0) { $0 + $1.percents.count }
         guard total > 0 else { return .none }
         if total > 2 * maxRows {
-            return .cells([("P", p), ("E", e), ("C", c)].filter { !$0.1.isEmpty }
-                .map { DSCoreCluster(label: $0.0, percents: $0.1) })
+            return .cells(clusters.map { DSCoreCluster(label: $0.label, percents: $0.percents) })
         }
-        func rows(_ prefix: String, _ values: [Double]) -> [DSCoreRow] {
-            values.enumerated().map { DSCoreRow(label: "\(prefix)\($0.offset + 1)", percent: $0.element) }
+        let rows: [[DSCoreRow]] = clusters.map { cluster in
+            cluster.percents.enumerated().map { DSCoreRow(label: "\(cluster.label)\($0.offset + 1)", percent: $0.element) }
         }
+        let split = clusters.filter { $0.label != "C" }.count > 1
+        let firstCount = rows[0].count
         let left: [DSCoreRow]
         let right: [DSCoreRow]
-        if !p.isEmpty, !e.isEmpty, max(p.count, e.count + c.count) <= maxRows {
-            left = rows("P", p)
-            right = rows("E", e) + rows("C", c)
+        if split, max(firstCount, total - firstCount) <= maxRows {
+            left = rows[0]
+            right = rows.dropFirst().flatMap { $0 }
         } else {
-            let all = rows("P", p) + rows("E", e) + rows("C", c)
-            let split = (all.count + 1) / 2
-            left = Array(all[..<split])
-            right = Array(all[split...])
+            let inOrder = rows.flatMap { $0 }
+            let middle = (inOrder.count + 1) / 2
+            left = Array(inOrder[..<middle])
+            right = Array(inOrder[middle...])
         }
         let rowHeight: CGFloat = max(left.count, right.count) > 4 ? 12 : 14
         return .bars(left: left, right: right, rowHeight: rowHeight)
@@ -116,32 +119,21 @@ enum DSCoreStripLayout: Equatable {
     var spoken: String {
         func group(_ label: String, _ values: [Double]) -> String? {
             guard !values.isEmpty else { return nil }
-            let name: String
-            switch label {
-            case "P": name = DSStrings.performanceCores
-            case "E": name = DSStrings.efficiencyCores
-            default: name = DSStrings.cores
-            }
             let list = values.map { String(format: "%.0f", $0) }.joined(separator: DSStrings.listSeparator)
-            return DSStrings.coreGroup(name, values: list)
+            return DSStrings.coreGroup(DSStrings.coreKind(label), values: list)
         }
         switch self {
         case .none:
             return ""
         case .bars(let left, let right, _):
             let rows = left + right
-            return ["P", "E", "C"].compactMap { prefix in
+            return ["S", "P", "E", "C"].compactMap { prefix in
                 group(prefix, rows.filter { $0.label.hasPrefix(prefix) }.map { $0.percent })
             }.joined(separator: " ")
         case .cells(let clusters):
             return clusters.compactMap { cluster in
                 guard !cluster.percents.isEmpty, let average = DSFormat.percent(cluster.average) else { return nil }
-                let name: String
-                switch cluster.label {
-                case "P": name = DSStrings.performanceCores
-                case "E": name = DSStrings.efficiencyCores
-                default: name = DSStrings.cores
-                }
+                let name = DSStrings.coreKind(cluster.label)
                 return "\(name) × \(cluster.percents.count)\(DSStrings.listSeparator)\(DSStrings.average(average))"
             }.joined(separator: DSStrings.listSeparator)
         }
@@ -153,6 +145,8 @@ enum DSCoreStripLayout: Equatable {
 /// balanced over both; beyond ten cores a row of cells per cluster (`DSCoreStripLayout`).
 /// Loads are in percent, 0…100. With no cores at all nothing is drawn.
 struct DSCoreStrip: View, Equatable {
+    /// An M5 chip's fastest cores; empty on every other chip.
+    var superCores: [Double] = []
     let performance: [Double]
     let efficiency: [Double]
     /// Cores that are neither, or all cores of a machine without a P/E split.
@@ -161,7 +155,9 @@ struct DSCoreStrip: View, Equatable {
     var width: CGFloat = DSGrid.column
     @DSTheme() private var palette
 
-    init(performance: [Double], efficiency: [Double], other: [Double] = [], width: CGFloat = DSGrid.column) {
+    init(superCores: [Double] = [], performance: [Double], efficiency: [Double], other: [Double] = [],
+         width: CGFloat = DSGrid.column) {
+        self.superCores = superCores
         self.performance = performance
         self.efficiency = efficiency
         self.other = other
@@ -174,7 +170,7 @@ struct DSCoreStrip: View, Equatable {
     }
 
     var body: some View {
-        let layout = DSCoreStripLayout.make(performance: performance, efficiency: efficiency, other: other)
+        let layout = DSCoreStripLayout.make(superCores: superCores, performance: performance, efficiency: efficiency, other: other)
         if layout != .none {
             let colors = palette
             let stripWidth = width

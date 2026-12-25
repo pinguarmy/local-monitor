@@ -447,15 +447,48 @@ enum SystemMetrics {
 
     // MARK: CPU topology
 
-    /// IODeviceTree "cluster-type" of a CPU: one or two bytes ("P\0" / "E\0"), or a string.
-    static func coreKind(clusterType value: Any?) -> CPUCoreKind? {
+    /// IODeviceTree "cluster-type" of a CPU: one or two bytes ("P\0" / "E\0"), or a string. Its
+    /// capital letter, nil for anything else.
+    static func clusterLetter(_ value: Any?) -> UInt8? {
         let letter: UInt8?
         if let data = value as? Data { letter = data.first } else if let string = value as? String { letter = string.utf8.first } else { letter = nil }
-        switch letter {
-        case UInt8(ascii: "P"): return .performance
-        case UInt8(ascii: "E"): return .efficiency
-        default: return nil
+        return letter.flatMap { (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) ? $0 : nil }
+    }
+
+    /// One kind per kernel CPU number from the clusters' letters and the performance levels. A
+    /// letter alone does not say the kind: an M5 Pro's super cores are "P" and its performance
+    /// cores "M", where an M2's performance cores are "P". With two letters and two levels the
+    /// letters are matched to the levels by their number of CPUs, or, when both have as many,
+    /// by their order from fast to slow (P, M, E). Without the levels, P and E stand for
+    /// themselves. Nil for any other layout.
+    static func coreKinds(clusters: [(index: Int, cluster: UInt8)], performanceLevelCPUs: [Int], levelKinds: [CPUCoreKind],
+                          logicalCount: Int) -> [CPUCoreKind]? {
+        let order: [UInt8] = [UInt8(ascii: "S"), UInt8(ascii: "P"), UInt8(ascii: "M"), UInt8(ascii: "E")]
+        func rank(_ letter: UInt8) -> Int { order.firstIndex(of: letter) ?? order.count }
+        let letters = Set(clusters.map { $0.cluster }).sorted { rank($0) < rank($1) }
+        var kinds: [UInt8: CPUCoreKind] = [:]
+        if letters.count == 2, performanceLevelCPUs.count == 2, levelKinds.count == 2 {
+            let counts = letters.map { letter in clusters.filter { $0.cluster == letter }.count }
+            if counts == performanceLevelCPUs, counts[0] != counts[1] || letters.allSatisfy({ order.contains($0) }) {
+                kinds = [letters[0]: levelKinds[0], letters[1]: levelKinds[1]]
+            } else if [counts[1], counts[0]] == performanceLevelCPUs, counts[0] != counts[1] {
+                kinds = [letters[1]: levelKinds[0], letters[0]: levelKinds[1]]
+            }
+        } else if performanceLevelCPUs.isEmpty {
+            kinds = [UInt8(ascii: "P"): .performance, UInt8(ascii: "E"): .efficiency]
         }
+        var entries: [(index: Int, kind: CPUCoreKind)] = []
+        for entry in clusters {
+            guard let kind = kinds[entry.cluster] else { return nil }
+            entries.append((entry.index, kind))
+        }
+        return coreKinds(entries: entries, logicalCount: logicalCount)
+    }
+
+    /// Super cores among `kinds`; nil without any.
+    static func superCoreCount(_ kinds: [CPUCoreKind]?) -> Int? {
+        let count = kinds?.filter { $0 == .superCore }.count ?? 0
+        return count > 0 ? count : nil
     }
 
     /// IODeviceTree "logical-cpu-id": a number, or four little-endian bytes.
@@ -483,10 +516,12 @@ enum SystemMetrics {
     /// Fallback without the device tree: with exactly two performance levels that add up to
     /// the logical CPU count, the slower level owns the lowest CPU numbers (efficiency cores
     /// first). `performanceLevelCPUs[0]` is the fastest level, as hw.perflevel0 is.
-    static func coreKinds(performanceLevelCPUs: [Int], logicalCount: Int) -> [CPUCoreKind]? {
-        guard performanceLevelCPUs.count == 2, performanceLevelCPUs.allSatisfy({ $0 > 0 }),
+    static func coreKinds(performanceLevelCPUs: [Int], levelKinds: [CPUCoreKind] = [.performance, .efficiency],
+                          logicalCount: Int) -> [CPUCoreKind]? {
+        guard performanceLevelCPUs.count == 2, levelKinds.count == 2, performanceLevelCPUs.allSatisfy({ $0 > 0 }),
               performanceLevelCPUs[0] + performanceLevelCPUs[1] == logicalCount else { return nil }
-        return [CPUCoreKind](repeating: .efficiency, count: performanceLevelCPUs[1]) + [CPUCoreKind](repeating: .performance, count: performanceLevelCPUs[0])
+        return [CPUCoreKind](repeating: levelKinds[1], count: performanceLevelCPUs[1])
+            + [CPUCoreKind](repeating: levelKinds[0], count: performanceLevelCPUs[0])
     }
 
     /// Per-core rows from two tick samples. `kinds` may be nil or of a different length

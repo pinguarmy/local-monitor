@@ -47,6 +47,18 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     }
     check(m4.size.height == 60 && Layout.make(performance: Array(repeating: 1, count: 8), efficiency: [1, 2]).size.height == 60,
           "ds ten cores take five rows of 12 pt")
+    // An M5 chip: super cores first. The M5 Pro has performance cores beside them, no E cores.
+    let m5Pro = Layout.make(superCores: Array(repeating: 40, count: 5), performance: Array(repeating: 10, count: 10), efficiency: [])
+    check(m5Pro == .cells([DSCoreCluster(label: "S", percents: Array(repeating: 40, count: 5)),
+                           DSCoreCluster(label: "P", percents: Array(repeating: 10, count: 10))])
+            && m5Pro.spoken == "Super cores × 5, average 40%, Performance cores × 10, average 10%", "ds 5S+10P: \(m5Pro.spoken)")
+    if case .bars(let left, let right, _) = Layout.make(superCores: [1, 2, 3, 4], performance: [], efficiency: [5, 6]) {
+        check(left.map { $0.label } == ["S1", "S2", "S3", "S4"] && right.map { $0.label } == ["E1", "E2"], "ds S left, E right")
+    } else {
+        check(false, "ds 4S+2E is drawn as bars")
+    }
+    let heat = DSHeatStripLayout.make(superCores: [[10], [20]], performance: [[30]], efficiency: [])
+    check(heat.groups.map { $0.map { $0.label } } == [["S1", "S2"], ["P1"]], "ds heat strip: S rows, then P rows")
     // More than ten cores: cells per cluster, so the page keeps within the viewport.
     for (p, e) in [(5, 6), (10, 4), (12, 4), (5, 10), (8, 8)] {
         let layout = Layout.make(performance: Array(repeating: 40, count: p), efficiency: Array(repeating: 10, count: e))

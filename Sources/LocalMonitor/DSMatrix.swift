@@ -145,7 +145,8 @@ struct DSHeatStripLayout: Equatable {
     /// Eight steps of 12.5 %.
     static let steps = 8
 
-    /// - Performance and efficiency cores are separate groups (P first), labelled P1…, E1….
+    /// - Performance and efficiency cores are separate groups (P first), labelled P1…, E1…; an M5
+    ///   chip's super cores come before them, labelled S1….
     /// - Without that split there is one group and no gap.
     /// - Up to 10 rows are 10 pt apart with 8 pt cells; up to 16 rows 8 pt apart with 6.5 pt
     ///   cells; beyond 16 logical cores each cluster becomes one row of its mean load.
@@ -155,7 +156,7 @@ struct DSHeatStripLayout: Equatable {
     /// A block of a custom layout may ask for `averaged` (one row per cluster, as beyond 16
     /// cores) or `compact` rows (8 pt apart with 8 pt labels, as beyond 10 cores) to fit its
     /// height; rows are never set closer than that.
-    static func make(performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [],
+    static func make(superCores: [[Double?]] = [], performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [],
                      capacity: Int = 60, averaged: Bool = false, compact forcesCompact: Bool = false) -> DSHeatStripLayout {
         let limit = max(2, capacity)
         func clean(_ rows: [[Double?]]) -> [[Double?]] {
@@ -166,9 +167,8 @@ struct DSHeatStripLayout: Equatable {
                 }
             }
         }
-        let performanceRows = clean(performance)
-        let efficiencyRows = clean(efficiency)
-        let all: [(String, [[Double?]])] = [("P", performanceRows), ("E", efficiencyRows), ("C", clean(other))]
+        let all: [(String, [[Double?]])] = [("S", clean(superCores)), ("P", clean(performance)), ("E", clean(efficiency)),
+                                            ("C", clean(other))]
         let clusters = all.filter { !$0.1.isEmpty }
         let total = clusters.reduce(0) { $0 + $1.1.count }
         guard total > 0 else {
@@ -182,7 +182,7 @@ struct DSHeatStripLayout: Equatable {
         var groups: [[DSHeatRow]] = clusters.map { cluster in
             cluster.1.enumerated().map { DSHeatRow(label: "\(cluster.0)\($0.offset + 1)", samples: $0.element) }
         }
-        let split = !performanceRows.isEmpty && !efficiencyRows.isEmpty
+        let split = clusters.filter { $0.0 != "C" }.count > 1
         if !split { groups = [groups.flatMap { $0 }] }
         let compact = total > 10 || forcesCompact
         return DSHeatStripLayout(groups: groups, rowPitch: compact ? 8 : 10, cellHeight: compact ? 6.5 : 8, capacity: limit)
@@ -267,11 +267,11 @@ struct DSHeatStripLayout: Equatable {
     var spoken: String {
         let rows = groups.flatMap { $0 }
         var sentences: [String] = []
-        for (prefix, name) in [("P", DSStrings.performanceCores), ("E", DSStrings.efficiencyCores), ("C", DSStrings.cores)] {
+        for prefix in ["S", "P", "E", "C"] {
             let values = rows.filter { $0.label.hasPrefix(prefix) }.compactMap { $0.current }
             guard !values.isEmpty else { continue }
             let list = values.map { String(format: "%.0f", $0) }.joined(separator: DSStrings.listSeparator)
-            sentences.append(DSStrings.coreGroup(name, values: list))
+            sentences.append(DSStrings.coreGroup(DSStrings.coreKind(prefix), values: list))
         }
         return sentences.isEmpty ? DSStrings.noReadingsYet : sentences.joined(separator: DSStrings.sentenceGap)
     }
@@ -283,6 +283,8 @@ struct DSHeatStripLayout: Equatable {
 /// (`DSHeatStripLayout.make(...).size`). Rows are load histories in percent, oldest first.
 /// Without rows nothing is drawn; a missing sample is a missing cell.
 struct DSHeatStrip: View, Equatable {
+    /// An M5 chip's fastest cores; empty on every other chip.
+    let superCores: [[Double?]]
     let performance: [[Double?]]
     let efficiency: [[Double?]]
     /// Cores that are neither, or every core of a machine without a P/E split.
@@ -296,8 +298,9 @@ struct DSHeatStrip: View, Equatable {
     var spokenWindow: String
     @DSTheme() private var palette
 
-    init(performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [], capacity: Int = 60,
-         spokenWindow: String = DSStrings.lastTwoMinutes) {
+    init(superCores: [[Double?]] = [], performance: [[Double?]], efficiency: [[Double?]], other: [[Double?]] = [],
+         capacity: Int = 60, spokenWindow: String = DSStrings.lastTwoMinutes) {
+        self.superCores = superCores
         self.performance = performance
         self.efficiency = efficiency
         self.other = other
@@ -307,7 +310,7 @@ struct DSHeatStrip: View, Equatable {
 
     /// The layout this strip draws.
     var layout: DSHeatStripLayout {
-        var layout = DSHeatStripLayout.make(performance: performance, efficiency: efficiency, other: other,
+        var layout = DSHeatStripLayout.make(superCores: superCores, performance: performance, efficiency: efficiency, other: other,
                                             capacity: capacity, averaged: averaged, compact: compact)
         layout.width = width
         return layout

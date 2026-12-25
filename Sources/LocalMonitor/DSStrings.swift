@@ -46,9 +46,19 @@ enum DSStrings {
     // MARK: Cores
 
     static var coresLabel: String { tr(en: "CPU cores", zh: "CPU 核心") }
+    static var superCores: String { tr(en: "Super cores", zh: "超级核心") }
     static var performanceCores: String { tr(en: "Performance cores", zh: "性能核心") }
     static var efficiencyCores: String { tr(en: "Efficiency cores", zh: "能效核心") }
     static var cores: String { tr(en: "Cores", zh: "核心") }
+    /// The kind behind a core label's letter ("S1", "P1", "E1", "C1").
+    static func coreKind(_ letter: String) -> String {
+        switch letter {
+        case "S": return superCores
+        case "P": return performanceCores
+        case "E": return efficiencyCores
+        default: return cores
+        }
+    }
     static func coreGroup(_ name: String, values: String) -> String {
         tr(en: "\(name): \(values) percent.", zh: "\(name)：\(values)%。")
     }

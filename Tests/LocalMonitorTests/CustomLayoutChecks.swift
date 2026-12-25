@@ -353,6 +353,15 @@ private func runLibraryDragChecks(_ check: (Bool, String) -> Void) {
     state.endGesture()
     check(moved.first == second && ids() == before, "drag: back over the block it passed, it takes its place again")
 
+    // A pinned popover beside the window: each panel's drags use its own places.
+    state.report(frames: [second: CGRect(x: 0, y: top, width: 100, height: 100)], inWindow: true)
+    check(state.frames[first] != nil, "frames: the window's do not replace those of the panel being edited")
+    state.edits(inWindow: true)
+    check(state.frames[first] == nil && state.frames[second]?.width == 100, "frames: a drag in the window uses the window's")
+    state.report(frames: [:], inWindow: true)
+    state.report(frames: [first: .zero], inWindow: false)
+    check(state.frames[first] != nil, "frames: with one panel left, its places are used")
+
     // The tab being renamed is followed when a tab before it goes.
     let names = state.layout.layout.tabs.map { $0.title }
     state.beginRename(2)

@@ -157,13 +157,14 @@ private struct CPUSectionView: View {
                 Group {
                     if state.showsCoreHistory && cpu.hasHeat {
                         VStack(alignment: .leading, spacing: 4) {
-                            DSHeatStrip(performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther,
+                            DSHeatStrip(superCores: cpu.heatSuper, performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther,
                                         spokenWindow: cpu.historySpoken)
                                 .equatable()
                             DSHeatLegend(window: L10n.lastWindow(cpu.historyLabel)).equatable()
                         }
                     } else {
-                        DSCoreStrip(performance: cpu.performance, efficiency: cpu.efficiency, other: cpu.other).equatable()
+                        DSCoreStrip(superCores: cpu.superCores, performance: cpu.performance, efficiency: cpu.efficiency,
+                                    other: cpu.other).equatable()
                     }
                 }
                 .padding(.top, 9)

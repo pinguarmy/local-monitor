@@ -152,7 +152,7 @@ public final class SystemReader {
                         loadAverage5: loadCount >= 2 ? averages[1] : nil,
                         loadAverage15: loadCount >= 3 ? averages[2] : nil,
                         cores: measurement.cores, performanceCoreCount: cpuSampler.performanceCoreCount,
-                        efficiencyCoreCount: cpuSampler.efficiencyCoreCount)
+                        efficiencyCoreCount: cpuSampler.efficiencyCoreCount, superCoreCount: cpuSampler.superCoreCount)
     }
 
     private func readMemory(uptime: Double) -> MemoryStats? {

@@ -20,6 +20,8 @@ public struct HostInfo: Codable, Sendable, Equatable {
     public let performanceCoreCount: Int?
     /// Logical efficiency cores. Nil where the layout is unknown (Intel).
     public let efficiencyCoreCount: Int?
+    /// Logical super cores (M5 chips). Nil where there are none.
+    public let superCoreCount: Int?
     /// Installed RAM in bytes (hw.memsize).
     public let memoryBytes: UInt64?
     /// macOS version, for example "27.0.1".
@@ -39,13 +41,14 @@ public struct HostInfo: Codable, Sendable, Equatable {
     public init(chipName: String? = nil, modelIdentifier: String? = nil, logicalCoreCount: Int? = nil,
                 physicalCoreCount: Int? = nil, performanceCoreCount: Int? = nil, efficiencyCoreCount: Int? = nil,
                 memoryBytes: UInt64? = nil, osVersion: String? = nil, osBuild: String? = nil,
-                kernelRelease: String? = nil, gpuCoreCount: Int? = nil, bootTime: Date? = nil) {
+                kernelRelease: String? = nil, gpuCoreCount: Int? = nil, bootTime: Date? = nil, superCoreCount: Int? = nil) {
         self.chipName = chipName
         self.modelIdentifier = modelIdentifier
         self.logicalCoreCount = logicalCoreCount
         self.physicalCoreCount = physicalCoreCount
         self.performanceCoreCount = performanceCoreCount
         self.efficiencyCoreCount = efficiencyCoreCount
+        self.superCoreCount = superCoreCount
         self.memoryBytes = memoryBytes
         self.osVersion = osVersion
         self.osBuild = osBuild
@@ -76,7 +79,8 @@ public enum HostInfoReader {
             kernelRelease: HostFacts.token(Sysctl.bytes("kern.osrelease")),
             // The same choice of accelerator as every system sample, made once more here.
             gpuCoreCount: GPUReader().read(uptime: ProcessInfo.processInfo.systemUptime)?.coreCount,
-            bootTime: boot.flatMap { HostFacts.bootDate(seconds: Int64($0.tv_sec), microseconds: Int64($0.tv_usec), now: Date()) })
+            bootTime: boot.flatMap { HostFacts.bootDate(seconds: Int64($0.tv_sec), microseconds: Int64($0.tv_usec), now: Date()) },
+            superCoreCount: SystemMetrics.superCoreCount(kinds))
     }
 }
 

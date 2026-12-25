@@ -1,11 +1,14 @@
 import Foundation
 import Darwin
+import SystemCore
 
 /// Facts about this Mac that do not change while the app runs: core counts by kind, the
 /// installed memory, the chip's name and the macOS version, read once with a few sysctls
 /// (microseconds, no root) so the header chip has them before the host summary
 /// (`HostSummary.make`) arrives. Nothing else about the machine is read here.
 struct MachineFacts: Equatable {
+    /// An M5 chip's fastest cores; nil on every other chip.
+    var superCores: Int?
     var performanceCores: Int?
     var efficiencyCores: Int?
     var logicalCores: Int?
@@ -15,6 +18,9 @@ struct MachineFacts: Equatable {
     var chipName: String?
     /// "27.0.1": major.minor, and .patch when it is not 0 (`operatingSystemVersion`).
     var osVersion: String?
+
+    /// Whether the cores are told apart by kind.
+    var hasCoreKinds: Bool { (superCores ?? 0) + (performanceCores ?? 0) + (efficiencyCores ?? 0) > 0 }
 
     static let current = MachineFacts.read()
 
@@ -26,11 +32,15 @@ struct MachineFacts: Equatable {
             return Int(value)
         }
         let levels = int("hw.nperflevels") ?? 0
-        // Level 0 is the fastest. Only a two-level layout is described as P + E.
-        let performance = levels == 2 ? int("hw.perflevel0.logicalcpu") : nil
-        let efficiency = levels == 2 ? int("hw.perflevel1.logicalcpu") : nil
+        // Level 0 is the fastest. Only a two-level layout is described: P + E, or as the
+        // levels are named (an M5 Pro has super and performance cores).
+        let kinds = CPUCoreKind.ofLevels(names: [string("hw.perflevel0.name"), string("hw.perflevel1.name")])
+        func cores(_ kind: CPUCoreKind) -> Int? {
+            guard levels == 2, let level = kinds.firstIndex(of: kind) else { return nil }
+            return int("hw.perflevel\(level).logicalcpu")
+        }
         let memory = ProcessInfo.processInfo.physicalMemory
-        return MachineFacts(performanceCores: performance, efficiencyCores: efficiency,
+        return MachineFacts(superCores: cores(.superCore), performanceCores: cores(.performance), efficiencyCores: cores(.efficiency),
                             logicalCores: ProcessInfo.processInfo.processorCount,
                             memoryBytes: memory > 0 ? memory : nil,
                             chipName: appleChipName(string("machdep.cpu.brand_string")),

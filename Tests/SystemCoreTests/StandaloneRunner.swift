@@ -100,6 +100,7 @@ struct StandaloneRunner {
             ("process sorting, truncation and totals", processes.testGroupsAreSortedTruncatedAndTotalsCoverEverything),
             ("process ordering helper", processes.testOrderingHelpersPutUnknownLast),
             ("Mach tick conversion", processes.testTickConversionDoesNotOverflow),
+            ("CPU time unit under Rosetta", processes.testCPUTimeUnitUnderRosetta),
             ("process JSON", processes.testProcessJSONIsStableAndContainsNamesOnly),
             ("sleep and wake since the start", activity.testSleepAndWakeAreKeptOnlySinceTheStart),
             ("input idle time", activity.testIdleTimeIsNanosecondsAsANumberOrEightBytes),

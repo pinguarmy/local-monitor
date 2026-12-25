@@ -43,8 +43,30 @@ public struct SystemSnapshot: Codable, Sendable {
 
 /// What a logical CPU is. Apple Silicon publishes it; Intel Macs and layouts the reader does
 /// not recognise report `unknown` rather than a guess.
+///
+/// M5 chips name their fastest cores "Super". Beside them the M5 Pro and Max have performance
+/// cores and no efficiency cores, the M5 has efficiency cores.
 public enum CPUCoreKind: String, Codable, Sendable {
+    case superCore = "super"
     case performance, efficiency, unknown
+
+    /// The kind a performance level's name stands for (hw.perflevelN.name), nil for any other.
+    init?(levelName: String?) {
+        switch levelName?.lowercased() {
+        case "super": self = .superCore
+        case "performance": self = .performance
+        case "efficiency": self = .efficiency
+        default: return nil
+        }
+    }
+
+    /// The kinds of a two-level chip's levels, fastest first. Levels without two different
+    /// names this knows are performance and efficiency cores, as on every chip before the M5.
+    public static func ofLevels(names: [String?]) -> [CPUCoreKind] {
+        let named = names.prefix(2).compactMap { CPUCoreKind(levelName: $0) }
+        guard named.count == 2, named[0] != named[1] else { return [.performance, .efficiency] }
+        return named
+    }
 }
 
 public struct CPUCoreStats: Codable, Sendable, Equatable, Identifiable {
@@ -81,9 +103,11 @@ public struct CPUStats: Codable, Sendable {
     /// Logical CPUs of each kind. Nil when the layout is unknown (Intel).
     public let performanceCoreCount: Int?
     public let efficiencyCoreCount: Int?
+    /// Nil also on a chip that has none.
+    public let superCoreCount: Int?
 
     public init(logicalCoreCount: Int, physicalCoreCount: Int?, usagePercent: Double?, loadAverage1: Double?, loadAverage5: Double?, loadAverage15: Double?,
-                cores: [CPUCoreStats]? = nil, performanceCoreCount: Int? = nil, efficiencyCoreCount: Int? = nil) {
+                cores: [CPUCoreStats]? = nil, performanceCoreCount: Int? = nil, efficiencyCoreCount: Int? = nil, superCoreCount: Int? = nil) {
         self.logicalCoreCount = logicalCoreCount
         self.physicalCoreCount = physicalCoreCount
         self.usagePercent = usagePercent
@@ -93,6 +117,7 @@ public struct CPUStats: Codable, Sendable {
         self.cores = cores
         self.performanceCoreCount = performanceCoreCount
         self.efficiencyCoreCount = efficiencyCoreCount
+        self.superCoreCount = superCoreCount
     }
 }
 

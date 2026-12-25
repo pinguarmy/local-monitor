@@ -83,13 +83,40 @@ final class SystemCoreTests: XCTestCase {
     }
 
     func testCoreKindsComeFromDeviceTreeValuesOrPerformanceLevels() {
-        XCTAssertEqual(SystemMetrics.coreKind(clusterType: Data([0x50, 0])), .performance)
-        XCTAssertEqual(SystemMetrics.coreKind(clusterType: Data([0x45, 0])), .efficiency)
-        XCTAssertEqual(SystemMetrics.coreKind(clusterType: "P"), .performance)
-        XCTAssertNil(SystemMetrics.coreKind(clusterType: Data()))
-        XCTAssertNil(SystemMetrics.coreKind(clusterType: "X"))
-        XCTAssertNil(SystemMetrics.coreKind(clusterType: 1))
-        XCTAssertNil(SystemMetrics.coreKind(clusterType: nil))
+        let (p, m, e) = (UInt8(ascii: "P"), UInt8(ascii: "M"), UInt8(ascii: "E"))
+        XCTAssertEqual(SystemMetrics.clusterLetter(Data([0x50, 0])), p)
+        XCTAssertEqual(SystemMetrics.clusterLetter("M"), m)
+        XCTAssertNil(SystemMetrics.clusterLetter(Data()))
+        XCTAssertNil(SystemMetrics.clusterLetter("1"))
+        XCTAssertNil(SystemMetrics.clusterLetter(1))
+        XCTAssertNil(SystemMetrics.clusterLetter(nil))
+        // The levels' names decide the kinds; without two known names they are P and E.
+        XCTAssertEqual(CPUCoreKind.ofLevels(names: ["Super", "Performance"]), [.superCore, .performance])
+        XCTAssertEqual(CPUCoreKind.ofLevels(names: ["Super", "Efficiency"]), [.superCore, .efficiency])
+        XCTAssertEqual(CPUCoreKind.ofLevels(names: ["Performance", "Efficiency"]), [.performance, .efficiency])
+        XCTAssertEqual(CPUCoreKind.ofLevels(names: [nil, "Performance"]), [.performance, .efficiency])
+        XCTAssertEqual(CPUCoreKind.ofLevels(names: ["Performance", "Performance"]), [.performance, .efficiency])
+        func clusters(_ letters: [UInt8]) -> [(index: Int, cluster: UInt8)] { letters.enumerated().map { ($0.offset, $0.element) } }
+        // M5 Pro: five "P" CPUs are the super cores, ten "M" ones the performance cores.
+        let m5Pro = SystemMetrics.coreKinds(clusters: clusters([m, m, m, m, m, m, m, m, m, m, p, p, p, p, p]), performanceLevelCPUs: [5, 10],
+                                            levelKinds: [.superCore, .performance], logicalCount: 15)
+        XCTAssertEqual(m5Pro?.filter { $0 == .superCore }.count, 5)
+        XCTAssertEqual(m5Pro?.first, .performance)
+        XCTAssertEqual(m5Pro?.last, .superCore)
+        XCTAssertEqual(SystemMetrics.superCoreCount(m5Pro), 5)
+        XCTAssertNil(SystemMetrics.superCoreCount([.performance, .efficiency]))
+        // As many of each: from fast to slow. An M2, and an M5 with as many of both.
+        XCTAssertEqual(SystemMetrics.coreKinds(clusters: clusters([e, p]), performanceLevelCPUs: [1, 1],
+                                               levelKinds: [.performance, .efficiency], logicalCount: 2), [.efficiency, .performance])
+        XCTAssertEqual(SystemMetrics.coreKinds(clusters: clusters([m, p]), performanceLevelCPUs: [1, 1],
+                                               levelKinds: [.superCore, .performance], logicalCount: 2), [.performance, .superCore])
+        // No levels: P and E stand for themselves, any other letter is unknown.
+        XCTAssertEqual(SystemMetrics.coreKinds(clusters: clusters([e, p]), performanceLevelCPUs: [],
+                                               levelKinds: [.performance, .efficiency], logicalCount: 2), [.efficiency, .performance])
+        XCTAssertNil(SystemMetrics.coreKinds(clusters: clusters([m, p]), performanceLevelCPUs: [],
+                                             levelKinds: [.performance, .efficiency], logicalCount: 2))
+        XCTAssertNil(SystemMetrics.coreKinds(clusters: clusters([m, p, p]), performanceLevelCPUs: [2, 2],
+                                             levelKinds: [.superCore, .performance], logicalCount: 3))
         XCTAssertEqual(SystemMetrics.cpuIndex(5), 5)
         XCTAssertEqual(SystemMetrics.cpuIndex(Data([7, 0, 0, 0])), 7)
         XCTAssertNil(SystemMetrics.cpuIndex(true))

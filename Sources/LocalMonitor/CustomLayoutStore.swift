@@ -260,8 +260,15 @@ final class CustomPanelState: ObservableObject {
     var openWindow: (() -> Void)?
     var closeWindow: (() -> Void)?
     /// Where the visible tab's blocks are in the panel, and the library (`libraryFrame`), while
-    /// editing: drags find their target.
-    var frames: [UUID: CGRect] = [:]
+    /// editing: drags find their target. Those of the panel being edited, the popover or the
+    /// window: both can be open at once (a pinned popover), each with places of its own.
+    var frames: [UUID: CGRect] {
+        get { panelFrames[editsWindow] ?? [:] }
+        set { panelFrames[editsWindow] = newValue }
+    }
+    private var panelFrames: [Bool: [UUID: CGRect]] = [:]
+    /// Whether the drag now, or the last one, is in the window.
+    private var editsWindow = false
     static let libraryFrame = UUID()
     private weak var monitor: MonitorModel?
     private var noteReset: DispatchWorkItem?
@@ -362,6 +369,15 @@ final class CustomPanelState: ObservableObject {
     }
 
     // MARK: Edit gestures
+
+    /// A panel laid its blocks out. With one panel open its places are the ones to use.
+    func report(frames: [UUID: CGRect], inWindow: Bool) {
+        panelFrames[inWindow] = frames.isEmpty ? nil : frames
+        if gesture == nil, panelFrames[editsWindow] == nil, panelFrames[inWindow] != nil { editsWindow = inWindow }
+    }
+
+    /// A drag moves in this panel.
+    func edits(inWindow: Bool) { editsWindow = inWindow }
 
     private var gesture: (id: UUID, start: BlockSize, target: UUID?, changed: Bool)?
 

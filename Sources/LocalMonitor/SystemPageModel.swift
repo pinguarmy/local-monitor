@@ -21,15 +21,18 @@ struct SystemPage: Equatable {
         /// reads `historySpoken` ("last 10 minutes").
         var historyLabel: String
         var historySpoken: String = DSStrings.lastTwoMinutes
+        /// An M5 chip's fastest cores; empty on every other chip.
+        var superCores: [Double] = []
         var performance: [Double]
         var efficiency: [Double]
         var other: [Double]
+        var heatSuper: [[Double?]] = []
         var heatPerformance: [[Double?]]
         var heatEfficiency: [[Double?]]
         var heatOther: [[Double?]]
         var top: [DSTopItem]
-        var hasCores: Bool { !(performance + efficiency + other).filter { $0.isFinite }.isEmpty }
-        var hasHeat: Bool { !(heatPerformance + heatEfficiency + heatOther).isEmpty }
+        var hasCores: Bool { !(superCores + performance + efficiency + other).filter { $0.isFinite }.isEmpty }
+        var hasHeat: Bool { !(heatSuper + heatPerformance + heatEfficiency + heatOther).isEmpty }
     }
 
     struct Memory: Equatable {
@@ -191,8 +194,9 @@ enum SystemPageModel {
                               load: load, samples: ChartTime.display(history.cpuUsagePercent.values), times: times,
                               capacity: history.cpuUsagePercent.capacity, axis: range.axis, range: range,
                               historyLabel: L10n.windowMinutes(heatMinutes), historySpoken: L10n.lastMinutes(heatMinutes),
-                              performance: now(.performance), efficiency: now(.efficiency), other: now(.unknown),
-                              heatPerformance: heat(.performance), heatEfficiency: heat(.efficiency), heatOther: heat(.unknown),
+                              superCores: now(.superCore), performance: now(.performance), efficiency: now(.efficiency), other: now(.unknown),
+                              heatSuper: heat(.superCore), heatPerformance: heat(.performance),
+                              heatEfficiency: heat(.efficiency), heatOther: heat(.unknown),
                               top: top)
     }
 

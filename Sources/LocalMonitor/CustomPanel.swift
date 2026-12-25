@@ -53,8 +53,9 @@ struct CustomPanel: View {
         }
         .coordinateSpace(name: Self.space)
         .onPreferenceChange(BlockFramesKey.self) { frames in
-            MainActor.assumeIsolated { custom.frames = frames }
+            MainActor.assumeIsolated { custom.report(frames: frames, inWindow: inWindow) }
         }
+        .environment(\.customPanelInWindow, inWindow)
         .background(CustomPanelShortcuts(custom: custom, layout: layout, columns: columns, select: select))
         .transaction { $0.animation = nil }
     }
@@ -232,6 +233,18 @@ private struct RenameField: NSViewRepresentable {
 }
 
 // MARK: - Grid
+
+/// Whether the custom panel is the window's, for the drags in it.
+private struct CustomPanelInWindowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var customPanelInWindow: Bool {
+        get { self[CustomPanelInWindowKey.self] }
+        set { self[CustomPanelInWindowKey.self] = newValue }
+    }
+}
 
 /// Where each block of the visible tab is in the panel, and the library, while editing.
 private struct BlockFramesKey: PreferenceKey {
@@ -481,6 +494,7 @@ private struct EditKey: View {
 /// click to focus it and a drag to move it.
 @MainActor
 private struct BlockEditChrome: View {
+    @Environment(\.customPanelInWindow) private var inWindow
     let item: LayoutItem
     let placement: GridPlacement
     let columns: Int
@@ -505,7 +519,10 @@ private struct BlockEditChrome: View {
             .onHover { custom.hover(item.id, $0) }
             .onTapGesture { custom.focused = item.id }
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomPanel.space))
-                .onChanged { custom.drag(item.id, to: $0.location) }
+                .onChanged {
+                    custom.edits(inWindow: inWindow)
+                    custom.drag(item.id, to: $0.location)
+                }
                 .onEnded { _ in custom.endGesture() })
             .overlay(alignment: .topTrailing) {
                 // Only on the focused block and the one under the pointer, so the others read.
@@ -597,6 +614,7 @@ private struct AddBlockRow: View {
 /// the grid where it should go (in the panel, as a block is moved: it shows where it lands).
 @MainActor
 private struct BlockLibrary: View {
+    @Environment(\.customPanelInWindow) private var inWindow
     let custom: CustomPanelState
     let columns: Int
     @DSTheme() private var palette
@@ -647,7 +665,10 @@ private struct BlockLibrary: View {
         .frame(height: 22)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomPanel.space))
-            .onChanged { [custom] in custom.dragNew(kind, to: $0.location) }
+            .onChanged { [custom, inWindow] in
+                custom.edits(inWindow: inWindow)
+                custom.dragNew(kind, to: $0.location)
+            }
             .onEnded { [custom] _ in custom.endGesture() })
     }
 }
