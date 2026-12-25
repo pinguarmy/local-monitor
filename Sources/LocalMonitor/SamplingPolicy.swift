@@ -162,6 +162,10 @@ enum SamplingPolicy {
         return lowPower ? 5 : 2
     }
 
+    /// The sleep and wake band is redrawn this often when no system read brings it the history:
+    /// it draws the 24-hour tier, which gains a sample a minute.
+    static let activityHistoryInterval: TimeInterval = 60
+
     /// The Mac battery is re-read while the panel is visible on the Power tab, so power,
     /// current and temperature stay current: every 5 s, 10 s in Low Power Mode (the battery
     /// power chart is the recorder's). A Mac without a battery has nothing to refresh. Power
@@ -212,14 +216,15 @@ enum SamplingPolicy {
     }
 
     /// A read after an attach that found the device locked, mid-handshake or unreadable is
-    /// tried once more this much later (one retry, not a loop).
+    /// tried once more this much later (one retry, not a loop); also when only one of several
+    /// devices was.
     static let deviceRetryDelay: TimeInterval = 2
 
     static func retriesDeviceRead(status: DeviceReadStatus, issue: DeviceReadIssue?) -> Bool {
         switch status {
         case .requiresUnlockAndTrust, .timedOut: return true
-        case .unavailable: return issue == .deviceUnreadable
-        case .available, .noDevice: return false
+        case .unavailable, .available: return issue == .deviceUnreadable
+        case .noDevice: return false
         }
     }
 
@@ -249,8 +254,9 @@ enum PanelVisibility {
 
 /// Why nothing on screen can be seen even though the popover may still be "shown": the Mac is
 /// asleep, its display is asleep, the screen is locked, or the login session is not the active
-/// one (fast user switching). Any of them suspends every read, panel and menu bar alike, until
-/// it ends. Pure value; `AppDelegate` keeps one and feeds it the workspace notifications.
+/// one (fast user switching). Any of them suspends the panel's and the menu bar's reads until
+/// it ends; Record in Background stops only for `systemAsleep`, when nothing can run, so a
+/// dark or locked screen leaves no hole in the charts. Pure value; `AppDelegate` keeps one and feeds it the workspace notifications.
 struct PanelSuspension: Equatable {
     var systemAsleep = false
     var displayAsleep = false

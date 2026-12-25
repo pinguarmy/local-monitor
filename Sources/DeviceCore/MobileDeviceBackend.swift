@@ -280,7 +280,11 @@ enum DeviceReadOutcome {
 /// Turns the per-handle outcomes of one read into the snapshot's status and message.
 /// Pure, and shared by the one-shot path and the monitor so both report the same way.
 enum DeviceSnapshotAssembly {
-    static func snapshot(outcomes: [DeviceReadOutcome], frameworkLoaded: Bool,
+    /// `unreadable`: a device reached over a cable could not be read. Beside the devices that
+    /// were, it is the snapshot's issue, so that the one missing is not silent. A failed Wi-Fi
+    /// handle does not count: it is usually a phone asleep or out of reach, or one that is on a
+    /// cable as well and already shown.
+    static func snapshot(outcomes: [DeviceReadOutcome], frameworkLoaded: Bool, unreadable: Bool = false,
                          capturedAt: Date = Date()) -> DeviceSnapshot {
         func result(_ status: DeviceReadStatus, _ message: String,
                     _ devices: [ConnectedDeviceSnapshot] = [], issue: DeviceReadIssue? = nil) -> DeviceSnapshot {
@@ -304,7 +308,7 @@ enum DeviceSnapshotAssembly {
         if !devices.isEmpty {
             let message = anyStale ? DeviceMessage.staleShown
                 : (failures.isEmpty ? DeviceMessage.available : DeviceMessage.partiallyAvailable)
-            return result(.available, message, devices)
+            return result(.available, message, devices, issue: unreadable ? .deviceUnreadable : nil)
         }
         if failures.contains(.requiresUnlockAndTrust) {
             return result(.requiresUnlockAndTrust, DeviceMessage.requiresUnlockAndTrust)
@@ -392,6 +396,7 @@ enum MobileDeviceBackend {
             }
             var outcomes: [DeviceReadOutcome] = []
             var devices: [ConnectedDeviceSnapshot] = []
+            var unreadable = false
             let handles = enumeration.handles
             let transports = handles.map { handle in DeviceTransport(interfaceType: library.interfaceType.map { $0(handle) }) }
             // USB first; a Wi-Fi handle is read over its existing pairing too, with more time.
@@ -408,9 +413,10 @@ enum MobileDeviceBackend {
                                                 transport: transports[index], deadline: deadline, progress: progress),
                                      ordinal: devices.count + 1, readAt: nil, transport: transports[index])
                 if case .fresh(let device) = outcome { devices.append(device) }
+                if case .failure = outcome, transports[index] != .wifi { unreadable = true }
                 outcomes.append(outcome)
             }
-            return DeviceSnapshotAssembly.snapshot(outcomes: outcomes, frameworkLoaded: library.loaded)
+            return DeviceSnapshotAssembly.snapshot(outcomes: outcomes, frameworkLoaded: library.loaded, unreadable: unreadable)
         }
     }
 

@@ -138,11 +138,23 @@ enum CPUReader {
     }
 
     /// The kind of each logical CPU, by kernel CPU number. Read once: the device tree first
-    /// (Apple Silicon names each CPU's cluster there), then the performance-level sysctls.
+    /// (Apple Silicon gives each CPU's cluster a letter there, and the performance levels say
+    /// which kind each letter is), then the performance levels alone.
     /// Nil on Intel and on any layout neither source describes completely.
     static func coreKinds(logicalCount: Int) -> [CPUCoreKind]? {
-        if let kinds = coreKindsFromDeviceTree(logicalCount: logicalCount) { return kinds }
-        return SystemMetrics.coreKinds(performanceLevelCPUs: performanceLevelCPUs(), logicalCount: logicalCount)
+        let levels = performanceLevelCPUs()
+        let kinds = CPUCoreKind.ofLevels(names: performanceLevelNames())
+        if let clusters = clustersFromDeviceTree(logicalCount: logicalCount),
+           let resolved = SystemMetrics.coreKinds(clusters: clusters, performanceLevelCPUs: levels, levelKinds: kinds,
+                                                  logicalCount: logicalCount) {
+            return resolved
+        }
+        return SystemMetrics.coreKinds(performanceLevelCPUs: levels, levelKinds: kinds, logicalCount: logicalCount)
+    }
+
+    /// hw.perflevel0.name and hw.perflevel1.name: "Super" and "Performance" on an M5 Pro.
+    static func performanceLevelNames() -> [String?] {
+        (0..<2).map { HostFacts.text(Sysctl.bytes("hw.perflevel\($0).name")) }
     }
 
     /// hw.perflevelN.logicalcpu for each level, fastest first. Empty where the keys do not exist.
@@ -158,7 +170,7 @@ enum CPUReader {
 
     /// IODeviceTree:/cpus/cpuN carries "cluster-type" and "logical-cpu-id"; only those two
     /// properties are read.
-    private static func coreKindsFromDeviceTree(logicalCount: Int) -> [CPUCoreKind]? {
+    private static func clustersFromDeviceTree(logicalCount: Int) -> [(index: Int, cluster: UInt8)]? {
         guard logicalCount > 0 else { return nil }
         let cpus = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus")
         guard cpus != IO_OBJECT_NULL else { return nil }
@@ -166,14 +178,14 @@ enum CPUReader {
         var iterator: io_iterator_t = IO_OBJECT_NULL
         guard IORegistryEntryGetChildIterator(cpus, kIODeviceTreePlane, &iterator) == KERN_SUCCESS else { return nil }
         defer { IOObjectRelease(iterator) }
-        var entries: [(index: Int, kind: CPUCoreKind)] = []
+        var entries: [(index: Int, cluster: UInt8)] = []
         while case let child = IOIteratorNext(iterator), child != IO_OBJECT_NULL {
             defer { IOObjectRelease(child) }
-            guard let kind = SystemMetrics.coreKind(clusterType: IORegistry.property(child, "cluster-type")),
+            guard let cluster = SystemMetrics.clusterLetter(IORegistry.property(child, "cluster-type")),
                   let index = SystemMetrics.cpuIndex(IORegistry.property(child, "logical-cpu-id")) else { return nil }
-            entries.append((index, kind))
+            entries.append((index, cluster))
         }
-        return SystemMetrics.coreKinds(entries: entries, logicalCount: logicalCount)
+        return entries
     }
 }
 

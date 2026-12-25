@@ -1,5 +1,23 @@
 # Local Monitor release notes
 
+## Unreleased
+
+Charts without holes for the time the screen was off, and fixes from a review of the whole app.
+
+- Record in Background keeps going while the display is off, the screen is locked or another user is switched in. It pauses only while the Mac itself sleeps, when no app can run. The menu bar and the panel still stop reading while nobody can see them.
+- Charts lead across the time the Mac slept with a faint segment instead of a blank. Pointing at one still reads only measured values, and averages leave it out.
+- Memory: the compression ratio counts compressed pages that went to swap too, so it no longer reads too high once the Mac swaps.
+- System: an M5 Pro's or Max's cores are named as macOS names them, super and performance ("5S+10P"), not performance and efficiency; an M5's are super and efficiency. The command line's JSON calls them `super`.
+- System: the network totals since boot are those of the interface the line names, not of all of them. The memory legend fits on Macs with a lot of memory.
+- Devices: ⌘R during a read waits for it instead of replacing the cards with an error. A second iPhone or iPad on a cable that can't be read is said so and tried again. A device on Wi-Fi gets the full time to answer with its battery details, and long hints wrap instead of running off the panel.
+- Developer Mode: many tabs or long names no longer overflow the strip; a window made by dragging the panel off starts reading at once; the sleep and wake band stays current, and the header no longer says "paused" beside it; a dragged block can go back over the one it passed; renaming a tab follows it when another is deleted; the arrow keys no longer also move a table's selection while editing; the window has no ⌘P, which did nothing there.
+- Purgeable space follows the free space between its reads.
+- Launch at Login opens Login Items in System Settings when macOS wants the approval there. The Network and CPU and Memory menu bar styles show dashes, not an empty place, before their first reading.
+- The Intel build under Rosetta showed each app's CPU about 42 times too low; it now reads right. A pinned panel and Developer Mode's window can be edited side by side.
+- Command line: `--watch` skips the times it missed instead of catching up in a burst.
+
+Thanks to @pinguarmy, who found the holes in the charts, asked for the review and confirmed the M5 core names on their own Mac.
+
 ## v0.6.0 Beta
 
 One system reader behind everything the app shows, a Power tab that keeps a day of history and fits the panel, more of what the Mac is doing, and Developer Mode: build the panel from blocks and compose the menu bar.

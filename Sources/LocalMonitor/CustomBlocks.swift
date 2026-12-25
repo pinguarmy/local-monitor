@@ -335,7 +335,8 @@ struct CoresBlock: View {
             VStack(alignment: .leading, spacing: 0) {
                 if kind == .cores {
                     DSSectionHeader(L10n.coresTile, meta: PanelChromeModel.coreSummary(.current).map { [.note($0)] } ?? [])
-                    DSCoreStrip(performance: cpu.performance, efficiency: cpu.efficiency, other: cpu.other, width: room).equatable()
+                    DSCoreStrip(superCores: cpu.superCores, performance: cpu.performance, efficiency: cpu.efficiency,
+                                other: cpu.other, width: room).equatable()
                 } else {
                     // The window the strip spans, as the System tab's legend says it; one row
                     // has no room for the legend, so the header says it.
@@ -354,16 +355,16 @@ struct CoresBlock: View {
     /// for the block follow it.
     static func barsHeight(_ facts: MachineFacts) -> CGFloat {
         func idle(_ count: Int?) -> [Double] { Array(repeating: 0, count: count ?? 0) }
-        let split = (facts.performanceCores ?? 0) + (facts.efficiencyCores ?? 0) > 0
-        return DSCoreStripLayout.make(performance: idle(facts.performanceCores), efficiency: idle(facts.efficiencyCores),
-                                      other: split ? [] : idle(facts.logicalCores)).size.height
+        return DSCoreStripLayout.make(superCores: idle(facts.superCores), performance: idle(facts.performanceCores),
+                                      efficiency: idle(facts.efficiencyCores),
+                                      other: facts.hasCoreKinds ? [] : idle(facts.logicalCores)).size.height
     }
 
     /// The first of: a row per core, compact rows, the cluster averages, compact averages, that
     /// fits `height`.
     static func heatStrip(_ cpu: SystemPage.CPU, width: CGFloat, height: CGFloat) -> DSHeatStrip {
-        var strip = DSHeatStrip(performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency, other: cpu.heatOther,
-                                spokenWindow: cpu.historySpoken)
+        var strip = DSHeatStrip(superCores: cpu.heatSuper, performance: cpu.heatPerformance, efficiency: cpu.heatEfficiency,
+                                other: cpu.heatOther, spokenWindow: cpu.historySpoken)
         strip.width = width
         for (averaged, compact) in [(false, false), (false, true), (true, false), (true, true)] {
             strip.averaged = averaged
@@ -739,8 +740,8 @@ private struct GPUAppsBlock: View {
 }
 
 /// How long the Mac has been awake and since when, and its last sleep; at four columns and two
-/// rows the last 24 hours as a band, lit where the recorder recorded (awake, screen on: it
-/// stops while the Mac sleeps, the display sleeps or the screen is locked). No read of its
+/// rows the last 24 hours as a band, lit where the recorder recorded (awake: it stops only
+/// while the Mac sleeps). No read of its
 /// own: the band is the recorded history the charts draw.
 @MainActor
 private struct SleepWakeBlock: View {
@@ -766,8 +767,7 @@ private struct SleepWakeBlock: View {
                             .equatable()
                             .help(L10n.awakeBandHelp)
                             .padding(.top, 10)
-                        // What the cells mean: the recorder stops while the Mac sleeps, and also
-                        // while the display sleeps or the screen is locked.
+                        // What the cells mean: the recorder stops only while the Mac sleeps.
                         DSMetaLine(items: [.symbolReading("square.fill", L10n.awakeBandAwake),
                                            .symbolReading("square.fill", L10n.awakeBandAsleep, ink: .track)])
                             .equatable()

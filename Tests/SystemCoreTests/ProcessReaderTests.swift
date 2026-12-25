@@ -252,6 +252,29 @@ final class ProcessReaderTests: XCTestCase {
         XCTAssertEqual(ProcessMetrics.nanoseconds(ticks: 7, numer: 5, denom: 0), 7)
     }
 
+    /// The Intel build under Rosetta: its clock counts nanoseconds, a process's times may not.
+    func testCPUTimeUnitUnderRosetta() {
+        let intel: (numer: UInt64, denom: UInt64) = (1, 1)
+        let ticks = ProcessMetrics.usageTimebase(clock: intel, translated: true, ownTicks: 24_000, ownNanoseconds: 1_000_000)
+        XCTAssertTrue(ticks == (125, 3))
+        let already = ProcessMetrics.usageTimebase(clock: intel, translated: true, ownTicks: 990_000, ownNanoseconds: 1_000_000)
+        XCTAssertTrue(already == (1, 1))
+        let native = ProcessMetrics.usageTimebase(clock: intel, translated: false, ownTicks: 24_000, ownNanoseconds: 1_000_000)
+        XCTAssertTrue(native == (1, 1))
+        let nothing = ProcessMetrics.usageTimebase(clock: intel, translated: true, ownTicks: 0, ownNanoseconds: 0)
+        XCTAssertTrue(nothing == (1, 1))
+        // On this machine, translated or not: the reader's CPU time is the one getrusage gives.
+        var value = 1.0
+        let end = ProcessInfo.processInfo.systemUptime + 0.3
+        while ProcessInfo.processInfo.systemUptime < end { value = (value + 1.5).squareRoot() }
+        XCTAssertTrue(value > 0)
+        let expected = Double(ProcessReader.ownCPUNanoseconds())
+        let reader = ProcessReader()
+        let read = Double(reader.cpuNanoseconds(of: getpid()) ?? 0)
+        print("CPU time unit: translated \(Sysctl.int32("sysctl.proc_translated") ?? 0), clock \(reader.clock), usage \(reader.usage)")
+        XCTAssertTrue(expected > 0 && abs(read / expected - 1) < 0.1)
+    }
+
     // MARK: JSON
 
     func testProcessJSONIsStableAndContainsNamesOnly() throws {

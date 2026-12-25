@@ -591,6 +591,15 @@ private func runChromeChecks(_ check: (Bool, String) -> Void) {
           "copy summary")
     check(PanelChromeModel.liveState(interval: 2) == "live · 2 s" && PanelChromeModel.liveState(interval: nil) == "paused",
           "live state")
+    check(PanelChromeModel.coreSummary(MachineFacts(superCores: 5, performanceCores: 10, efficiencyCores: 0)) == "5S+10P"
+            && PanelChromeModel.coreSummary(MachineFacts(superCores: 4, efficiencyCores: 6)) == "4S+6E", "an M5's cores in the header chip")
+    let m5Cores = (0..<3).map { CPUCoreStats(index: $0, kind: $0 == 2 ? .superCore : .performance, usagePercent: 10) }
+    let m5CPU = SystemPageModel.cpu(CPUStats(logicalCoreCount: 3, physicalCoreCount: 3, usagePercent: 10, loadAverage1: nil, loadAverage5: nil,
+                                             loadAverage15: nil, cores: m5Cores),
+                                    displayed: DeltaValues(), history: SystemHistory(), processes: nil)
+    check(m5CPU?.superCores == [10] && m5CPU?.performance == [10, 10] && m5CPU?.efficiency == [], "super cores are a kind of their own")
+    check(PanelChromeModel.liveInterval(demand: SamplingDemand(activity: true), lowPower: false, hasBattery: true, deviceIssue: nil) == 2,
+          "a custom tab with only activity blocks says live, not paused")
     check(PanelChromeModel.liveInterval(page: .memory, lowPower: false, hasBattery: false, deviceIssue: nil) == 2
             && PanelChromeModel.liveInterval(page: .power, lowPower: true, hasBattery: true, deviceIssue: nil) == 10
             && PanelChromeModel.liveInterval(page: .power, lowPower: false, hasBattery: false, deviceIssue: nil) == nil

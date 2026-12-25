@@ -78,8 +78,15 @@ enum PanelChromeModel {
     /// The characters a tab keeps for its value: a percentage's four, the device count's two.
     static func valueField(_ page: MonitorPage) -> Int { page == .devices ? 2 : 4 }
 
-    /// "4P+4E" (or "8 cores" without a P/E split).
+    /// "4P+4E", "5S+10P" on an M5 Pro (or "8 cores" without a split).
     static func coreSummary(_ facts: MachineFacts) -> String? {
+        if let superCores = facts.superCores, superCores > 0 {
+            let rest = [("P", facts.performanceCores), ("E", facts.efficiencyCores)].compactMap { letter, count -> String? in
+                guard let count, count > 0 else { return nil }
+                return "\(count)\(letter)"
+            }
+            return (["\(superCores)S"] + rest).joined(separator: "+")
+        }
         if let performance = facts.performanceCores, let efficiency = facts.efficiencyCores, performance + efficiency > 0 {
             return "\(performance)P+\(efficiency)E"
         }
@@ -122,7 +129,7 @@ enum PanelChromeModel {
     }
 
     /// The same for the blocks of a custom layout: the system reads' interval, else the
-    /// battery's, the devices' or the accessories'.
+    /// battery's, the devices', the accessories' or the activity readings'.
     static func liveInterval(demand: SamplingDemand, lowPower: Bool, hasBattery: Bool,
                              deviceIssue: DeviceReadIssue?) -> TimeInterval? {
         SamplingPolicy.systemInterval(panelVisible: true, demand: demand, isSleeping: false, lowPower: lowPower)
@@ -131,6 +138,7 @@ enum PanelChromeModel {
             ?? SamplingPolicy.deviceRefreshInterval(panelVisible: true, demand: demand, isSleeping: false,
                                                     lowPower: lowPower, lastIssue: deviceIssue)
             ?? SamplingPolicy.accessoryInterval(panelVisible: true, demand: demand, isSleeping: false, lowPower: lowPower)
+            ?? SamplingPolicy.activityInterval(panelVisible: true, demand: demand, isSleeping: false, lowPower: lowPower)
     }
 
     /// "live · 2 s" or "paused".

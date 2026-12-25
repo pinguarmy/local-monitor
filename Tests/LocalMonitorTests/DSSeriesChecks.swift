@@ -42,6 +42,22 @@ func runDSSeriesChecks(_ check: (Bool, String) -> Void) {
           "ds polylines: one per run, nothing across the gap")
     check(DSSeries.polylines([nil, nil], layout: small) { CGFloat($0) }.isEmpty, "ds no polyline without samples")
 
+    // Bridges: one faint segment per gap between readings, none at the ends.
+    let bridges = DSSeries.bridges([10, 20, nil, 30], layout: small) { CGFloat(100 - $0) }
+    check(bridges == [[CGPoint(x: 10, y: 80), CGPoint(x: 30, y: 70)]], "ds bridge: from the last reading before a gap to the first after it")
+    check(DSSeries.bridges([nil, 10, 20, nil], layout: small) { CGFloat($0) }.isEmpty
+            && DSSeries.bridges([1, 2, 3, 4], layout: small) { CGFloat($0) }.isEmpty,
+          "ds no bridge before the first reading, after the newest or without a gap")
+    let crossing = DSSeries.signedBridges([10, nil, nil, -20], layout: small) { CGFloat(-$0) }
+    check(crossing.positive == [[CGPoint(x: 0, y: -10), CGPoint(x: 10, y: 0)]]
+            && crossing.negative == [[CGPoint(x: 10, y: 0), CGPoint(x: 30, y: 20)]],
+          "ds signed bridge is cut where it crosses zero")
+    let sameSide = DSSeries.signedBridges([-5, nil, -4, 3], layout: small) { CGFloat(-$0) }
+    check(sameSide.positive.isEmpty && sameSide.negative == [[CGPoint(x: 0, y: 5), CGPoint(x: 20, y: 4)]],
+          "ds signed bridge stays on its side; a change of sign without a gap has none")
+    let idle = DSSeries.signedBridges([0.01, nil, 0, 0], layout: small) { CGFloat(-$0) }
+    check(idle.positive.isEmpty && idle.negative.isEmpty, "ds no signed bridge along zero")
+
     let parts = DSSeries.split([5, -3, 0.01, nil, -0.2, 8])
     check(parts.positive == [5, nil, nil, nil, nil, 8] && parts.negative == [nil, -3, nil, nil, -0.2, nil],
           "ds signed series split at the sign, zero in neither")

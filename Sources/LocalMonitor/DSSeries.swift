@@ -31,8 +31,9 @@ enum DSSeriesUnit: Equatable {
 
 // MARK: - Samples
 
-/// A window of samples, oldest first. A reading that was not obtained is nil and stays a gap:
-/// nothing ever interpolates across it.
+/// A window of samples, oldest first. A reading that was not obtained is nil and stays a gap in
+/// every value, read-out and spoken summary. The drawing leads the eye across it with a faint
+/// straight segment (`bridges`), so a night's sleep is not a hole in the chart.
 enum DSSeries {
     /// The newest `capacity` samples; a value that is not finite becomes a gap.
     static func window(_ samples: [Double?], capacity: Int) -> [Double?] {
@@ -78,6 +79,53 @@ enum DSSeries {
                 CGPoint(x: layout.x(index: index, count: samples.count), y: y(samples[index] ?? 0))
             }
         }
+    }
+
+    /// One straight segment per gap between two runs, from the last reading before it to the
+    /// first after it. None before the first reading or after the newest: there is nothing to
+    /// lead from or to.
+    static func bridges(_ samples: [Double?], layout: DSSeriesLayout, y: (Double) -> CGFloat) -> [[CGPoint]] {
+        gaps(samples).map { gap in
+            [gap.from, gap.to].map { index in
+                CGPoint(x: layout.x(index: index, count: samples.count), y: y(samples[index] ?? 0))
+            }
+        }
+    }
+
+    /// The bridges of a signed chart, each on the side of zero it lies on; one between readings
+    /// of opposite sign is cut where it crosses zero. Two readings within `deadband` of zero
+    /// have none: the zero line is already there.
+    static func signedBridges(_ samples: [Double?], layout: DSSeriesLayout, deadband: Double = 0.05,
+                              y: (Double) -> CGFloat) -> (positive: [[CGPoint]], negative: [[CGPoint]]) {
+        var positive: [[CGPoint]] = []
+        var negative: [[CGPoint]] = []
+        for gap in gaps(samples) {
+            guard let from = samples[gap.from], let to = samples[gap.to],
+                  max(abs(from), abs(to)) >= deadband else { continue }
+            let start = CGPoint(x: layout.x(index: gap.from, count: samples.count), y: y(from))
+            let end = CGPoint(x: layout.x(index: gap.to, count: samples.count), y: y(to))
+            if from * to < 0 {
+                let crossing = CGPoint(x: start.x + (end.x - start.x) * CGFloat(from / (from - to)), y: y(0))
+                if from > 0 {
+                    positive.append([start, crossing])
+                    negative.append([crossing, end])
+                } else {
+                    negative.append([start, crossing])
+                    positive.append([crossing, end])
+                }
+            } else if from + to > 0 {
+                positive.append([start, end])
+            } else {
+                negative.append([start, end])
+            }
+        }
+        return (positive, negative)
+    }
+
+    /// The readings on either side of each gap between two runs.
+    private static func gaps(_ samples: [Double?]) -> [(from: Int, to: Int)] {
+        let runs = Self.runs(samples)
+        return zip(runs, runs.dropFirst()).map { (from: $0.upperBound - 1, to: $1.lowerBound) }
     }
 
     /// The samples above zero and the samples below it as two series with gaps everywhere
@@ -400,6 +448,21 @@ extension GraphicsContext {
             area.closeSubpath()
         }
         fill(area, with: .color(ink.color(opacity: fillOpacity)))
+    }
+
+    /// The segments that lead across gaps (`DSSeries.bridges`): the trace's own area and line,
+    /// fainter, so the chart reads as one shape and still shows where nothing was measured.
+    /// Drawn before the trace, whose line covers their ends.
+    func dsBridges(_ lines: [[CGPoint]], baseline: CGFloat, ink: DSRGB, lineWidth: CGFloat, fillOpacity: Double) {
+        guard !lines.isEmpty else { return }
+        dsTraceArea(lines, baseline: baseline, ink: ink, fillOpacity: fillOpacity * 0.6)
+        var outline = Path()
+        for line in lines {
+            guard let first = line.first else { continue }
+            outline.move(to: first)
+            for point in line.dropFirst() { outline.addLine(to: point) }
+        }
+        stroke(outline, with: .color(ink.color(opacity: 0.4)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
     }
 
     /// The line of the polylines alone; a run of a single sample is a dot of the line's width.

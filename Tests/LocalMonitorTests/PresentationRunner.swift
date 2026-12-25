@@ -217,6 +217,7 @@ func runSamplingPolicyChecks(_ check: (Bool, String) -> Void) {
             && SamplingPolicy.retriesDeviceRead(status: .timedOut, issue: nil)
             && SamplingPolicy.retriesDeviceRead(status: .unavailable, issue: .deviceUnreadable)
             && !SamplingPolicy.retriesDeviceRead(status: .unavailable, issue: .frameworkUnavailable)
+            && SamplingPolicy.retriesDeviceRead(status: .available, issue: .deviceUnreadable)
             && !SamplingPolicy.retriesDeviceRead(status: .available, issue: nil)
             && !SamplingPolicy.retriesDeviceRead(status: .noDevice, issue: nil), "which reads are retried")
 

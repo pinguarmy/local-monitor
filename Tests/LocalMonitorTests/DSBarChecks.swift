@@ -47,6 +47,18 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     }
     check(m4.size.height == 60 && Layout.make(performance: Array(repeating: 1, count: 8), efficiency: [1, 2]).size.height == 60,
           "ds ten cores take five rows of 12 pt")
+    // An M5 chip: super cores first. The M5 Pro has performance cores beside them, no E cores.
+    let m5Pro = Layout.make(superCores: Array(repeating: 40, count: 5), performance: Array(repeating: 10, count: 10), efficiency: [])
+    check(m5Pro == .cells([DSCoreCluster(label: "S", percents: Array(repeating: 40, count: 5)),
+                           DSCoreCluster(label: "P", percents: Array(repeating: 10, count: 10))])
+            && m5Pro.spoken == "Super cores × 5, average 40%, Performance cores × 10, average 10%", "ds 5S+10P: \(m5Pro.spoken)")
+    if case .bars(let left, let right, _) = Layout.make(superCores: [1, 2, 3, 4], performance: [], efficiency: [5, 6]) {
+        check(left.map { $0.label } == ["S1", "S2", "S3", "S4"] && right.map { $0.label } == ["E1", "E2"], "ds S left, E right")
+    } else {
+        check(false, "ds 4S+2E is drawn as bars")
+    }
+    let heat = DSHeatStripLayout.make(superCores: [[10], [20]], performance: [[30]], efficiency: [])
+    check(heat.groups.map { $0.map { $0.label } } == [["S1", "S2"], ["P1"]], "ds heat strip: S rows, then P rows")
     // More than ten cores: cells per cluster, so the page keeps within the viewport.
     for (p, e) in [(5, 6), (10, 4), (12, 4), (5, 10), (8, 8)] {
         let layout = Layout.make(performance: Array(repeating: 40, count: p), efficiency: Array(repeating: 10, count: e))
@@ -146,6 +158,13 @@ func runDSBarChecks(_ check: (Bool, String) -> Void) {
     check(DSLegendLayout.origins(widths: [60], available: 388) == [0] && DSLegendLayout.origins(widths: [], available: 388).isEmpty, "ds one or no legend item")
     let tight = DSLegendLayout.origins(widths: [100, 100, 100, 100], available: 388)
     check(tight == [0, 106, 212, 318], "ds legend items never touch")
+    let gigabyte = 1_073_741_824.0
+    check(!DSLegendLayout.fits(widths: [100, 100, 100, 100], available: 388) && DSLegendLayout.fits(widths: [90, 90, 90, 90], available: 388)
+            && DSLegendLayout.gigabytes(12.34 * gigabyte, compact: false) == "12.34"
+            && DSLegendLayout.gigabytes(12.34 * gigabyte, compact: true) == "12.3"
+            && DSLegendLayout.gigabytes(128 * gigabyte, compact: true) == "128"
+            && DSLegendLayout.gigabytes(3.59 * gigabyte, compact: true) == "3.59",
+          "ds a legend with no room prints two-digit values with one decimal")
 
     // Composition: fixed order, missing parts drop out, zero is a real reading.
     let gb = 1_073_741_824.0

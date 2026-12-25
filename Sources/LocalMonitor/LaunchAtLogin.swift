@@ -22,6 +22,13 @@ struct LoginItemService: Sendable {
         isEnabled: { SMAppService.mainApp.status == .enabled },
         setEnabled: { enabled in
             if enabled {
+                // Turned off in System Settings, the app cannot turn itself on again: only the
+                // user can, there. Opened for them, or the menu item would seem to do nothing.
+                defer {
+                    if SMAppService.mainApp.status == .requiresApproval {
+                        DispatchQueue.main.async { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                }
                 try SMAppService.mainApp.register()
             } else {
                 try SMAppService.mainApp.unregister()

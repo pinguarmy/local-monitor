@@ -17,7 +17,8 @@ struct CustomPanel: View {
     let pages: PanelPageStates
     @ObservedObject var custom: CustomPanelState
     @ObservedObject var layout: CustomLayoutStore
-    let togglePin: () -> Void
+    /// Nil in the window, which has nothing to pin.
+    let togglePin: (() -> Void)?
     let quit: () -> Void
     var columns = 4
     var inWindow = false
@@ -31,7 +32,7 @@ struct CustomPanel: View {
                         devices: monitor.deviceStore, extras: monitor.extrasStore, ui: ui, demand: layout.demand,
                         openWindow: inWindow ? nil : custom.openWindow)
                 .frame(height: MonitorPanel.headerHeight)
-            CustomTabStrip(custom: custom, layout: layout, values: monitor.tabValues, select: select)
+            CustomTabStrip(custom: custom, layout: layout, values: monitor.tabValues, columns: columns, select: select)
                 .frame(height: MonitorPanel.tabHeight)
             if fullHeight {
                 CustomGridView(tab: layout.tab, columns: columns, context: context, custom: custom)
@@ -52,8 +53,9 @@ struct CustomPanel: View {
         }
         .coordinateSpace(name: Self.space)
         .onPreferenceChange(BlockFramesKey.self) { frames in
-            MainActor.assumeIsolated { custom.frames = frames }
+            MainActor.assumeIsolated { custom.report(frames: frames, inWindow: inWindow) }
         }
+        .environment(\.customPanelInWindow, inWindow)
         .background(CustomPanelShortcuts(custom: custom, layout: layout, columns: columns, select: select))
         .transaction { $0.animation = nil }
     }
@@ -91,14 +93,31 @@ private struct CustomTabStrip: View {
     @ObservedObject var layout: CustomLayoutStore
     /// The standard tabs' values, for the tabs made from them (`LayoutTab.stripValue`).
     @ObservedObject var values: TabValuesStore
+    let columns: Int
     let select: (Int) -> Void
     @DSTheme() private var palette
 
+    /// Whether every cell has room for its whole name and value. Measured, not left to the
+    /// layout: a field being typed in must not change which strip is drawn.
+    private var fits: Bool {
+        let tabs = layout.layout.tabs
+        let addKey: CGFloat = custom.editing && tabs.count < CustomLayout.maxTabs ? 26 : 0
+        let room = CustomGrid.panelWidth(columns: columns) - 2 * DSGrid.inset - addKey
+        var needed: CGFloat = 0
+        for (index, tab) in tabs.enumerated() {
+            let shown = tab.stripValue(values.values)
+            needed += DSTabCell.width(label: tab.title, value: shown.value, valueField: shown.field,
+                                      selected: index == layout.selectedTab)
+        }
+        return needed <= room
+    }
+
     var body: some View {
         let tabs = layout.layout.tabs
+        let compact = !fits
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
-                cell(index, tab, deletable: tabs.count > 1)
+                cell(index, tab, deletable: tabs.count > 1, compact: compact)
             }
             if custom.editing && tabs.count < CustomLayout.maxTabs {
                 Button { layout.addTab() } label: {
@@ -118,7 +137,7 @@ private struct CustomTabStrip: View {
     }
 
     @ViewBuilder
-    private func cell(_ index: Int, _ tab: LayoutTab, deletable: Bool) -> some View {
+    private func cell(_ index: Int, _ tab: LayoutTab, deletable: Bool, compact: Bool) -> some View {
         let selected = index == layout.selectedTab
         if custom.renaming == index {
             RenameField(custom: custom)
@@ -127,7 +146,9 @@ private struct CustomTabStrip: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(palette.color(.accent)).frame(height: 2) }
         } else {
             let shown = tab.stripValue(values.values)
-            let label = DSTabCell(label: tab.title, value: shown.value, selected: selected, valueField: shown.field)
+            let label = DSTabCell(label: tab.title, value: compact ? nil : shown.value, selected: selected,
+                                  valueField: compact ? nil : shown.field, truncates: compact)
+                .help(compact ? tab.title : "")
                 .overlay(alignment: .topTrailing) {
                     if custom.editing && deletable {
                         EditKey(text: "×") { layout.deleteTab(index) }
@@ -178,9 +199,14 @@ private struct RenameField: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         let custom: CustomPanelState
+        /// The tab this field names: when it goes after another tab's rename began, it says nothing.
+        private let tab: UUID?
         private var finished = false
 
-        init(custom: CustomPanelState) { self.custom = custom }
+        init(custom: CustomPanelState) {
+            self.custom = custom
+            tab = custom.renamingTab
+        }
 
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSTextField { custom.renameText = field.stringValue }
@@ -200,12 +226,25 @@ private struct RenameField: NSViewRepresentable {
         private func finish(commit: Bool) {
             guard !finished else { return }
             finished = true
+            guard custom.renamingTab == tab else { return }
             custom.endRename(commit: commit)
         }
     }
 }
 
 // MARK: - Grid
+
+/// Whether the custom panel is the window's, for the drags in it.
+private struct CustomPanelInWindowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var customPanelInWindow: Bool {
+        get { self[CustomPanelInWindowKey.self] }
+        set { self[CustomPanelInWindowKey.self] = newValue }
+    }
+}
 
 /// Where each block of the visible tab is in the panel, and the library, while editing.
 private struct BlockFramesKey: PreferenceKey {
@@ -407,6 +446,8 @@ private struct BlockCell: View {
             }
         }
         .allowsHitTesting(!custom.editing)
+        // The arrows move the focused block while editing, not a selection in its table.
+        .environment(\.blockKeysEnabled, !custom.editing)
         // An empty section keeps a row while editing, so it can still be moved or removed.
         .frame(minHeight: custom.editing && placement.isSection ? CustomGrid.rowHeight : 0, alignment: .top)
         .overlay {
@@ -453,6 +494,7 @@ private struct EditKey: View {
 /// click to focus it and a drag to move it.
 @MainActor
 private struct BlockEditChrome: View {
+    @Environment(\.customPanelInWindow) private var inWindow
     let item: LayoutItem
     let placement: GridPlacement
     let columns: Int
@@ -477,7 +519,10 @@ private struct BlockEditChrome: View {
             .onHover { custom.hover(item.id, $0) }
             .onTapGesture { custom.focused = item.id }
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomPanel.space))
-                .onChanged { custom.drag(item.id, to: $0.location) }
+                .onChanged {
+                    custom.edits(inWindow: inWindow)
+                    custom.drag(item.id, to: $0.location)
+                }
                 .onEnded { _ in custom.endGesture() })
             .overlay(alignment: .topTrailing) {
                 // Only on the focused block and the one under the pointer, so the others read.
@@ -569,6 +614,7 @@ private struct AddBlockRow: View {
 /// the grid where it should go (in the panel, as a block is moved: it shows where it lands).
 @MainActor
 private struct BlockLibrary: View {
+    @Environment(\.customPanelInWindow) private var inWindow
     let custom: CustomPanelState
     let columns: Int
     @DSTheme() private var palette
@@ -619,7 +665,10 @@ private struct BlockLibrary: View {
         .frame(height: 22)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(CustomPanel.space))
-            .onChanged { [custom] in custom.dragNew(kind, to: $0.location) }
+            .onChanged { [custom, inWindow] in
+                custom.edits(inWindow: inWindow)
+                custom.dragNew(kind, to: $0.location)
+            }
             .onEnded { [custom] _ in custom.endGesture() })
     }
 }

@@ -23,12 +23,12 @@ private struct MenuBarRenderRow {
     let battery: BatterySnapshot
 
     static func cores(_ load: Double, facts: MachineFacts = .current) -> [CPUCoreStats] {
-        let performance = facts.performanceCores ?? 0
-        let efficiency = facts.efficiencyCores ?? 0
-        let count = performance + efficiency > 0 ? performance + efficiency : max(1, facts.logicalCores ?? 1)
-        return (0..<count).map { index in
-            let kind: CPUCoreKind = performance + efficiency == 0 ? .unknown : (index < performance ? .performance : .efficiency)
-            return CPUCoreStats(index: index, kind: kind, usagePercent: min(100, load * (0.4 + Double(index % 4) * 0.3)))
+        var kinds = [CPUCoreKind](repeating: .superCore, count: facts.superCores ?? 0)
+        kinds += [CPUCoreKind](repeating: .performance, count: facts.performanceCores ?? 0)
+        kinds += [CPUCoreKind](repeating: .efficiency, count: facts.efficiencyCores ?? 0)
+        if kinds.isEmpty { kinds = [CPUCoreKind](repeating: .unknown, count: max(1, facts.logicalCores ?? 1)) }
+        return kinds.indices.map { index in
+            CPUCoreStats(index: index, kind: kinds[index], usagePercent: min(100, load * (0.4 + Double(index % 4) * 0.3)))
         }
     }
 

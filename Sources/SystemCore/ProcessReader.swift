@@ -359,6 +359,17 @@ enum ProcessMetrics {
         let (high, low) = ticks.multipliedFullWidth(by: numer)
         return high >= denom ? UInt64.max : denom.dividingFullWidth((high, low)).quotient
     }
+
+    /// The unit of the CPU and start times the kernel gives for a process. It is the clock's
+    /// (`mach_timebase_info`), except in the Intel build under Rosetta: there the clock is
+    /// already in nanoseconds, but a process's times can still be the hardware's 24 MHz ticks,
+    /// 41.7 ns each. Told apart by this process's own CPU time, which getrusage gives in
+    /// seconds, so nothing is assumed about a macOS version.
+    static func usageTimebase(clock: (numer: UInt64, denom: UInt64), translated: Bool, ownTicks: UInt64,
+                              ownNanoseconds: UInt64) -> (numer: UInt64, denom: UInt64) {
+        guard translated, clock.numer == clock.denom, ownTicks > 0, ownNanoseconds / ownTicks >= 10 else { return clock }
+        return (125, 3)
+    }
 }
 
 /// Keeps the baseline between sweeps and applies the minimum-interval rule: a sweep that
@@ -409,15 +420,46 @@ public final class ProcessReader {
     private var generation: UInt32 = 0
     private var flavor = RUSAGE_INFO_V6
     private let uid = geteuid()
-    private let numer: UInt64
-    private let denom: UInt64
+    /// The clock's unit, and the unit of the times in a process's usage (`usageTimebase`).
+    let clock: (numer: UInt64, denom: UInt64)
+    let usage: (numer: UInt64, denom: UInt64)
     private var accounting = ProcessAccounting()
 
     public init() {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
-        numer = UInt64(max(timebase.numer, 1))
-        denom = UInt64(max(timebase.denom, 1))
+        let clock = (numer: UInt64(max(timebase.numer, 1)), denom: UInt64(max(timebase.denom, 1)))
+        self.clock = clock
+        guard Sysctl.int32("sysctl.proc_translated") == 1 else {
+            usage = clock
+            return
+        }
+        var info = rusage_info_v4()
+        let read = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        usage = ProcessMetrics.usageTimebase(clock: clock, translated: true,
+                                             ownTicks: read == 0 ? info.ri_user_time &+ info.ri_system_time : 0,
+                                             ownNanoseconds: Self.ownCPUNanoseconds())
+    }
+
+    /// This process's CPU time as getrusage gives it, in nanoseconds.
+    static func ownCPUNanoseconds() -> UInt64 {
+        var own = rusage()
+        guard getrusage(RUSAGE_SELF, &own) == 0 else { return 0 }
+        let seconds = UInt64(max(0, own.ru_utime.tv_sec)) + UInt64(max(0, own.ru_stime.tv_sec))
+        let microseconds = UInt64(max(0, own.ru_utime.tv_usec)) + UInt64(max(0, own.ru_stime.tv_usec))
+        return seconds * 1_000_000_000 + microseconds * 1_000
+    }
+
+    /// The CPU time of a process as the sweeps take it, in nanoseconds.
+    func cpuNanoseconds(of pid: pid_t) -> UInt64? {
+        var info = rusage_info_v6()
+        return readUsage(pid, &info) ? cpuNanoseconds(info) : nil
+    }
+
+    private func cpuNanoseconds(_ info: rusage_info_v6) -> UInt64 {
+        ProcessMetrics.nanoseconds(ticks: info.ri_user_time &+ info.ri_system_time, numer: usage.numer, denom: usage.denom)
     }
 
     /// Forgets the baseline and the cached names, for example when the process list is no
@@ -469,7 +511,7 @@ public final class ProcessReader {
             samples.append(ProcessCounters(pid: pid, startAbstime: info.ri_proc_start_abstime, name: identity.name,
                                            groupID: identity.groupID, groupName: identity.groupName,
                                            footprintBytes: info.ri_phys_footprint,
-                                           cpuTimeNs: ProcessMetrics.nanoseconds(ticks: info.ri_user_time &+ info.ri_system_time, numer: numer, denom: denom),
+                                           cpuTimeNs: cpuNanoseconds(info),
                                            energyNJ: energy,
                                            diskReadBytes: info.ri_diskio_bytesread, diskWrittenBytes: info.ri_diskio_byteswritten))
         }
@@ -478,7 +520,11 @@ public final class ProcessReader {
             let live = generation
             cache = cache.filter { $0.value.seen == live }
         }
-        return ProcessSweep(machTicks: ticks, uptimeNs: ProcessMetrics.nanoseconds(ticks: ticks, numer: numer, denom: denom),
+        let uptime = ProcessMetrics.nanoseconds(ticks: ticks, numer: clock.numer, denom: clock.denom)
+        // The sweep's time in the unit of the start times it is compared with.
+        let sameUnit = clock.numer == usage.numer && clock.denom == usage.denom
+        let started = sameUnit ? ticks : ProcessMetrics.nanoseconds(ticks: uptime, numer: usage.denom, denom: usage.numer)
+        return ProcessSweep(machTicks: started, uptimeNs: uptime,
                             processes: samples, totalProcessCount: max(total, samples.count))
     }
 

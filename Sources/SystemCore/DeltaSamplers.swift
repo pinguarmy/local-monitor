@@ -26,6 +26,8 @@ final class CPUTickSampler {
     /// Logical CPUs of each kind; nil when the layout is unknown.
     let performanceCoreCount: Int?
     let efficiencyCoreCount: Int?
+    /// Nil also on a chip without super cores.
+    let superCoreCount: Int?
     private(set) var baseline: Baseline?
 
     init(logicalCoreCount: Int, coreKinds: [CPUCoreKind]?) {
@@ -33,6 +35,7 @@ final class CPUTickSampler {
         self.coreKinds = coreKinds
         performanceCoreCount = coreKinds.map { $0.filter { $0 == .performance }.count }
         efficiencyCoreCount = coreKinds.map { $0.filter { $0 == .efficiency }.count }
+        superCoreCount = SystemMetrics.superCoreCount(coreKinds)
     }
 
     /// The logical CPU count and core kinds of this Mac, looked up once (sysctl and the

@@ -252,14 +252,23 @@ final class CustomPanelState: ObservableObject {
     /// The tab whose name is being edited, and the text so far.
     @Published private(set) var renaming: Int?
     @Published var renameText = ""
+    /// The same tab by identity: its place changes when a tab before it is deleted.
+    private(set) var renamingTab: UUID?
     /// A note in the footer for a moment ("layout copied").
     @Published private(set) var note: String?
     /// Opens and closes the panel's window (set by the app; nil in previews and checks).
     var openWindow: (() -> Void)?
     var closeWindow: (() -> Void)?
     /// Where the visible tab's blocks are in the panel, and the library (`libraryFrame`), while
-    /// editing: drags find their target.
-    var frames: [UUID: CGRect] = [:]
+    /// editing: drags find their target. Those of the panel being edited, the popover or the
+    /// window: both can be open at once (a pinned popover), each with places of its own.
+    var frames: [UUID: CGRect] {
+        get { panelFrames[editsWindow] ?? [:] }
+        set { panelFrames[editsWindow] = newValue }
+    }
+    private var panelFrames: [Bool: [UUID: CGRect]] = [:]
+    /// Whether the drag now, or the last one, is in the window.
+    private var editsWindow = false
     static let libraryFrame = UUID()
     private weak var monitor: MonitorModel?
     private var noteReset: DispatchWorkItem?
@@ -272,7 +281,10 @@ final class CustomPanelState: ObservableObject {
         showsLibrary = options.showsLibrary
         if editing { focused = layout.tab.items.first?.id }
         developer.changed = { [weak self] in self?.applyDemand() }
-        layout.changed = { [weak self] in self?.applyDemand() }
+        layout.changed = { [weak self] in
+            self?.followRenamedTab()
+            self?.applyDemand()
+        }
     }
 
     /// From now on the model reads what the visible tab's blocks need while developer mode is
@@ -300,6 +312,9 @@ final class CustomPanelState: ObservableObject {
             focused = nil
             hovered = nil
             renaming = nil
+            renamingTab = nil
+            // A drag that edit mode ended under the pointer (Escape) gets no end of its own.
+            gesture = nil
         }
         if editing != self.editing { self.editing = editing }
     }
@@ -322,13 +337,25 @@ final class CustomPanelState: ObservableObject {
 
     func beginRename(_ index: Int) {
         guard layout.layout.tabs.indices.contains(index) else { return }
+        // Another tab's name being edited is kept, as when its field loses the keyboard.
+        if renaming != nil && renaming != index { endRename(commit: true) }
         renameText = layout.layout.tabs[index].title
+        renamingTab = layout.layout.tabs[index].id
         renaming = index
     }
 
     func endRename(commit: Bool) {
         if commit, let index = renaming { layout.renameTab(index, to: renameText) }
         renaming = nil
+        renamingTab = nil
+    }
+
+    /// The tab being renamed after the layout changed: at its new place, or gone.
+    private func followRenamedTab() {
+        guard let renamingTab else { return }
+        let index = layout.layout.tabs.firstIndex { $0.id == renamingTab }
+        if index != renaming { renaming = index }
+        if index == nil { self.renamingTab = nil }
     }
 
     func show(note: String) {
@@ -342,6 +369,15 @@ final class CustomPanelState: ObservableObject {
     }
 
     // MARK: Edit gestures
+
+    /// A panel laid its blocks out. With one panel open its places are the ones to use.
+    func report(frames: [UUID: CGRect], inWindow: Bool) {
+        panelFrames[inWindow] = frames.isEmpty ? nil : frames
+        if gesture == nil, panelFrames[editsWindow] == nil, panelFrames[inWindow] != nil { editsWindow = inWindow }
+    }
+
+    /// A drag moves in this panel.
+    func edits(inWindow: Bool) { editsWindow = inWindow }
 
     private var gesture: (id: UUID, start: BlockSize, target: UUID?, changed: Bool)?
 
@@ -381,6 +417,11 @@ final class CustomPanelState: ObservableObject {
     func drag(_ id: UUID, to location: CGPoint) {
         if gesture?.id != id { gesture = (id, layout.item(id)?.size ?? .section, nil, false) }
         if focused != id { focused = id }
+        // Back over its own place: the block it last took the place of can be its target again.
+        if frames[id]?.contains(location) == true {
+            gesture?.target = nil
+            return
+        }
         guard let target = frames.first(where: { $0.key != id && $0.value.contains(location) })?.key,
               target != gesture?.target, let index = layout.index(of: target) else { return }
         gesture?.target = target

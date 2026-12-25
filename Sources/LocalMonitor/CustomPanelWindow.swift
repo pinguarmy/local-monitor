@@ -75,7 +75,8 @@ final class CustomPanelWindow: NSObject, NSWindowDelegate {
 @MainActor
 private struct CustomPanelWindowRoot: View {
     let battery: BatteryModel
-    let monitor: MonitorModel
+    /// Observed, as the popover does: Low Power Mode changes the header's interval.
+    @ObservedObject var monitor: MonitorModel
     let launchAtLogin: LaunchAtLogin
     let menuBar: MenuBarSettings
     let ui: PanelUIState
@@ -85,7 +86,7 @@ private struct CustomPanelWindowRoot: View {
     var body: some View {
         GeometryReader { proxy in
             CustomPanel(battery: battery, monitor: monitor, launchAtLogin: launchAtLogin, menuBar: menuBar, ui: ui,
-                        pages: pages, custom: pages.custom, layout: pages.custom.layout, togglePin: {}, quit: quit,
+                        pages: pages, custom: pages.custom, layout: pages.custom.layout, togglePin: nil, quit: quit,
                         columns: CustomGrid.columns(width: proxy.size.width), inWindow: true)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }

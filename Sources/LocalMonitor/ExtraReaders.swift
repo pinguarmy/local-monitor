@@ -19,7 +19,7 @@ extension HostSummary {
     static func make(_ info: HostInfo, os: OperatingSystemVersion) -> HostSummary {
         let version = MachineFacts.osVersionText(os)
         let build = buildID(info.osBuild)
-        let facts = MachineFacts(performanceCores: info.performanceCoreCount, efficiencyCores: info.efficiencyCoreCount,
+        let facts = MachineFacts(superCores: info.superCoreCount, performanceCores: info.performanceCoreCount, efficiencyCores: info.efficiencyCoreCount,
                                  logicalCores: info.logicalCoreCount, memoryBytes: info.memoryBytes,
                                  chipName: MachineFacts.appleChipName(info.chipName),
                                  osVersion: version.map { version in build.map { "\(version) (\($0))" } ?? version })

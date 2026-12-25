@@ -201,21 +201,21 @@ struct DSMenuBarSparkline: Equatable, Sendable {
 
 // MARK: - Core bars
 
-/// One bar per core on a 25 % track, performance cores first with a wider gap before the
-/// efficiency cores. Heights are whole points (0…13): that is the quantised content.
+/// One bar per core on a 25 % track, the fastest kind first with a wider gap before the
+/// next. Heights are whole points (0…13): that is the quantised content.
 struct DSMenuBarCoreBars: Equatable, Sendable {
     static let barHeight = 13
     static let top: CGFloat = 4
     /// Extra space between two clusters, on top of the ordinary gap.
     static let clusterGap: CGFloat = 2
 
-    /// Bar heights in points per cluster (performance, efficiency, others); empty clusters are dropped.
+    /// Bar heights in points per cluster (super, performance, efficiency, others); empty clusters are dropped.
     let groups: [[Int]]
 
     /// Loads in percent, 0…100. A load that is not a number keeps its bar as an empty track,
     /// so the width never depends on a reading.
-    init(performance: [Double], efficiency: [Double], other: [Double] = []) {
-        groups = [performance, efficiency, other].filter { !$0.isEmpty }.map { $0.map { Self.height(percent: $0) } }
+    init(superCores: [Double] = [], performance: [Double], efficiency: [Double], other: [Double] = []) {
+        groups = [superCores, performance, efficiency, other].filter { !$0.isEmpty }.map { $0.map { Self.height(percent: $0) } }
     }
 
     /// Whole points of fill for a load: any load above zero shows at least 1 pt, so a busy
@@ -379,11 +379,15 @@ struct DSMenuBarDualLine: Equatable, Sendable {
         let scale = abs(context.userSpaceToDeviceSpaceTransform.a)
         let labels = Self.drawnLabels([cpuLabel, memoryLabel], scale: scale)
         let font = DSMenuBar.labelFont(forLabels: labels)
-        let drawn = rows.map { Row(label: $0.label == cpuLabel ? labels[0] : labels[1], value: $0.value) }
+        var drawn: [(label: String, value: String)] = rows.map { row in
+            (label: row.label == cpuLabel ? labels[0] : labels[1], value: "\(row.value)%")
+        }
+        // Before the first reading: dashes, so the item is never an empty place in the menu bar.
+        if drawn.isEmpty { drawn = labels.map { (label: $0, value: "–") } }
         for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
             DSMenuBar.drawText(row.label, font: font, alpha: DSMenuBar.labelAlpha,
                                x: 0, baseline: baseline, anchor: .leading, in: context)
-            DSMenuBar.drawText("\(row.value)%", font: DSMenuBar.valueFont(), alpha: 1,
+            DSMenuBar.drawText(row.value, font: DSMenuBar.valueFont(), alpha: 1,
                                x: width, baseline: baseline, anchor: .trailing, in: context)
         }
     }
@@ -473,7 +477,12 @@ struct DSMenuBarNetwork: Equatable, Sendable {
 
     func draw(in context: CGContext) {
         let numberRight = Self.arrow.width + Self.arrowGap + Self.numberFieldWidth()
-        let drawn = rows
+        var drawn = rows
+        // Before the first rates: dashes, so the item is never an empty place in the menu bar.
+        if drawn.isEmpty {
+            let none = DSMenuBarRate(number: "–", unit: "")
+            drawn = [Row(isUpload: false, rate: none), Row(isUpload: true, rate: none)]
+        }
         for (row, baseline) in zip(drawn, DSMenuBar.baselines(rowCount: drawn.count)) {
             Self.drawArrow(up: row.isUpload, centerY: baseline - 3.5, in: context)
             DSMenuBar.drawText(row.rate.number, font: DSMenuBar.valueFont(), alpha: 1,

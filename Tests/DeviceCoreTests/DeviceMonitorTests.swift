@@ -1139,6 +1139,21 @@ final class DeviceMonitorTests: XCTestCase {
         XCTAssertEqual(partial.status, .available)
         XCTAssertEqual(partial.message, DeviceMessage.partiallyAvailable)
         XCTAssertEqual(partial.devices, [fresh])
+        XCTAssertNil(partial.issue)
+        // One on a cable that shows nothing is said beside the others; alone, the status says it.
+        let missing = DeviceSnapshotAssembly.snapshot(outcomes: [.fresh(fresh), .failure(.requiresUnlockAndTrust)],
+                                                      frameworkLoaded: true, unreadable: true)
+        XCTAssertEqual(missing.status, .available)
+        XCTAssertEqual(missing.issue, .deviceUnreadable)
+        XCTAssertEqual(missing.devices, [fresh])
+        let onlyLocked = DeviceSnapshotAssembly.snapshot(outcomes: [.failure(.requiresUnlockAndTrust)],
+                                                         frameworkLoaded: true, unreadable: true)
+        XCTAssertEqual(onlyLocked.status, .requiresUnlockAndTrust)
+        XCTAssertNil(onlyLocked.issue)
+        // A socket read may take what is left of its window, never for ever (0).
+        XCTAssertEqual(DiagnosticsBatteryReader.socketTimeout(remaining: 2.5), 2.5)
+        XCTAssertEqual(DiagnosticsBatteryReader.socketTimeout(remaining: -1), 0.1)
+        XCTAssertEqual(DiagnosticsBatteryReader.socketTimeout(remaining: 60), 3)
         let withStale = assemble([.fresh(fresh), .stale(stale)])
         XCTAssertEqual(withStale.status, .available)
         XCTAssertEqual(withStale.message, DeviceMessage.staleShown)

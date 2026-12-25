@@ -261,12 +261,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stopObservingOcclusion()
         // Developer mode's window may still show the panel; otherwise everything stops.
         if customWindow.isVisible { applyVisibility() } else { monitor.stop() }
+        // A popover dragged off the menu bar closes before its window is on screen: asked again
+        // on the next turn, or the window would wait for another event to start reading.
+        if pages.custom.developer.enabled {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.applyVisibility() }
+            }
+        }
         pages.memory.releaseOrder()
         pages.pointerLeft()
     }
 
     /// Sleep, display sleep, screen lock and fast user switching: while any of them holds,
-    /// nothing on screen can be seen, so the panel and the menu bar item stop reading.
+    /// nothing on screen can be seen, so the panel and the menu bar item stop reading. Record in
+    /// Background stops only while the Mac itself sleeps.
     private func observeVisibility() {
         let workspace = NSWorkspace.shared.notificationCenter
         let events: [(Notification.Name, PanelSuspension.Event)] = [
@@ -292,10 +300,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func visibilityEvent(_ event: PanelSuspension.Event) {
-        let wasSuspended = suspension.isSuspended
+        let previous = suspension
         suspension.apply(event)
         if event == .didWake { model.refresh() }
-        guard suspension.isSuspended != wasSuspended else { return }
+        // The Mac falling asleep behind a locked screen changes nothing on screen, but it stops
+        // the recorder.
+        guard suspension.isSuspended != previous.isSuspended || suspension.systemAsleep != previous.systemAsleep else { return }
         applyVisibility()
     }
 
@@ -304,10 +314,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// suspends the session; the menu bar item only while nothing does.
     func applyVisibility() {
         let suspended = suspension.isSuspended
-        monitor.setRecorderSuspended(suspended)
         let seen = PanelVisibility.samples(shown: popover.isShown, occluded: panelOccluded, suspended: suspended)
             || PanelVisibility.samples(shown: customWindow.isVisible, occluded: false, suspended: suspended)
+        // First what can be seen, so a recorder that starts again on wake knows whether the menu
+        // bar is there to be fed.
         monitor.updateVisibility(seen, sleeping: suspended)
+        monitor.setRecorderSuspended(suspension.systemAsleep)
     }
 
     /// Follows the shown panel's window: a pinned panel stays "shown" on another Space, behind

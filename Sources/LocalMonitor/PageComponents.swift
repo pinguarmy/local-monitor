@@ -9,7 +9,7 @@ extension View {
         contentShape(Rectangle())
             .onTapGesture { if let text { ui.copy(text) } }
             .help(text == nil ? "" : help)
-            .accessibilityAction(named: Text(verbatim: L10n.copy)) { if let text { ui.copy(text) } }
+            .accessibilityActions { if let text { Button(L10n.copy) { ui.copy(text) } } }
     }
 }
 
@@ -139,24 +139,36 @@ struct PageStatement: View, Equatable {
     }
 
     /// A detail or step that names a key ("Press ⌘R to read again.") draws the key as a
-    /// keycap, the same as the footer's; any other is plain text that wraps.
+    /// keycap, the same as the footer's, when it fits on one line; any other is plain text that
+    /// wraps.
     @ViewBuilder
     private func line(_ text: String) -> some View {
         if let parts = KeycapText.split(text) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if !parts.before.isEmpty { DSType.text(parts.before, .name, .ink2, in: palette).dsSingleLine() }
-                DSType.text(parts.key, .keycap, .ink2, in: palette)
-                    .dsSingleLine()
-                    .padding(.horizontal, 5)
-                    .frame(height: 16)
-                    .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(palette.color(.rule), lineWidth: 1))
-                if !parts.after.isEmpty { DSType.text(parts.after, .name, .ink2, in: palette).dsSingleLine() }
+            ViewThatFits(in: .horizontal) {
+                keycapLine(parts)
+                plain(text)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: text))
         } else {
-            // In ink2 under the ink1 title, as in the mockup.
-            DSType.text(text, .name, .ink2, in: palette).fixedSize(horizontal: false, vertical: true)
+            plain(text)
+        }
+    }
+
+    /// In ink2 under the ink1 title, as in the mockup.
+    private func plain(_ text: String) -> some View {
+        DSType.text(text, .name, .ink2, in: palette).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func keycapLine(_ parts: (before: String, key: String, after: String)) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if !parts.before.isEmpty { DSType.text(parts.before, .name, .ink2, in: palette).dsSingleLine() }
+            DSType.text(parts.key, .keycap, .ink2, in: palette)
+                .dsSingleLine()
+                .padding(.horizontal, 5)
+                .frame(height: 16)
+                .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(palette.color(.rule), lineWidth: 1))
+            if !parts.after.isEmpty { DSType.text(parts.after, .name, .ink2, in: palette).dsSingleLine() }
         }
     }
 }

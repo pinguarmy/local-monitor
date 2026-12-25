@@ -67,9 +67,10 @@ struct MenuBarReadingBuilder {
         case .cpuGraph: return MenuBarReading(graphic: .sparkline(DSMenuBarSparkline(samples: [])))
         case .cores:
             return MenuBarReading(graphic: .cores(DSMenuBarCoreBars(
+                superCores: Array(repeating: .nan, count: facts.superCores ?? 0),
                 performance: Array(repeating: .nan, count: facts.performanceCores ?? 0),
                 efficiency: Array(repeating: .nan, count: facts.efficiencyCores ?? 0),
-                other: (facts.performanceCores ?? 0) + (facts.efficiencyCores ?? 0) == 0
+                other: !facts.hasCoreKinds
                     ? Array(repeating: .nan, count: max(1, facts.logicalCores ?? 1)) : [])))
         case .cpuMemory: return MenuBarReading(graphic: .dual(DSMenuBarDualLine(cpuPercent: nil, memoryPercent: nil)))
         case .network:
@@ -97,7 +98,8 @@ struct MenuBarReadingBuilder {
         case .cores:
             guard let cores = values.cores, !cores.isEmpty else { return Self.placeholder(metric: metric, facts: facts) }
             let load = { (kind: CPUCoreKind) in cores.filter { $0.kind == kind }.map { $0.usagePercent ?? .nan } }
-            let bars = DSMenuBarCoreBars(performance: load(.performance), efficiency: load(.efficiency), other: load(.unknown))
+            let bars = DSMenuBarCoreBars(superCores: load(.superCore), performance: load(.performance), efficiency: load(.efficiency),
+                                         other: load(.unknown))
             return MenuBarReading(cpuPercent: cpu, graphic: .cores(bars))
         case .network:
             let rates = DSMenuBarNetwork(uploadBytesPerSecond: values.upload, downloadBytesPerSecond: values.download)
